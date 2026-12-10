@@ -61,8 +61,8 @@
     "tests/utils/test_path_utils.py": "e6b44ea7ca7d4a9c314b0b4b4f433b880103bbaadcd5355c73f1a5f372d6b302",
     "tests/protocol/sequence/test_ramp_peer.py": "972ca651ef738d3cad9a5a255514a6ea09f3b5c1268d1359c409344478ed3f7f"
   },
-  "gui_push": "held until PR #27 is merged and the first new PyTrain package builds from that merge are complete",
-  "release_versions": "undecided; user considering core and GUI 3.0.0",
+  "gui_push": "Core merge and package-build hold condition satisfied by published 2.17.0 distributions; initial source push authorized.",
+  "release_versions": "Core 2.17.0 selected and published; GUI release version remains undecided.",
   "platform_acceptance": "pending; no release publication",
   "qt_unit": {
     "passed": 1768,
@@ -294,5 +294,24 @@
   },
   "qt_launch_update_selection": {
     "passed": 29
+  },
+  "core_release": {
+    "version": "2.17.0",
+    "tag_annotation": "Pre Qt build prep",
+    "commit": "ce63989200d3de7f194c753884f2649b2063e5d9",
+    "workflow": "https://github.com/cdswindell/PyLegacy/actions/runs/48643032047",
+    "packages": {
+      "pytrain-ogr": "https://pypi.org/project/pytrain-ogr/2.17.0/",
+      "pytrain-ogr-nogpio": "https://pypi.org/project/pytrain-ogr-nogpio/2.17.0/"
+    },
+    "result": "Both distributions built and published successfully; verified through PyPI version metadata."
+  },
+  "validation_against_published_core": {
+    "core": "pytrain-ogr-nogpio==2.17.0",
+    "qt_unit_passed": 1768,
+    "native_deselected": 170,
+    "wheel_metadata": "Each GUI variant requires only its matching PyTrain distribution at >=2.17.0,<3.",
+    "installed_imports": "Bundled input profile and Qt adapter load without GPIO/GuiZero/Tk imports.",
+    "entrypoints": "Installed pycab-qt -help and pycontrols -help passed."
   }
 }

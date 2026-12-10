@@ -2,7 +2,7 @@
 
 Source Qt merge: `497bf9f9d9395e149d3588382d55a36a1ce617d1`.
 Destination master: `78325d1fea705b90029324aeffab45c0262b3fdd`.
-The original `qt-ui-rearchitecture` branch is retained. Master is not changed by this PR.
+The original `qt-ui-rearchitecture` branch is retained. PR #27 is merged into master at ce63989200d3de7f194c753884f2649b2063e5d9.
 
 `file-dispositions.json` records each original delta and its source. The core PR
 includes all shared runtime/protocol/state fixes, registry definitions, matching retained Tk
@@ -35,11 +35,13 @@ Flatpak Update remains owned by the host launcher.
 
 Current validation results and test-file hashes are recorded in validation.json.
 
-Both core variants build. A clean no-GPIO environment loads the runtime and all
-accessory types without GPIO/Tk/GuiZero imports. Qt extraction is prepared locally;
-its push is held until PR #27 is merged and the first new PyTrain package builds from that merge are complete. See RELEASE_DECISIONS.md:
-core and GUI 3.0.0 are being considered, and no actual release versions are selected.
-This PR is not a package release or physical platform acceptance.
+Both core variants built and published as 2.17.0, tagged with the annotation
+Pre Qt build prep. The hold condition for the initial PyCab-Qt source push is
+satisfied. Qt requires its matching released core variant at >=2.17.0,<3.
+The Qt unit suite passes against the published no-GPIO core. Earlier prospective
+2.16.8/0.1.0 artifact results remain historical validation records.
+The GUI release version is still undecided; source publication does not release
+GUI or Flatpak packages. See RELEASE_DECISIONS.md and validation.json.
 
 The Tk Steam Deck interface and Controls help panel are retired. Controller input,
 profiles, bindings, help labels, their four regression modules, and deckinfo.py move

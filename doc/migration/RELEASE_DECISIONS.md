@@ -1,21 +1,18 @@
-# Release decisions awaiting core review
+# Release decisions
 
-The user requested review of PyLegacy PR #27 before the PyCab-Qt code is pushed.
-The public PyCab-Qt repository has been created, but no extraction code is pushed.
-No master merge, release tag, PyPI publication, or Flatpak release is authorized
-by completing this review checkpoint.
+PR #27 was merged into PyLegacy master at
+`ce63989200d3de7f194c753884f2649b2063e5d9`. The pre-migration master remains
+archived at `archive/pre-pycab-qt`.
 
-The user is considering PyTrain 3.0.0 and starting PyCab-Qt at 3.0.0 as well.
-Actual release versions remain undecided. The local 2.16.8 core / 0.1.0 GUI build
-versions are prospective validation fixtures, not selected release versions.
+The user selected core **2.17.0**, with the annotated tag message
+**Pre Qt build prep**. Both core variants must build successfully and be available
+before the initial PyCab-Qt push. PyCab-Qt requires the matching core variant at
+`>=2.17.0,<3`; CI installs the released package through the GUI wheel dependency.
 
-After review, reconcile GUI core-dependency bounds, independent GUI SCM tags,
-prospective CI/development build versions, documentation, and Flatpak locks with
-the chosen versions. Keep the bundle version greater than the installed v2.16.7.
+The first GUI release version remains undecided. Its SCM fallback of 0.1.0 is a
+development build value, not authorization for a GUI release tag or publication.
+The earlier 2.16.8 core / 0.1.0 GUI artifacts remain historical validation fixtures.
 
-Before tagging the core migration release, configure trusted publishing for
-pytrain-ogr-nogpio and merge the Flatpak release gate. Configure both GUI PyPI
-projects and complete platform acceptance before enabling automatic publication.
-
-PyCab-Qt push gate: PR #27 must be merged and the first new PyTrain package
-builds from that merge must be complete. PR acceptance alone does not lift the hold.
+Before GUI publication, configure trusted publishing for both GUI distributions,
+complete platform acceptance, and reconcile the Flatpak release gate and locks.
+The initial source push does not tag or publish GUI or Flatpak packages.

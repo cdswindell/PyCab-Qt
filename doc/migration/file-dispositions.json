@@ -2969,8 +2969,8 @@
     }
   ],
   "release_decisions": {
-    "core_version": "undecided; user considering 3.0.0",
-    "gui_version": "undecided; user suggests matching 3.0.0",
+    "core_version": "2.17.0",
+    "gui_version": "undecided; no GUI release tag authorized",
     "local_validation_versions": "2.16.8 core / 0.1.0 GUI are prospective build fixtures only"
   },
   "core_pr": "https://github.com/cdswindell/PyLegacy/pull/27",
@@ -2994,7 +2994,7 @@
       "steam_deck",
       "sd"
     ],
-    "qt_push": "held until PR #27 is merged and the first new PyTrain package builds from that merge are complete",
+    "qt_push": "Core merge and build condition satisfied; both 2.17.0 distributions published successfully.",
     "master_archive": {
       "tag": "archive/pre-pycab-qt",
       "commit": "78325d1fea705b90029324aeffab45c0262b3fdd",
@@ -3013,5 +3013,16 @@
     "core_and_tk": "10726 passed, 35 skipped; two preexisting fixture warnings",
     "core_nogpio": "6869 passed, 2 Tk cases deselected, two preexisting fixture warnings in a clean no-GPIO environment"
   },
-  "current_validation": "validation.json contains current test results, file hashes, and artifact ownership checks."
+  "current_validation": "validation.json contains current test results, file hashes, and artifact ownership checks.",
+  "core_release": {
+    "version": "2.17.0",
+    "tag_annotation": "Pre Qt build prep",
+    "commit": "ce63989200d3de7f194c753884f2649b2063e5d9",
+    "workflow": "https://github.com/cdswindell/PyLegacy/actions/runs/48643032047",
+    "packages": {
+      "pytrain-ogr": "https://pypi.org/project/pytrain-ogr/2.17.0/",
+      "pytrain-ogr-nogpio": "https://pypi.org/project/pytrain-ogr-nogpio/2.17.0/"
+    },
+    "result": "Both distributions built and published successfully; verified through PyPI version metadata."
+  }
 }

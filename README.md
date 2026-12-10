@@ -13,11 +13,12 @@ GPIO, install `pycab-qt-nogpio`, which requires `pytrain-ogr-nogpio`. Install on
 one GUI variant and one matching core variant per environment; they supply the
 same Python namespaces and executable names.
 
-The first release requires the accepted core migration release; older published
-core versions are insufficient. PyTrain and PyCab-Qt 3.0.0 are under consideration.
-The current 2.16.8/0.1.0 build values are local fixtures and must be reconciled with
-the dependency range before any release. This repository push is held until
-PR #27 is merged and the first new PyTrain package builds from that merge are complete.
+PyTrain 2.17.0 is the minimum supported core release. The Pi GUI requires
+`pytrain-ogr>=2.17.0,<3`; the no-GPIO GUI requires `pytrain-ogr-nogpio>=2.17.0,<3`.
+The GUI release version remains undecided; its 0.1.0 fallback is for development
+builds, and pushing this repository does not publish a GUI release. The initial
+push follows successful builds and availability of both core 2.17.0 packages.
+
 
 ## Launch
 
@@ -37,8 +38,9 @@ remain in the PyTrain cache. No user cache is deleted during installation.
 
 ## Development and release
 
-Install the matching core PR wheel first, then `pip install --no-deps -e .` and
-install requirements.txt and tests/requirements.txt. `pytest` runs Qt unit tests;
+CI builds and installs the no-GPIO GUI wheel against released core 2.17.0.
+For local source tests, install the matching core distribution and the packages
+in requirements.txt and tests/requirements.txt. `pytest` runs Qt unit tests;
 `pytest -o addopts= -m qt_gui` runs native scenarios. CI targets Python 3.11–3.14.
 
 Version tags build both GUI distributions; publishing uses the protected `pypi`

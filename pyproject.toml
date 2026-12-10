@@ -18,7 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "pytrain-ogr >= 2.16.8, < 3",
+    "pytrain-ogr >= 2.17.0, < 3",
     "PySide6 >= 6.10, < 7",
     "pygame-ce >= 2.5.6",
     "Pillow >= 11",
