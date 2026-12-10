@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=75", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pycab-qt"
+dynamic = ["version"]
+description = "Qt cab and layout controls for Lionel TMCC and Legacy trains"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LGPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{name = "Dave Swindell", email = "pytraininfo@gmail.com"}]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "pytrain-ogr >= 2.16.8, < 3",
+    "PySide6 >= 6.10, < 7",
+    "pygame-ce >= 2.5.6",
+    "Pillow >= 11",
+]
+
+[project.scripts]
+pycab-qt = "pytrain_ui.qt.pycab:main"
+pycontrols = "pytrain_ui.qt.pycontrols:main"
+make_pycab = "pytrain_ui.qt.configure:main"
+
+[project.urls]
+Homepage = "https://github.com/cdswindell/PyCab-Qt"
+Issues = "https://github.com/cdswindell/PyCab-Qt/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pytrain_ui", "pytrain_ui.*"]
+
+[tool.setuptools.package-data]
+"pytrain_ui.controls" = ["*.json"]
+"pytrain_ui.qt.qml" = ["*.qml", "*.png"]
+
+[tool.setuptools_scm]
+version_file = "src/pytrain_ui/_version.py"
+version_scheme = "only-version"
+fallback_version = "0.1.0"
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["F403", "F405"]

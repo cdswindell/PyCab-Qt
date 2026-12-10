@@ -1,0 +1,35 @@
+name: Qt package checks
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+      - run: python -m pip install -r tests/requirements.txt
+      - uses: actions/checkout@v6
+        with:
+          repository: cdswindell/PyLegacy
+          ref: codex/qt-core-backports
+          path: core-source
+          fetch-depth: 0
+      - name: Build prospective core contract wheel (not published)
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: "2.16.8"
+        run: |
+          (cd core-source && python scripts/build_nogpio.py --outdir ../core-dist)
+          python -m pip install core-dist/*.whl
+      - run: python scripts/build_nogpio.py
+      - run: python -m pip install dist-nogpio/*.whl
+      - run: ruff check . && ruff format --check .
+      - run: pytest
+      - if: matrix.python == '3.13'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -o addopts= -m qt_gui
