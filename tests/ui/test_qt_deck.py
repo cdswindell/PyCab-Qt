@@ -1971,7 +1971,10 @@ def factory(argv):
                 for target, pane in (("left", deck.left), ("right", deck.right)):
                     deck.focusPane(target)
                     pane.workspace.setProperty("deckPane", False)
-                    for profile in ("pi", "pycab", "deck"):
+                    # Display previews are Mac-only; Linux must exercise its real Pi and Deck modes.
+                    profiles = ("pi", "pycab", "deck") if sys.platform == "darwin" else ("pi", "deck")
+                    for profile in profiles:
+                        pane.workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                         pane.workspace.setProperty("previewProfile", profile)
                         for scope in ("ENGINE", "TRAIN", "SWITCH", "ACCESSORY", "ROUTE"):
                             pane.evaluate('window.changeScope("' + scope + '", false)')
@@ -1979,6 +1982,8 @@ def factory(argv):
                                 pane.cab.selectAddress(scope, 1 if scope == "ENGINE" else 41)
                                 pane.evaluate('window.engineCatalogVisible = false')
                             QTest.qWait(30)
+                            assert pane.workspace.property("steamDeckLayout") is (profile == "deck")
+                            assert pane.workspace.property("piLayout") is (profile == "pi")
                             visible_stops = [
                                 item
                                 for item in pane.workspace.findChildren(QObject, "allStopButton")
@@ -2117,9 +2122,14 @@ def factory(argv):
             events = []
             bar.scopePressed.connect(lambda scope, keypad: events.append((scope, keypad)))
             touch = QTest.createTouchDevice()
-            for profile in ("pi", "pycab", "deck"):
+            # Display previews are Mac-only; Linux must exercise its real Pi and Deck modes.
+            profiles = ("pi", "pycab", "deck") if sys.platform == "darwin" else ("pi", "deck")
+            for profile in profiles:
+                pane.workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                 pane.workspace.setProperty("previewProfile", profile)
                 QTest.qWait(30)
+                assert pane.workspace.property("steamDeckLayout") is (profile == "deck")
+                assert pane.workspace.property("piLayout") is (profile == "pi")
                 assert bar.height() == (64 if profile == "deck" else 84)
                 for use_touch in (False, True):
                     pane.evaluate(
