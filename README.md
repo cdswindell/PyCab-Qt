@@ -14,7 +14,7 @@ one GUI variant and one matching core variant per environment; they supply the
 same Python namespaces and executable names.
 
 PyTrain 2.17.0 is the minimum supported core release. The Pi GUI requires
-`pytrain-ogr>=2.17.0,<3`; the no-GPIO GUI requires `pytrain-ogr-nogpio>=2.17.0,<3`.
+`pytrain-ogr>=2.17.2,<=3`; the no-GPIO GUI requires `pytrain-ogr-nogpio>=2.17.2,<=3`.
 The GUI release version remains undecided; its 0.1.0 fallback is for development
 builds, and pushing this repository does not publish a GUI release. The initial
 push follows successful builds and availability of both core 2.17.0 packages.
@@ -101,7 +101,9 @@ checkout on macOS, Steam Deck, or another system without GPIO:
 
 On a Raspberry Pi with GPIO, use `requirements.txt` instead. Each requirements
 file includes its matching core package; install only one variant per environment.
-Both include the Qt, controller, and image dependencies.
+Both include `requirements-common.txt` for the shared Qt, controller, image, and
+packaging dependencies. Each variant adds exactly one core package; including one
+variant file from the other would install both core distributions.
 
 These Python entry points follow PyTrain's `cli/pytrain.py` form and use the
 interpreter you invoke. With your environment activated, `python cli/pycab-qt.py`
@@ -131,9 +133,24 @@ to ignore saved choices. Installed packages provide the same options through
 `make_pycab` without the source-script prefix. Preview, install, and removal share
 the GUI's validation and generated files; runtime data is preserved on removal.
 
-CI builds and installs the no-GPIO GUI wheel against released core 2.17.0.
-`pytest` runs unit tests; `pytest -o addopts= -m qt_gui` runs native scenarios.
-CI targets Python 3.11–3.14.
+CI builds and installs the no-GPIO GUI wheel against the released core dependency declared in `pyproject.toml`.
+`tox -p` and routine GitHub checks run the same selection: unit tests on Python
+3.11–3.14, Ruff, and ten representative native GUI smoke scenarios on Python 3.13.
+The smoke scenarios cover startup, shared button input, Pi-sized layout controls,
+and server/client maintenance scope. Both use the no-GPIO wheel and offscreen
+software rendering for GUI checks. Tox requires all four interpreters so a missing
+version cannot silently skip a required check. Initial environment setup takes
+longer than subsequent runs.
+
+`pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
+`tox -e qt-gui` runs the complete native GUI suite. Release checks always require
+the complete suite. To request it on GitHub without publishing anything, run the
+**Qt package checks** workflow manually with **full_gui** enabled, or use
+`gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
+accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for
+targeted diagnostics; release checks leave it empty and run the complete suite.
+The complete suite contains real hold
+and double-tap timing checks and takes substantially longer than the smoke suite.
 
 Version tags build both GUI distributions; publishing uses the protected `pypi`
 environment and PyPI trusted publishers for both project names. After successful

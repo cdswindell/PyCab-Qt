@@ -13,7 +13,7 @@ from setuptools_scm import get_version
 def main():
     root = Path(__file__).resolve().parents[1]
     version = get_version(root=str(root), version_scheme="only-version", fallback_version="0.1.0")
-    destination = (root / "dist-nogpio").resolve()
+    destination = Path(os.environ.get("PYCAB_BUILD_OUTDIR", root / "dist-nogpio")).resolve()
     env = dict(os.environ, SETUPTOOLS_SCM_PRETEND_VERSION=version)
     with TemporaryDirectory(prefix="pycab-nogpio-") as temporary:
         staged = Path(temporary)

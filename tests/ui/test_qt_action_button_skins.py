@@ -285,6 +285,7 @@ print("ACTION_SKINS_OK", profile)
 @pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test action skins")
 @pytest.mark.parametrize("profile", ["pi", "deck", "pycab"])
 @pytest.mark.qt_gui
+@pytest.mark.qt_smoke
 def test_action_skins_preserve_native_input_and_request_feedback(profile: str) -> None:
     qml_directory = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")

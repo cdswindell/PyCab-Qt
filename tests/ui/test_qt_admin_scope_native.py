@@ -77,6 +77,7 @@ window.close()
 
 
 @pytest.mark.qt_gui
+@pytest.mark.qt_smoke
 @pytest.mark.parametrize("role", ["server", "client"])
 def test_management_scope_matches_runtime_role_and_update_stays_available(role):
     result = subprocess.run(

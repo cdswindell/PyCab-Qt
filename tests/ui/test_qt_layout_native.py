@@ -1005,6 +1005,7 @@ assert code == 0, code
 
 
 @pytest.mark.qt_gui
+@pytest.mark.qt_smoke
 @pytest.mark.parametrize("panes,fullscreen", [(1, False), (2, False), (1, True)])
 def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(panes, fullscreen):
     result = subprocess.run(

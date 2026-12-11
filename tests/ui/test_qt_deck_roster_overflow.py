@@ -60,7 +60,17 @@ def factory(argv):
                     for address in (0, 12, 0, 12):
                         panel.setProperty("directTmccId", address)
                         wait_until(lambda: roster.property("count") == 1 if address else roster.property("count") >= 20)
-                        QTest.qWait(80)
+                        # Scrollbar gutters deliberately update after layout; count alone is not a frame fence.
+                        def layout_settled():
+                            overflowing = roster.property("contentHeight") > roster.height() + .5
+                            gutter = bar.width() + bar.property("gutterGap") if overflowing else 0
+                            delegates = [item for item in roster.property("contentItem").childItems()
+                                         if "RosterRow" in item.objectName()]
+                            return (overflowing == (address == 0) and bar.isVisible() == overflowing
+                                    and bar.property("gutterWidth") == gutter and bool(delegates)
+                                    and all(abs(item.width() - (roster.width() - gutter)) < .5
+                                            for item in delegates))
+                        wait_until(layout_settled, f"{scope} roster layout did not settle for filter {address}")
                         overflow = roster.property("contentHeight") > roster.height() + .5
                         assert overflow == (address == 0), (scope, address, roster.property("contentHeight"))
                         expected = bar.width() + bar.property("gutterGap") if overflow else 0
@@ -70,7 +80,9 @@ def factory(argv):
                                 if "RosterRow" in item.objectName()]
                         assert rows, scope
                         for row in rows:
-                            assert abs(row.width() - (roster.width() - expected)) < .5, (scope, "clipped row")
+                            assert abs(row.width() - (roster.width() - expected)) < .5, (
+                                scope, address, "clipped row", row.width(), roster.width(), expected
+                            )
                             if overflow:
                                 assert row.x() + row.width() <= bar.x() - bar.property("gutterGap") + .5
                 # Reproduce filtering to a short ASC2 tab after restoring a tile near the end.

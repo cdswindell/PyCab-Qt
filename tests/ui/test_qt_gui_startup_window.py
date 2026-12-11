@@ -402,6 +402,7 @@ print("STARTUP_GUI_OK")
 
 
 @pytest.mark.qt_gui
+@pytest.mark.qt_smoke
 @pytest.mark.parametrize("mode", ["cab", "deck"])
 def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode):
     pytest.importorskip("PySide6")
