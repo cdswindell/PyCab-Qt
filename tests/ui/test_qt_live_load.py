@@ -148,7 +148,7 @@ LIVE_LOAD_CHILD = (
     DECK_CHILD[: DECK_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event, Thread
-from time import monotonic, sleep
+from time import monotonic, process_time, sleep, thread_time
 from PySide6.QtQml import QQmlEngine
 from pytrain.db.state_changes import state_changes
 for address in range(9,257):
@@ -193,14 +193,27 @@ def factory(argv):
             values=set()
             gaps=[]
             latest=monotonic()
+            latest_cpu=process_time()
+            latest_gui_cpu=thread_time()
+            largest_gap={}
             deadline=latest+1.5
             clicked=False
             timings={}
             while monotonic()<deadline:
+                events_started=monotonic()
                 QGuiApplication.processEvents()
                 now=monotonic()
-                gaps.append(now-latest)
+                cpu=process_time()
+                gui_cpu=thread_time()
+                gap=now-latest
+                if not gaps or gap>max(gaps):
+                    largest_gap={"wall":gap, "events":now-events_started,
+                                 "process_cpu":cpu-latest_cpu, "gui_cpu":gui_cpu-latest_gui_cpu,
+                                 "after_input":clicked}
+                gaps.append(gap)
                 latest=now
+                latest_cpu=cpu
+                latest_gui_cpu=gui_cpu
                 values.add(deck.left.cab.speed)
                 if not clicked and len(values)>=3:
                     started=monotonic()
@@ -221,7 +234,7 @@ def factory(argv):
                     clicked=True
                 sleep(.001)
             assert clicked and len(values)>=3, ("Feedback must advance during continuous updates",values)
-            print("Load diagnostic",timings,"max_gap",max(gaps),flush=True)
+            print("Load diagnostic",timings,"max_gap",max(gaps),"largest_gap",largest_gap,flush=True)
             assert max(gaps)<.25, ("Input event loop stalled under populated feedback",max(gaps))
             print("Populated Deck: speed_values=",len(values),
                   "maximum_event_gap_ms=",round(max(gaps)*1000,2),flush=True)
