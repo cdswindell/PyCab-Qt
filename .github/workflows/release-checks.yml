@@ -2,6 +2,10 @@ name: Release checks
 on:
   workflow_call:
     inputs:
+      source_ref:
+        description: Source ref to verify; defaults to the workflow ref
+        type: string
+        default: ""
       full_gui:
         description: Require the complete native GUI suite
         type: boolean
@@ -30,6 +34,8 @@ jobs:
         python: ${{ fromJSON(inputs.gui_filter != '' && '["3.13"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}

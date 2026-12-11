@@ -1,19 +1,46 @@
 name: Release Qt packages
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to verify, build, and publish
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Validate existing release tag
+        id: tag
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          set -eu
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([abrc.0-9-]*)?$'
+          git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
   verify:
+    needs: select
     uses: ./.github/workflows/release-checks.yml
+    with:
+      source_ref: refs/tags/${{ needs.select.outputs.tag }}
   build:
-    needs: verify
+    needs: [select, verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: refs/tags/${{ needs.select.outputs.tag }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -40,13 +67,13 @@ jobs:
       - run: mkdir dist && cp artifacts/dist/* artifacts/dist-nogpio/* dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
   flatpak:
-    needs: publish
+    needs: [select, publish]
     runs-on: ubuntu-latest
     steps:
       - name: Request stable Flatpak rebuild
         env:
           GH_TOKEN: ${{ secrets.PYCAB_DISPATCH_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.select.outputs.tag }}
         run: |
           set -eu
           VERSION="${TAG#v}"
