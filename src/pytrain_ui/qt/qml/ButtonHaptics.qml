@@ -41,7 +41,7 @@ PointHandler {
         onTriggered: root.cancel()
     }
     property Connections acceptedAction: Connections {
-        target: root.manual ? null : root.control
+        target: root.manual ? null : root.control || null
         ignoreUnknownSignals: true
         // Native buttons release before clicked callbacks can remove the key.
         function onReleased() { root.commit() }
@@ -49,7 +49,7 @@ PointHandler {
         function onActivated() { root.commit() }
     }
     property Connections heldAction: Connections {
-        target: !root.manual && root.holdEnabled ? root.control : null
+        target: !root.manual && root.holdEnabled ? root.control || null : null
         ignoreUnknownSignals: true
         function onPressAndHold() { root.commit() }
     }

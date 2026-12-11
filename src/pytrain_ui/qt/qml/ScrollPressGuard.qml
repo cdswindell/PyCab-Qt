@@ -6,7 +6,7 @@ QtObject {
     property bool committed: false
     property bool canceled: false
     readonly property bool scrollable: {
-        let ancestor = control.parent
+        let ancestor = control ? control.parent : null
         while (ancestor) {
             if (ancestor instanceof Flickable && ancestor.interactive)
                 return true
@@ -36,7 +36,7 @@ QtObject {
             commit()
     }
     function commit() {
-        if (committed || canceled || !control.enabled || !control.visible)
+        if (committed || canceled || !control || !control.enabled || !control.visible)
             return
         committed = true
         activated()

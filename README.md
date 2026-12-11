@@ -135,7 +135,7 @@ the GUI's validation and generated files; runtime data is preserved on removal.
 
 CI builds and installs the no-GPIO GUI wheel against the released core dependency declared in `pyproject.toml`.
 `tox -p` and routine GitHub checks run the same selection: unit tests on Python
-3.11–3.14, Ruff, and ten representative native GUI smoke scenarios on Python 3.13.
+3.11–3.14, Ruff, and eleven representative native GUI smoke scenarios on Python 3.13.
 The smoke scenarios cover startup, shared button input, Pi-sized layout controls,
 and server/client maintenance scope. Both use the no-GPIO wheel and offscreen
 software rendering for GUI checks. Tox requires all four interpreters so a missing
@@ -148,7 +148,8 @@ the complete suite. To request it on GitHub without publishing anything, run the
 **Qt package checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
 accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for
-targeted diagnostics; release checks leave it empty and run the complete suite.
+targeted diagnostics on Python 3.13; release checks leave it empty and run the
+complete suite with the full Python matrix.
 The complete suite contains real hold
 and double-tap timing checks and takes substantially longer than the smoke suite.
 

@@ -142,14 +142,14 @@ Control {
     function cancelInteraction() {
         // Child QML methods may already be disposed during parent destruction.
         // Helper teardown owns no command state; retain command cleanup below.
-        if (!destroying) buttonFeedback.cancel()
+        if (!destroying && buttonFeedback && typeof buttonFeedback.cancel === "function") buttonFeedback.cancel()
         repeatTriggered = false
         interactionCanceled = true
         holdTimer.stop()
         doubleTapTimer.stop()
         keyboardPressed = false
         keyboardKey = 0
-        if (!destroying) pressGuard.cancel()
+        if (!destroying && pressGuard && typeof pressGuard.cancel === "function") pressGuard.cancel()
         if (commandPressed) {
             commandPressed = false
             pressCanceled()
@@ -670,7 +670,7 @@ Control {
     Timer {
         interval: root.repeatInterval
         repeat: true
-        running: !root.interactionCanceled && root.visible && root.enabled && root.repeatWhileHeld && !root.deferForHold && pressGuard.committed && root.pressed
+        running: !root.interactionCanceled && root.visible && root.enabled && root.repeatWhileHeld && !root.deferForHold && pressGuard && pressGuard.committed && root.pressed
         onTriggered: {
             root.repeatTriggered = true
             root.clicked()
@@ -712,9 +712,9 @@ Control {
                 root.beginPress()
             } else {
                 holdTimer.stop()
-                pressGuard.finish()
+                if (pressGuard && typeof pressGuard.finish === "function") pressGuard.finish()
                 root.finishPress()
-                buttonFeedback.finish()
+                if (buttonFeedback && typeof buttonFeedback.finish === "function") buttonFeedback.finish()
             }
         }
     }
@@ -730,7 +730,7 @@ Control {
         parent: root.pointerTarget
         enabled: root.enabled && root.holdWithinBounds
         acceptedDevices: PointerDevice.TouchScreen
-        gesturePolicy: pressGuard.scrollable ? TapHandler.DragThreshold : TapHandler.DragWithinBounds
+        gesturePolicy: pressGuard && pressGuard.scrollable ? TapHandler.DragThreshold : TapHandler.DragWithinBounds
     }
 
     Keys.onPressed: function(event) {
@@ -755,7 +755,7 @@ Control {
             root.activateCommand()
         root.keyboardPressed = false
         root.keyboardKey = 0
-        pressGuard.finish()
+        if (pressGuard && typeof pressGuard.finish === "function") pressGuard.finish()
         root.finishPress()
     }
 

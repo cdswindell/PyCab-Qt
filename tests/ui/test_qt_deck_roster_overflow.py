@@ -44,6 +44,11 @@ def evaluate(item, source):
     assert not expression.hasError(), expression.error().toString()
     return result[0] if isinstance(result, tuple) else result
 
+def roster_rows(roster):
+    # ListView can retain removed delegates; inspect only items in the current model.
+    return [row for index in range(roster.property("count"))
+            if (row := evaluate(roster, f"itemAtIndex({index})")) is not None]
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -64,20 +69,24 @@ def factory(argv):
                         def layout_settled():
                             overflowing = roster.property("contentHeight") > roster.height() + .5
                             gutter = bar.width() + bar.property("gutterGap") if overflowing else 0
-                            delegates = [item for item in roster.property("contentItem").childItems()
-                                         if "RosterRow" in item.objectName()]
+                            delegates = roster_rows(roster)
                             return (overflowing == (address == 0) and bar.isVisible() == overflowing
                                     and bar.property("gutterWidth") == gutter and bool(delegates)
                                     and all(abs(item.width() - (roster.width() - gutter)) < .5
                                             for item in delegates))
-                        wait_until(layout_settled, f"{scope} roster layout did not settle for filter {address}")
+                        try:
+                            wait_until(layout_settled, f"{scope} roster layout did not settle for filter {address}")
+                        except AssertionError:
+                            raise AssertionError((scope, address, roster.width(), roster.height(),
+                                                  roster.property("contentHeight"), bar.isVisible(),
+                                                  bar.property("gutterWidth"),
+                                                  [(item.objectName(), item.width()) for item in roster_rows(roster)])) from None
                         overflow = roster.property("contentHeight") > roster.height() + .5
                         assert overflow == (address == 0), (scope, address, roster.property("contentHeight"))
                         expected = bar.width() + bar.property("gutterGap") if overflow else 0
                         assert bar.isVisible() == overflow, (scope, address, "unexpected scrollbar")
                         assert bar.property("gutterWidth") == expected, (scope, address, "stale gutter")
-                        rows = [item for item in roster.property("contentItem").childItems()
-                                if "RosterRow" in item.objectName()]
+                        rows = roster_rows(roster)
                         assert rows, scope
                         for row in rows:
                             assert abs(row.width() - (roster.width() - expected)) < .5, (
