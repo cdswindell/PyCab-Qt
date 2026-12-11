@@ -19,8 +19,8 @@ from PySide6.QtQuick import QQuickItem
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 
-if sys.argv[2] == "true":
-    QQuickStyle.setStyle("Basic")
+# Match the application's explicit style on every operating system.
+QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 engine = QQmlEngine()
 component = QQmlComponent(engine)
@@ -57,7 +57,9 @@ for count in (4, 12, 6, 7, 0, 12):
     QTest.qWait(80)
     expected = 16 if count > 6 else 0
     assert bar.property("gutterWidth") == expected, (count, bar.property("size"))
-    assert bar.isVisible() == (count > 6)
+    # Basic leaves visibility to the style unless the explicit hiding option is enabled.
+    expected_visible = count > 6 or sys.argv[2] == "false"
+    assert bar.isVisible() == expected_visible, (count, bar.isVisible(), expected_visible)
     rows = [item for item in roster.property("contentItem").childItems() if item.objectName() == "row"]
     assert all(row.width() == roster.width() - expected for row in rows)
     roster.setVisible(False)

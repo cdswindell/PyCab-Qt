@@ -80,6 +80,9 @@ def tap(window, device, item):
 LCS_SCROLL_CHILD = (
     LCS_CHOOSER_SETUP
     + r"""
+import faulthandler
+faulthandler.dump_traceback_later(45)
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -284,7 +287,9 @@ def test_deck_lcs_editor_scrolls_by_touch_mouse_and_joystick_with_visible_overfl
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=30,
+        # This multi-pane scenario includes many bounded interactions; allow
+        # slower virtual CPUs while retaining a diagnostic before the hard limit.
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

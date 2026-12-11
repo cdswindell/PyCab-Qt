@@ -211,6 +211,17 @@ def factory(argv):
                                     assert popup_top.x() >= panel_top.x(), (popup_top, panel_top)
                                     assert popup_top.y() >= panel_top.y(), (popup_top, panel_top)
                                     assert popup_top.x() + keypad.property("width") <= panel_bottom.x()
+                                    wait_until(
+                                        lambda: keypad.property("parent").mapToScene(
+                                            QPointF(keypad.property("x"), keypad.property("y"))
+                                        ).y() + keypad.property("height") <= panel.mapToScene(
+                                            QPointF(panel.width(), panel.height())
+                                        ).y(),
+                                        "Keypad layout did not settle inside its pane",
+                                    )
+                                    popup_top = keypad.property("parent").mapToScene(
+                                        QPointF(keypad.property("x"), keypad.property("y")))
+                                    panel_bottom = panel.mapToScene(QPointF(panel.width(), panel.height()))
                                     assert popup_top.y() + keypad.property("height") <= panel_bottom.y()
                                 key = keypad.findChild(QObject, "tmccKeypadStartupButton" if startup
                                                        else "tmccKeypadShutdownButton")
