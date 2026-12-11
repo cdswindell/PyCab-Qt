@@ -430,6 +430,8 @@ def factory(argv):
                 assert 0 <= state.y() - name.y() - name.height() <= 3
                 assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
                 dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
+                wait_until(lambda: dismiss.width() == dismiss.height() == 44,
+                           "Deck dismiss key geometry must finish after the profile change")
                 assert dismiss.width() == dismiss.height() == 44
             assert target_list.height() >= 4 * 106, "At least four complete target tiles should fit"
             target_list.setProperty("contentY", max(0, target_list.property("contentHeight") - target_list.height()))
@@ -1565,7 +1567,10 @@ def factory(argv):
                     allow_startup.clear()
                     stick(target, 1.)
                     poll_for(500)
-                    assert startup_blocked.wait(1)
+                    # Ramp startup is dispatched through Qt before its worker can signal.
+                    # Continue delivering events instead of blocking that delivery thread.
+                    poll_until(startup_blocked.is_set)
+                    assert startup_blocked.is_set()
                     first_selection = pane.cab.controllerThrottleSpeed
                     poll_for(650)
                     assert pane.cab.controllerThrottleSpeed > first_selection, (

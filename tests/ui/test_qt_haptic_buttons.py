@@ -226,8 +226,12 @@ def factory(argv):
             deck._timer.stop()
             pane = deck.right
             def visible_named(name):
-                return next(item for item in descendants(pane.workspace)
-                            if item.isVisible() and item.objectName() == name)
+                def find():
+                    return next((item for item in descendants(pane.workspace)
+                                 if item.isVisible() and item.objectName() == name), None)
+                # Model rows are delivered asynchronously after changing roster scope.
+                wait_until(lambda: find() is not None, "The requested roster control must become visible: " + name)
+                return find()
             touch = os.environ['HAPTIC_CASE'] == 'roster-touch'
             device = QTest.createTouchDevice()
             def tap(item):
