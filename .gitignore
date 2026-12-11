@@ -12,12 +12,15 @@
 .idea/*
 .pytrain.history
 .tox/
+/src/pytrain/gui/images/engine_gui/Thumbs.db
 __pycache__
 accessory_config.json
+build/
 buttons.py
 cache/
 coverage.json
 coverage.xml
+dist-nogpio/
 dist/
 htmlcov/
 pytrain.history
@@ -26,7 +29,4 @@ raspinfo.txt
 replay.txt
 src/*.egg-info/
 src/pytrain/_version.py
-/src/pytrain/gui/images/engine_gui/Thumbs.db
-dist-nogpio/
 src/pytrain_ui/_version.py
-build/
