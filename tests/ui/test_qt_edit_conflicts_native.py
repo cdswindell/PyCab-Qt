@@ -154,7 +154,9 @@ def checks(app,window,deck):
             button=visible(window,"stateInfoIdentity-number")
             QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,
                              button.mapToScene(button.boundingRect().center()).toPoint())
-            QTest.qWait(25)
+            wait_until(lambda: any(item.objectName()=="stateInfoFieldEntry" and item.isVisible()
+                                   for item in descendants(window.contentItem())),
+                       "The identity field editor did not open for " + target + " " + scope)
             entry=visible(window,"stateInfoFieldEntry")
             entry.setProperty("text","1234")
             vars(state).update(_speed=24,_smoke=3,_direction=True)

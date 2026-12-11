@@ -90,13 +90,13 @@ configured = ConfiguredAccessory(
 failures = []
 qml_warnings = []
 sent = []
-qInstallMessageHandler(
-    lambda _type, _context, message: (
-        qml_warnings.append(message)
-        if ".qml" in message or "TypeError" in message or "ReferenceError" in message
-        else None
-    )
-)
+def capture_qml_warning(_type, _context, message):
+    if ".qml" in message or "TypeError" in message or "ReferenceError" in message:
+        # Retain the interaction that triggered the warning, including event delivery.
+        qml_warnings.append(message + "\n" + "".join(traceback.format_stack(limit=4)))
+
+
+qInstallMessageHandler(capture_qml_warning)
 
 
 def pump_events(milliseconds):
