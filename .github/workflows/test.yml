@@ -12,9 +12,14 @@ on:
         description: Optional pytest name filter for targeted GUI diagnostics
         type: string
         default: ""
+      qt_version:
+        description: Optional PySide6 version for manual compatibility diagnostics
+        type: string
+        default: ""
 jobs:
   test:
     uses: ./.github/workflows/release-checks.yml
     with:
       full_gui: ${{ github.event_name == 'workflow_dispatch' && inputs.full_gui }}
       gui_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.gui_filter || '' }}
+      qt_version: ${{ github.event_name == 'workflow_dispatch' && inputs.qt_version || '' }}

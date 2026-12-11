@@ -144,16 +144,18 @@ interpreters so a missing version cannot silently skip a required check. Initial
 longer than subsequent runs.
 
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
-`tox -e qt-gui` runs the complete native GUI suite sequentially.
-Use `tox -e qt-gui -- -n 12 --dist=loadfile` to run it with twelve workers,
-or substitute another worker count. GitHub runs the
+`tox -e qt-gui` runs the complete native GUI suite with twelve workers.
+Use `tox -e qt-gui -- -n 4` to choose another worker count, or `-n 0` for a
+sequential run. GitHub runs the
 complete GUI suite with four workers. Release checks always require the complete
 suite. To request it on GitHub without publishing anything, run the **Qt package
 checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
 accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for
 targeted diagnostics on Python 3.13; release checks leave it empty and run the
-complete suite with the full Python matrix.
+complete suite with the full Python matrix. Manual runs can also set **qt_version**
+to compare a specific PySide6 release; ordinary and release checks use the package's
+declared dependencies without that override.
 The complete suite contains real hold
 and double-tap timing checks and takes substantially longer than the smoke suite.
 

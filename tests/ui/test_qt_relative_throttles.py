@@ -280,7 +280,8 @@ def factory(argv):
                         wait_until(lambda: bool(requests))
                         assert slider.property("value") == 3
                         assert all(r.scope == CommandScope.ACC and r.address == 29 and r.data == 3 for r in requests)
-                        QTest.qWait(230)
+                        wait_until(lambda: len(requests) >= 2,
+                                   "The visible control must own held-stick repetition")
                         assert len(requests) >= 2, "The visible control must own held-stick repetition"
                         deck._router.handle(DeckAction(movement, side, 0.0, "changed"))
                         assert slider.property("value") == 0
@@ -313,7 +314,8 @@ def factory(argv):
                             point = arrow.mapToScene(arrow.boundingRect().center()).toPoint()
                             before = len(requests)
                             QTest.mousePress(window, Qt.LeftButton, pos=point)
-                            QTest.qWait(360)
+                            wait_until(lambda: len(requests) >= before + 3 and slider.property("value") > 0,
+                                       "The held step key must repeat through the visible slider")
                             assert len(requests) >= before + 3 and slider.property("value") > 0
                             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
                             assert slider.property("value") == 0

@@ -10,6 +10,10 @@ on:
         description: Optional name filter for manual diagnostics; releases leave this empty
         type: string
         default: ""
+      qt_version:
+        description: Optional PySide6 version for manual compatibility diagnostics
+        type: string
+        default: ""
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,6 +29,11 @@ jobs:
       - run: python -m pip install -r tests/requirements.txt
       - run: python scripts/build_nogpio.py
       - run: python -m pip install dist-nogpio/*.whl
+      - name: Select optional Qt compatibility version
+        if: inputs.qt_version != ''
+        env:
+          QT_COMPAT_VERSION: ${{ inputs.qt_version }}
+        run: python -m pip install "PySide6==$QT_COMPAT_VERSION"
       - run: ruff check . && ruff format --check .
       - run: pytest
       - name: GUI smoke scenarios
