@@ -1123,6 +1123,9 @@ def app_factory(argv):
                 if artwork is not None:
                     for gesture in ("double_click", "hold"):
                         point = artwork.mapToScene(artwork.boundingRect().center()).toPoint()
+                        # Settle pointer hit testing before delivering the real gesture.
+                        QTest.mouseMove(window, point)
+                        pump_events(30)
                         if gesture == "hold":
                             QTest.mousePress(window, Qt.LeftButton, pos=point)
                             pump_events(900)
