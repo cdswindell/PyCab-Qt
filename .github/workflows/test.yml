@@ -20,6 +20,10 @@ on:
         description: Disable the QML JIT for manual runtime diagnostics
         type: boolean
         default: false
+      qml_gc_nonincremental:
+        description: Use nonincremental QML garbage collection for manual diagnostics
+        type: boolean
+        default: false
 jobs:
   test:
     uses: ./.github/workflows/release-checks.yml
@@ -28,3 +32,4 @@ jobs:
       gui_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.gui_filter || '' }}
       qt_version: ${{ github.event_name == 'workflow_dispatch' && inputs.qt_version || '' }}
       qml_interpreter: ${{ github.event_name == 'workflow_dispatch' && inputs.qml_interpreter }}
+      qml_gc_nonincremental: ${{ github.event_name == 'workflow_dispatch' && inputs.qml_gc_nonincremental }}
