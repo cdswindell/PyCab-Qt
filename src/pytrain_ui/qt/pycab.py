@@ -138,6 +138,18 @@ class QtCabCommand(CommandBase):
             if self.pytrain is not None and self.pytrain.admin_exit_requested:
                 return 0
             options = getattr(self._cli, "args", None)
+            standalone_panel = getattr(options, "standalone_panel", None)
+            if isinstance(standalone_panel, str):
+                from .app import run_standalone
+
+                return run_standalone(
+                    standalone_panel,
+                    width=options.width,
+                    height=options.height,
+                    full_screen=options.full_screen,
+                    row_height=options.row_height,
+                    scale_by=options.scale_by,
+                )
             if getattr(options, "layout", False) is True:
                 from .app import run_layout
 

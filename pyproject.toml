@@ -28,6 +28,8 @@ dependencies = [
 [project.scripts]
 pycab-qt = "pytrain_ui.qt.pycab:main"
 pycontrols = "pytrain_ui.qt.pycontrols:main"
+pyroutes-qt = "pytrain_ui.qt.routes:main"
+lcs-qt = "pytrain_ui.qt.lcs:main"
 make_pycab = "pytrain_ui.qt.configure:main"
 
 [project.urls]

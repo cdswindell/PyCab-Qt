@@ -129,6 +129,38 @@ def run_layout(
     )
 
 
+def run_standalone(
+    panel: str,
+    *,
+    width=None,
+    height=None,
+    full_screen=None,
+    row_height=None,
+    scale_by=1.0,
+) -> int:
+    """Open the existing Routes or LCS panel in its own synchronized runtime window."""
+    from pytrain.protocol.constants import CommandScope
+
+    if panel not in ("routes", "lcs"):
+        raise ValueError("The standalone panel must be routes or lcs")
+    if not isfinite(scale_by) or scale_by <= 0:
+        raise ValueError("The control scale must be finite and positive")
+    if any(value is not None and value <= 0 for value in (width, height)):
+        raise ValueError("Window dimensions must be greater than zero")
+    return _run(
+        CommandScope.ENGINE,
+        1,
+        [],
+        width=width,
+        height=height,
+        full_screen=full_screen,
+        explicit_target=True,
+        row_height=row_height,
+        standalone_panel=panel,
+        standalone_scale_by=scale_by,
+    )
+
+
 def _run(
     scope,
     tmcc_id,
@@ -149,6 +181,8 @@ def _run(
     launch_id=39,
     track_id=None,
     row_height=None,
+    standalone_panel=None,
+    standalone_scale_by=1.0,
 ) -> int:
     if row_height is not None and row_height not in ("small", "large"):
         raise ValueError("The row height must be small or large")
@@ -281,8 +315,8 @@ def _run(
         cab = CabController(
             pane_scope,
             pane_id,
-            remember_initial=not pane_catalog,
-            create_initial=initial_selection is None or initial_selection.tmcc_id > 0,
+            remember_initial=not pane_catalog and not standalone_panel,
+            create_initial=not standalone_panel and (initial_selection is None or initial_selection.tmcc_id > 0),
             remembered_targets=session.targets if session else None,
             background_refresh=True,
             request_sender=request_sender.submit,
@@ -353,7 +387,7 @@ def _run(
             context_name = side + name[0].upper() + name[1:] if side else name
             engine.rootContext().setContextProperty(context_name, controller)
     engine.rootContext().setContextProperty("startFullscreen", fullscreen)
-    gamepad = None if deck or layout_panels else QtGamepadInput(QtCabInputSink(cab), cab)
+    gamepad = None if deck or layout_panels or standalone_panel else QtGamepadInput(QtCabInputSink(cab), cab)
     if deck:
         from .deck import QtDeckController
 
@@ -374,14 +408,29 @@ def _run(
         engine.rootContext().setContextProperty("layoutWindowHeight", height)
 
     def remember_current_target() -> None:
-        if not deck and not layout_panels and cab.scope in {CommandScope.ENGINE.name, CommandScope.TRAIN.name}:
+        if (
+            not deck
+            and not layout_panels
+            and not standalone_panel
+            and cab.scope in {CommandScope.ENGINE.name, CommandScope.TRAIN.name}
+        ):
             save_cab_target(CommandScope[cab.scope], cab.tmccId)
 
-    if not deck and not layout_panels:
+    if not deck and not layout_panels and not standalone_panel:
         cab.stateChanged.connect(remember_current_target)
 
+    if standalone_panel:
+        engine.rootContext().setContextProperty("standalonePanel", standalone_panel)
+        engine.rootContext().setContextProperty("standaloneScaleBy", standalone_scale_by)
+
     qml = files(f"{__package__}.qml").joinpath(
-        "LayoutMain.qml" if layout_panels else "SteamDeckMain.qml" if deck else "Main.qml"
+        "StandaloneMain.qml"
+        if standalone_panel
+        else "LayoutMain.qml"
+        if layout_panels
+        else "SteamDeckMain.qml"
+        if deck
+        else "Main.qml"
     )
     with as_file(qml) as qml_path:
         engine.load(QUrl.fromLocalFile(str(qml_path)))

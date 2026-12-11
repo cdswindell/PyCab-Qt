@@ -26,6 +26,17 @@ push follows successful builds and availability of both core 2.17.0 packages.
 options, `-deck` for two cabs, `-client` for discovery, `-server IP` for a specific
 PyTrain server, or `-base [IP]` for direct Base3 operation. `pycab` remains Tk.
 
+`pyroutes-qt` opens the existing Qt Routes roster and Route Builder in its own
+window; `lcs-qt` opens the Qt LCS module configuration and My Modules interface.
+These commands retain the PyTrain Tk commands `pyroutes`, `lcs`, and `pylcs`.
+Both Qt utilities accept the same connection, logging, and serial options as the
+Cab, including `-client`, `-server IP`, `-base [IP]`, `-ser2`, `-port`,
+`-baudrate`, `-debug`, and `-echo`. Display dimensions are automatic, with
+optional `-width`, `-height`, `-scale-by`, `-row-height small|large`,
+`-full-screen`, and `-windowed` overrides. They use the current working directory
+for runtime files and the same synchronization, restart, and shutdown lifecycle.
+They do not require a `buttons.py` file. Use `-help` for all utility options.
+
 In a PyTrain buttons.py file, import `QtCabGui` from `pytrain_ui.qt.gui`, or
 `QtControlsGui` from `pytrain_ui.qt.controls_gui`, and construct one GUI against
 the existing runtime. PyTrain runs its event loop on the main thread after the
@@ -96,6 +107,8 @@ checkout on macOS, Steam Deck, or another system without GPIO:
 ../bin/python -m pip install -r requirements-nogpio.txt -r tests/requirements.txt
 ../bin/python cli/pycab-qt.py -client
 ../bin/python cli/pycontrols.py -client
+../bin/python cli/pyroutes-qt.py -client
+../bin/python cli/lcs-qt.py -client
 ../bin/python cli/make_pycab.py
 ```
 

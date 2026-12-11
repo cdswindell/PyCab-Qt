@@ -20,7 +20,13 @@ def source_checkout(tmp_path: Path) -> Path:
     package.mkdir(parents=True)
     (package.parent / "__init__.py").touch()
     (package / "__init__.py").touch()
-    for command, module in (("pycab-qt", "pycab"), ("pycontrols", "pycontrols"), ("make_pycab", "configure")):
+    for command, module in (
+        ("pycab-qt", "pycab"),
+        ("pycontrols", "pycontrols"),
+        ("make_pycab", "configure"),
+        ("pyroutes-qt", "routes"),
+        ("lcs-qt", "lcs"),
+    ):
         shutil.copy2(launchers / f"{command}.py", checkout / "cli" / f"{command}.py")
         (package / f"{module}.py").write_text(
             "import json, os, sys\n"
@@ -58,7 +64,14 @@ def launcher_environment() -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    "command,module", [("pycab-qt", "pycab"), ("pycontrols", "pycontrols"), ("make_pycab", "configure")]
+    "command,module",
+    [
+        ("pycab-qt", "pycab"),
+        ("pycontrols", "pycontrols"),
+        ("make_pycab", "configure"),
+        ("pyroutes-qt", "routes"),
+        ("lcs-qt", "lcs"),
+    ],
 )
 def test_python_source_launcher_uses_checkout_and_preserves_arguments(
     source_checkout: Path, tmp_path: Path, command: str, module: str
@@ -73,7 +86,7 @@ def test_python_source_launcher_uses_checkout_and_preserves_arguments(
     assert data["python"] == sys.executable
 
 
-@pytest.mark.parametrize("command", ["pycab-qt", "pycontrols", "make_pycab"])
+@pytest.mark.parametrize("command", ["pycab-qt", "pycontrols", "make_pycab", "pyroutes-qt", "lcs-qt"])
 def test_python_source_launcher_preserves_application_exit_status(
     source_checkout: Path, tmp_path: Path, command: str
 ) -> None:
@@ -84,7 +97,7 @@ def test_python_source_launcher_preserves_application_exit_status(
     assert result.returncode == 23, result.stderr
 
 
-@pytest.mark.parametrize("command", ["pycab-qt", "pycontrols", "make_pycab"])
+@pytest.mark.parametrize("command", ["pycab-qt", "pycontrols", "make_pycab", "pyroutes-qt", "lcs-qt"])
 def test_importing_source_launcher_does_not_start_gui_or_change_search_path(
     source_checkout: Path, tmp_path: Path, command: str
 ) -> None:
