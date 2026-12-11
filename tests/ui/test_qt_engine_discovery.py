@@ -15,11 +15,11 @@ import traceback
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QObject, QTimer, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickWindow
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.pdi.base_req import BaseReq
@@ -91,13 +91,32 @@ def factory(argv):
                 return result[0]
 
             def click(item):
+                wait_for(item.isVisible)
                 point = item.mapToScene(item.boundingRect().center()).toPoint()
+                QTest.mouseMove(window, point)
+                deadline = monotonic() + 2
+                stable_since = monotonic()
+                while monotonic() < deadline and monotonic() - stable_since < .08:
+                    QGuiApplication.processEvents()
+                    sleep(.002)
+                    current = item.mapToScene(item.boundingRect().center()).toPoint()
+                    if current != point:
+                        point = current
+                        stable_since = monotonic()
+                assert monotonic() - stable_since >= .08, "The discovery control did not settle"
+                clicked = QSignalSpy(item.clicked) if item.metaObject().indexOfSignal("clicked()") >= 0 else None
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
+                if clicked is not None:
+                    wait_for(lambda: clicked.count() == 1)
+
+            def text_buttons(text):
+                return [item for item in descendants(window.contentItem())
+                        if item.isVisible() and item.property("text") == text
+                        and item.metaObject().indexOfSignal("clicked()") >= 0]
 
             def click_text(text):
-                click(next(item for item in descendants(window.contentItem())
-                           if item.isVisible() and item.property("text") == text
-                           and item.metaObject().indexOfSignal("clicked()") >= 0))
+                wait_for(lambda: bool(text_buttons(text)))
+                click(text_buttons(text)[0])
 
             def wait_for(predicate):
                 deadline = monotonic() + 2
@@ -109,8 +128,10 @@ def factory(argv):
             value('changeScope("ENGINE", true)')
             QTest.qWait(40)
             click_text("8")
+            keypad_closed = QSignalSpy(workspace.findChild(QObject, "engineTmccKeypad").closed)
             click(next(item for item in descendants(window.contentItem())
                        if item.isVisible() and item.objectName() == "tmccKeypadSetAddressButton"))
+            wait_for(lambda: keypad_closed.count() == 1)
 
             if mode != "before_open":
                 wait_for(lambda: workspace.property("stateInfoVisible"))
@@ -143,7 +164,8 @@ def factory(argv):
                     assert workspace.property("stateInfoVisible") and controller.model["creating"]
                     assert controller.model["identity"][0]["value"] == "My Locomotive"
                     assert not ready
-                    click(named("closeStateInfoButton"))
+                    click(next(item for item in descendants(window.contentItem())
+                               if item.isVisible() and item.objectName() == "closeStateInfoButton"))
                     QTest.qWait(20)
                     click_text("Discard")
                 elif mode == "editor_open":
