@@ -114,8 +114,8 @@ def test_conflicted_fields_keep_drafts_and_reload_without_blocking_the_other_pan
 # Use the real field popup and deletion notification without sending hardware output.
 # noinspection SpellCheckingInspection
 FIELD_CONFLICT_PROGRAM = r"""
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtTest import QSignalSpy, QTest
 from pytrain.protocol.constants import CommandScope
 from pytrain.pdi.base_req import BaseReq
 from pytrain.pdi.constants import PdiCommand
@@ -156,7 +156,13 @@ def checks(app,window,deck):
             point=button.mapToScene(button.boundingRect().center()).toPoint()
             QTest.mouseMove(window,point)
             QTest.qWait(30)
+            point=button.mapToScene(button.boundingRect().center()).toPoint()
+            clicked=QSignalSpy(button.clicked)
             QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+            wait_until(lambda: clicked.count()==1,
+                       "The identity button did not accept the click for " + target + " " + scope
+                       + " at " + str(point) + "; enabled=" + str(button.isEnabled())
+                       + "; size=" + str((button.width(),button.height())))
             wait_until(lambda: any(item.objectName()=="stateInfoFieldEntry" and item.isVisible()
                                    for item in descendants(window.contentItem())),
                        "The identity field editor did not open for " + target + " " + scope)
@@ -180,8 +186,13 @@ def checks(app,window,deck):
             wait_until(lambda: bool(info.model.get("conflicts",{}).get("record")))
             assert pane.workspace.property("stateInfoVisible")
             assert entry.property("text")=="1234", "External deletion must preserve the open field draft"
+            editor=next(item for item in pane.workspace.findChildren(QObject)
+                        if item.objectName()=="stateInfoFieldEditor" and item.property("visible"))
+            closed=QSignalSpy(editor.closed)
             pane.evaluate('window.closeStateInfo()')
-            wait_until(lambda: not entry.isVisible(), "The previous pane's field editor did not close")
+            # The pane's input shield is released on closed, after the exit transition.
+            wait_until(lambda: closed.count()==1, "The previous pane's field editor did not close")
+            assert not entry.isVisible()
 run_deck_checks(checks)
 """
 
