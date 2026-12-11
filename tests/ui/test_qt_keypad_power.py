@@ -168,7 +168,11 @@ def factory(argv):
             sent = []
             with patch.object(CommandReq, "send", lambda request, **_kwargs: sent.append(request)):
                 for profile in ("pi", "pycab", "deck"):
+                    # Device previews are macOS-only. Activate actual Deck pane
+                    # mode explicitly so Linux exercises the same scoped bounds.
+                    pane.workspace.setProperty("deckPane", profile == "deck")
                     pane.workspace.setProperty("previewProfile", profile)
+                    assert pane.workspace.property("steamDeckLayout") is (profile == "deck")
                     for legacy in (False, True):
                         commands = Engine2 if legacy else Engine1
                         for scope, address, previous_scope, previous_id in (
