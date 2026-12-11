@@ -17,6 +17,8 @@ Rectangle {
     function loadAccessory() {
         const key = root.controller.detail.key || ""
         if (key === loadedAccessoryKey) return
+        // Deliver visibility cancellation while the old component context is alive.
+        if (detailLoader.item) detailLoader.item.visible = false
         detailLoader.active = false
         loadedAccessoryKey = key
         detailLoader.active = key !== ""

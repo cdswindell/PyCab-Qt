@@ -167,8 +167,7 @@ Control {
     ToolTip.delay: 500
     ToolTip.visible: root.enabled && root.pressed && root.holdHint.length > 0 && !root.holdTriggered
 
-    readonly property ScrollPressGuard interactionGuard: pressGuard
-    ScrollPressGuard {
+    readonly property ScrollPressGuard interactionGuard: ScrollPressGuard {
         id: pressGuard
         control: root
         onActivated: root.activateCommand()
