@@ -141,6 +141,7 @@ def test_launcher_restores_directory_and_preserves_environment_and_extra_argumen
     python.write_text(
         f"#!{sys.executable}\nimport json, os, sys\n"
         "from pathlib import Path\n"
+        "print('launcher stdout')\nprint('launcher stderr', file=sys.stderr)\n"
         "Path('result.json').write_text(json.dumps({'cwd':os.getcwd(), 'args':sys.argv[1:], "
         "'display':os.environ.get('DISPLAY'), 'literal':os.environ['LAUNCH_LITERAL']}))\n"
     )
@@ -165,7 +166,9 @@ def test_launcher_restores_directory_and_preserves_environment_and_extra_argumen
     assert record["args"] == config.command()[1:] + ["argument with spaces"]
     assert record["display"] == ":77"
     assert record["literal"] == "$(touch unwanted) 'quoted'"
-    assert (work / ".pycab-launch.log").is_file()
+    assert result.stdout == b"launcher stdout\n"
+    assert result.stderr == b"launcher stderr\n"
+    assert not (work / ".pycab-launch.log").exists()
     assert not (work / "unwanted").exists()
 
 

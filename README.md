@@ -66,8 +66,7 @@ Preview or test the launch before installation. **Install launcher** writes `~/l
 runs manually or through optional Linux desktop-login autostart. Select that option
 on the **Startup** tab before pressing **Install launcher**; the result explicitly
 reports whether desktop autostart is enabled. It invokes the selected
-Python directly, without activation, and writes startup diagnostics to `.pycab-launch.log`
-in the working directory. Generated files receive dated backups. Removal preserves
+Python directly, without activation, and keeps output on stdout and stderr. Generated files receive dated backups. Removal preserves
 runtime data, custom Python files, and backups. Steam Deck installation is handled by
 PyCab-Flatpak, outside this tool.
 

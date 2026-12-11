@@ -445,7 +445,7 @@ class ConfigurationDialog(QDialog):
                     f"Working directory: {config.directory}\nPython: {config.interpreter}\n"
                     f"Autostart: {'enabled' if self.autostart.isChecked() else 'disabled'}\n"
                     f"Launcher: {destinations['launcher']}\nProfile: {destinations['config']}\n"
-                    f"Startup diagnostics: {config.directory / '.pycab-launch.log'}\n\n"
+                    "Output: stdout and stderr\n\n"
                 )
                 self.output.setPlainText(summary + preview(config))
                 return
@@ -486,8 +486,7 @@ class ConfigurationDialog(QDialog):
                 process = result
                 self.processes.append(process)
                 self.output.setPlainText(
-                    f"Test launch started (PID {process.pid}).\n"
-                    f"Startup diagnostics: {config.directory / '.pycab-launch.log'}"
+                    f"Test launch started (PID {process.pid}).\nOutput is sent to stdout and stderr."
                 )
         except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Configuration", str(exc))

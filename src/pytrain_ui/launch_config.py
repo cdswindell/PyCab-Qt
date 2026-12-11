@@ -301,7 +301,6 @@ def preview(config: LaunchConfig, home: Path | None = None) -> str:
         )
     for name, value in config.environment:
         lines.append("export " + name + "=" + shlex.quote(value))
-    lines.append("exec >> .pycab-launch.log 2>&1")
     lines.append("exec " + shlex.join(command) + ' "$@"')
     return "\n".join(lines) + "\n"
 

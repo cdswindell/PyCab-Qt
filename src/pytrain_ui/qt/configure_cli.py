@@ -159,10 +159,7 @@ def main(args: list[str] | None = None) -> int:
             print("Desktop autostart: " + ("ENABLED" if locations["autostart"].is_file() else "DISABLED"))
         else:
             process = test_launch(config)
-            print(
-                f"Test launch started (PID {process.pid}).\n"
-                f"Startup diagnostics: {config.directory / '.pycab-launch.log'}"
-            )
+            print(f"Test launch started (PID {process.pid}).\nOutput is sent to stdout and stderr.")
         return 0
     except KeyboardInterrupt:
         return 130
