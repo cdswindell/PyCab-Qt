@@ -765,6 +765,8 @@ ApplicationWindow {
     }
     AccessoryCatalog {
         id: roster
+        // This scenario checks desktop row geometry; Linux otherwise defaults to compact rows.
+        compactRows: false
         width: parent.width
         height: parent.height - 106
         compactTabs: win.compactTabs
@@ -1053,7 +1055,9 @@ for label, regular_height, relay_height in (("Small", 112, 146), ("Large", 156, 
             if not row.objectName().startswith("accessoryRosterRow-"):
                 continue
             relay = row.objectName().endswith(("ASC2", "BPC2"))
-            assert row.height() == (relay_height if relay else regular_height)
+            assert row.height() == (relay_height if relay else regular_height), (
+                row.objectName(), row.height(), label, width
+            )
             for action_button in descendants(row):
                 if not action_button.isVisible() or action_button.metaObject().indexOfSignal("clicked()") < 0:
                     continue
