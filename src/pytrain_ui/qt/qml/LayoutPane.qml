@@ -10,13 +10,16 @@ Rectangle {
     property string loadedAccessoryKey: ""
     Connections {
         target: root.controller
-        function onDetailChanged() {
-            const key = root.controller.detail.key || ""
-            if (key === root.loadedAccessoryKey) return
-            detailLoader.active = false
-            root.loadedAccessoryKey = key
-            detailLoader.active = key !== ""
-        }
+        // Other detail bindings are still being notified. Retire their QML
+        // context only after the current signal delivery has finished.
+        function onDetailChanged() { Qt.callLater(root.loadAccessory) }
+    }
+    function loadAccessory() {
+        const key = root.controller.detail.key || ""
+        if (key === loadedAccessoryKey) return
+        detailLoader.active = false
+        loadedAccessoryKey = key
+        detailLoader.active = key !== ""
     }
     signal focused()
     color: "#102858"
