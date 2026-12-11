@@ -19,11 +19,18 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
+from shiboken6 import delete
 
+from pytrain.db.component_state_store import ComponentStateStore
 from pytrain_ui.qt import admin_controller as module
+from pytrain_ui.qt.qml_runtime import configure_qml_memory
 
+configure_qml_memory()
+QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
+store = ComponentStateStore.build()
 server = sys.argv[1] == "server"
 runtime = SimpleNamespace(is_server=server, server_version=None, echo=False, debug=False,
                           is_synchronized=lambda: False)
@@ -68,11 +75,14 @@ panel.setVisible(False)
 panel.setVisible(True)
 QTest.qWait(30)
 assert panel.property("allNodes") is server
+# Retire QML while its controller is still alive, matching application teardown.
 panel.setVisible(False)
-panel.deleteLater()
-app.processEvents()
-admin.close()
 window.close()
+delete(panel)
+delete(component)
+delete(engine)
+admin.close()
+delete(window)
 """
 
 
@@ -88,3 +98,5 @@ def test_management_scope_matches_runtime_role_and_update_stays_available(role):
         timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    for error in ("TypeError:", "ReferenceError:", "ComponentStateStore not built"):
+        assert error not in result.stderr, result.stderr
