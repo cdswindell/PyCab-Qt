@@ -79,4 +79,4 @@ jobs:
           QT_QUICK_BACKEND: software
           QV4_FORCE_INTERPRETER: ${{ inputs.qml_interpreter && '1' || '' }}
           QV4_GC_TIMELIMIT: ${{ inputs.qml_gc_nonincremental && '0' || '' }}
-        run: pytest -o addopts= -m qt_performance -n 0 -vv --tb=short -o faulthandler_timeout=120
+        run: pytest -o addopts= -m qt_performance -n 0 -vv -s --tb=short -o faulthandler_timeout=120

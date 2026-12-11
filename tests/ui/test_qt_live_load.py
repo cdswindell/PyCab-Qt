@@ -1,8 +1,5 @@
 """Sustained feedback makes progress without putting capture or waits on Qt."""
 
-import os
-import subprocess
-import sys
 from dataclasses import replace
 from threading import Event, Thread, get_ident
 from time import perf_counter, sleep
@@ -23,6 +20,7 @@ from pytrain_ui.qt.cab_snapshot import CabSnapshot
 from pytrain_ui.qt.launch_controller import LaunchPadController
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
 from tests.ui.test_qt_deck import DECK_CHILD
+from tests.ui.native_deck_support import run_native_program
 from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.test_qt_record_transactions import records as records
 
@@ -259,14 +257,8 @@ def factory(argv):
 @pytest.mark.qt_gui
 @pytest.mark.qt_performance
 def test_populated_deck_keeps_feedback_input_painting_and_close_responsive():
-    result = subprocess.run(
-        [sys.executable, "-c", LIVE_LOAD_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    # Personal preferences and preceding scenarios must not change the benchmark.
+    result = run_native_program(LIVE_LOAD_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to refresh GUI snapshot"):
         assert error not in result.stderr, result.stderr
