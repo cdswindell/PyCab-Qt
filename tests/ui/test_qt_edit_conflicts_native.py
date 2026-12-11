@@ -125,8 +125,9 @@ store = populate_deck_store()
 def descendants(item):
     yield item
     for child in item.childItems(): yield from descendants(child)
-def visible(window,name):
-    return next(item for item in descendants(window.contentItem()) if item.objectName()==name and item.isVisible())
+def visible(parent,name):
+    content=parent.contentItem() if hasattr(parent,"contentItem") else parent
+    return next(item for item in descendants(content) if item.objectName()==name and item.isVisible())
 def readback(state,number):
     state.comp_data.road_number=number
     packet=BaseReq(state.tmcc_id,PdiCommand.BASE_MEMORY,scope=state.scope,data_bytes=state.comp_data.as_bytes())
@@ -151,9 +152,11 @@ def checks(app,window,deck):
             info=pane.controllers["stateInfoController"]
             wait_until(lambda: bool(info.model.get("editable")))
             QTest.qWait(35)
-            button=visible(window,"stateInfoIdentity-number")
-            QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,
-                             button.mapToScene(button.boundingRect().center()).toPoint())
+            button=visible(pane.workspace,"stateInfoIdentity-number")
+            point=button.mapToScene(button.boundingRect().center()).toPoint()
+            QTest.mouseMove(window,point)
+            QTest.qWait(30)
+            QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
             wait_until(lambda: any(item.objectName()=="stateInfoFieldEntry" and item.isVisible()
                                    for item in descendants(window.contentItem())),
                        "The identity field editor did not open for " + target + " " + scope)
@@ -178,6 +181,7 @@ def checks(app,window,deck):
             assert pane.workspace.property("stateInfoVisible")
             assert entry.property("text")=="1234", "External deletion must preserve the open field draft"
             pane.evaluate('window.closeStateInfo()')
+            wait_until(lambda: not entry.isVisible(), "The previous pane's field editor did not close")
 run_deck_checks(checks)
 """
 
