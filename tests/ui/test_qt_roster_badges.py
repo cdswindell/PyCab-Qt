@@ -16,6 +16,7 @@ from unittest.mock import PropertyMock
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QFontMetricsF
 from pytrain.db.component_state import ComponentState
+from pytrain_ui.qt.snapshot_loader import SnapshotLoader
 
 title = "W" * 32
 # Exercise the presentation limit independently of Base memory serialization.
@@ -81,6 +82,20 @@ def app_factory(argv):
                              'window.accessoryOperatingVisible=false')
                     if scope == "ACCESSORY":
                         evaluate('accessoryCatalog.typeFilter="TMCC"')
+                    # A scope change queues background catalog captures. Finish them before
+                    # retaining delegates across the later text-layout and marquee checks.
+                    captures = [reader for controller_name in (
+                        "engineCatalogController", "switchOpsController", "routeOpsController",
+                        "accessoryCatalogController")
+                        for reader in context.contextProperty(controller_name).findChildren(SnapshotLoader)]
+                    assert captures, "The native fixture must observe its background catalog readers"
+                    def catalogs_ready():
+                        # Inspect lifecycle state only to establish this fixture's capture boundary.
+                        # noinspection PyProtectedMember
+                        return all(not reader._pending and not reader._dirty and not reader._timer.isActive()
+                                   for reader in captures)
+                    wait_until(catalogs_ready)
+                    assert catalogs_ready(), "Catalog capture must complete before inspecting row delegates"
                     for size,index in (("small",0),("large",2)):
                         preferences.setPreferredSize(size)
                         QTest.qWait(60)
