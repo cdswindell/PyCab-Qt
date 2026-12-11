@@ -149,7 +149,9 @@ def factory(argv):
                         QTest.touchEvent(window, device).press(0, point, window).commit()
                     else:
                         QTest.mousePress(window, Qt.LeftButton, pos=point)
-                    QTest.qWait(20)
+                    # A deliberate pause must not commit a choice before a later drag.
+                    # This also models a busy event loop between native pointer frames.
+                    QTest.qWait(250 if start_on_button else 20)
                     for distance in (25, 55, 90, 130):
                         position = point - QPoint(0, distance)
                         if use_touch:
@@ -164,7 +166,9 @@ def factory(argv):
                         QTest.mouseRelease(window, Qt.LeftButton, pos=position)
                     QTest.qWait(200)
                     assert flick.property("contentY") > 20, (target, use_touch, start_on_button)
-                    assert controller.options == before, "Dragging across an option must not change it"
+                    assert controller.options == before, (
+                        "Dragging across an option must not change it", target, use_touch, start_on_button,
+                        before, controller.options)
                     check_highlight()
                 assert QMetaObject.invokeMethod(flick, "cancelFlick", Qt.DirectConnection)
                 maximum_scroll = flick.property("contentHeight") - flick.height()

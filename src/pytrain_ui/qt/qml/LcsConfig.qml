@@ -560,6 +560,8 @@ Popup {
                             model: modelData.choices
                             delegate: CabButton {
                                 property bool controllerChoice: true
+                                // A choice commits after release so a held press can still become a scroll.
+                                activateOnRelease: true
                                 required property var modelData
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 48
@@ -701,6 +703,8 @@ Popup {
                             model: modelData.choices
                             delegate: CabButton {
                                 property bool controllerChoice: true
+                                // A choice commits after release so a held press can still become a scroll.
+                                activateOnRelease: true
                                 required property var modelData
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 48
