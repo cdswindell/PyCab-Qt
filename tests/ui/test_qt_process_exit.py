@@ -30,7 +30,7 @@ from pytrain_ui.qt.pycab import QtCabCommand
 
 ComponentStateStore.build()
 previous_sigint = signal.getsignal(signal.SIGINT)
-mode, cleanup_failure = sys.argv[1:]
+mode, cleanup_failure, *handoff = sys.argv[1:]
 admin_command = Sync[mode] if mode in Sync.__members__ else None
 
 def create_app(argv):
@@ -91,7 +91,35 @@ with patch("PySide6.QtGui.QGuiApplication", side_effect=create_app), \
         runtime.shutdown.assert_called_once_with()
         assert runtime._admin_action == admin_command
 
-    runtime.perform_gui_admin_action.side_effect = run_deferred_action
+    if handoff:
+        import pytrain.cli.pytrain as runtime_module
+        from threading import Lock
+
+        runtime._admin_state_lock = Lock()
+        runtime.is_api = False
+        runtime.is_server = False
+        runtime._flatpak_local_restart = False
+        runtime._echo = True
+        runtime._debug = False
+        runtime._gui_restart_command = [
+            sys.executable, "-c",
+            "import sys; assert sys.argv[1:] == ['-client', '-echo']; print('QT_REEXEC_OK', flush=True)",
+            "-client", "-debug",
+        ]
+        def reconnect_delay(seconds):
+            assert 8 <= seconds <= 12
+            print("QT_RECONNECT_DELAY", seconds, flush=True)
+        runtime_module.sleep = reconnect_delay
+        runtime.relaunch.side_effect = lambda status: PyTrain.relaunch(runtime, status)
+        runtime.restart.side_effect = lambda: PyTrain.restart(runtime)
+        runtime._gui_update_handler = lambda: print("QT_UPDATE_COMPLETE", flush=True)
+        runtime.perform_deferred_admin_action.side_effect = lambda: PyTrain.perform_deferred_admin_action(runtime)
+        def real_deferred_action():
+            run_deferred_action()
+            PyTrain.perform_gui_admin_action(runtime)
+        runtime.perform_gui_admin_action.side_effect = real_deferred_action
+    else:
+        runtime.perform_gui_admin_action.side_effect = run_deferred_action
     assert QtCabCommand.send(command) == 0
     dispose_view.assert_called_once()
     close_cab.assert_called_once_with()
@@ -126,11 +154,22 @@ def test_admin_commands_close_qt_before_running_deferred_action(action: str) -> 
     _run_qt_child(action, "success")
 
 
-def _run_qt_child(action: str, cleanup: str) -> subprocess.CompletedProcess[str]:
+@pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the Qt GUI dependencies to test exits")
+@pytest.mark.parametrize("action", ["RESTART", "UPDATE"])
+@pytest.mark.qt_gui
+def test_remote_admin_action_replaces_process_after_real_qt_teardown(action: str) -> None:
+    result = _run_qt_child(action, "success", replacement=True)
+    assert "QT_RECONNECT_DELAY" in result.stdout
+    assert ("QT_UPDATE_COMPLETE" in result.stdout) is (action == "UPDATE")
+    if action == "UPDATE":
+        assert result.stdout.index("QT_UPDATE_COMPLETE") < result.stdout.index("QT_RECONNECT_DELAY")
+
+
+def _run_qt_child(action: str, cleanup: str, *, replacement: bool = False) -> subprocess.CompletedProcess[str]:
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     environment.pop("SDL_VIDEODRIVER", None)
     result = subprocess.run(
-        [sys.executable, "-c", QT_CHILD, action, cleanup],
+        [sys.executable, "-c", QT_CHILD, action, cleanup, *(["replacement"] if replacement else [])],
         env=environment,
         capture_output=True,
         text=True,
@@ -138,7 +177,7 @@ def _run_qt_child(action: str, cleanup: str) -> subprocess.CompletedProcess[str]
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "QT_EXIT_OK" in result.stdout
+    assert ("QT_REEXEC_OK" if replacement else "QT_EXIT_OK") in result.stdout
     assert "Unable to assign [undefined] to bool" not in result.stderr
     for error in ("TypeError:", "ReferenceError:", "Must construct a QGuiApplication"):
         assert error not in result.stderr, result.stderr
