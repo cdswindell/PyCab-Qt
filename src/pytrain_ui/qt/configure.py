@@ -4,7 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 from pathlib import Path
+import signal
 import sys
+from threading import Event
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,6 +24,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QScroller,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -32,12 +36,35 @@ from ..launch_config import LaunchConfig, check_environment, install, paths, pre
 class ConfigurationDialog(QDialog):
     """Edit one launch profile without changing the directory that owns runtime files."""
 
-    def __init__(self):
+    def __init__(self, *, touch_mode: bool | None = None):
         super().__init__()
+        if touch_mode is None:
+            if sys.platform.startswith("linux"):
+                from pytrain.utils.host_info import HostInfo
+
+                touch_mode = HostInfo().is_pi
+            else:
+                touch_mode = False
+        self.touch_mode = touch_mode
+        if self.touch_mode:
+            font = self.font()
+            font.setPixelSize(max(24, font.pixelSize()))
+            self.setFont(font)
+            self.setStyleSheet(
+                f"QWidget {{ font-size: {font.pixelSize()}px; }}"
+                "QLineEdit, QComboBox, QPushButton { min-height: 64px; }"
+                "QCheckBox { min-height: 56px; spacing: 12px; }"
+                "QCheckBox::indicator { width: 32px; height: 32px; }"
+                "QTabBar::tab { min-height: 60px; padding: 0 8px; }"
+                "QScrollBar:vertical { width: 28px; }"
+                "QScrollBar::handle:vertical { min-height: 64px; }"
+                "QComboBox QAbstractItemView::item { min-height: 56px; }"
+            )
         self.setWindowTitle("Configure PyCab-Qt")
         self.working_directory = Path.cwd()
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.pending = None
+        self.cancel_check = Event()
         self.processes = []
         self.fields = {}
         self.action_buttons = []
@@ -169,14 +196,17 @@ class ConfigurationDialog(QDialog):
             integration.addRow(widget)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
-        self.output.setMaximumHeight(180)
+        self.output.setMaximumHeight(120 if self.touch_mode else 180)
         self.output.setPlainText(self.load_warning or "Preview the settings before saving. Nothing has been changed.")
         layout.addWidget(self.output)
-        actions = QHBoxLayout()
-        for title in ("Preview", "Test launch", "Save launcher", "Remove setup", "Close"):
+        actions = QGridLayout() if self.touch_mode else QHBoxLayout()
+        for index, title in enumerate(("Preview", "Test launch", "Save launcher", "Remove setup", "Close")):
             button = QPushButton(title)
             button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
-            actions.addWidget(button)
+            if self.touch_mode:
+                actions.addWidget(button, index // 3, index % 3)
+            else:
+                actions.addWidget(button)
             self.action_buttons.append(button)
         layout.addLayout(actions)
         for key in ("connection", "mode", "initial_scope"):
@@ -188,14 +218,26 @@ class ConfigurationDialog(QDialog):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.finish_check)
         geometry = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(760, geometry.width()), min(820, geometry.height()))
+        if self.touch_mode:
+            for label in self.findChildren(QLabel):
+                label.setWordWrap(True)
+            self.tabs.setTabText(0, "Install")
+            self.tabs.setTabText(1, "Connect")
+            self.resize(geometry.width(), geometry.height())
+        else:
+            self.resize(min(760, geometry.width()), min(820, geometry.height()))
 
     def add_tab(self, title):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        if self.touch_mode:
+            QScroller.grabGesture(scroll.viewport(), QScroller.ScrollerGestureType.TouchGesture)
         widget = QWidget()
         form = QFormLayout(widget)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        if self.touch_mode:
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+            form.setVerticalSpacing(12)
         scroll.setWidget(widget)
         self.tabs.addTab(scroll, title)
         return form
@@ -318,6 +360,8 @@ class ConfigurationDialog(QDialog):
                 return
             config = self.configuration()
             if action == "Preview":
+                if self.touch_mode:
+                    self.output.setMaximumHeight(240)
                 destinations = paths(working_directory=config.directory)
                 summary = (
                     f"Working directory: {config.directory}\nPython: {config.interpreter}\n"
@@ -329,7 +373,7 @@ class ConfigurationDialog(QDialog):
                 return
             self.output.setPlainText("Checking the selected Python environment…")
             worker = check_environment if action == "Save launcher" else test_launch
-            self.pending = (action, config, self.executor.submit(worker, config))
+            self.pending = (action, config, self.executor.submit(worker, config, self.cancel_check))
             for button in self.action_buttons:
                 button.setEnabled(False)
             self.tabs.setEnabled(False)
@@ -338,6 +382,8 @@ class ConfigurationDialog(QDialog):
             QMessageBox.warning(self, "Configuration", str(exc))
 
     def finish_check(self):
+        if self.pending is None:
+            return
         action, config, future = self.pending
         if not future.done():
             return
@@ -365,19 +411,43 @@ class ConfigurationDialog(QDialog):
                 button.setEnabled(True)
             self.tabs.setEnabled(True)
 
-    def closeEvent(self, event):
+    def shutdown(self):
+        self.timer.stop()
+        self.cancel_check.set()
         if self.pending is not None:
-            event.ignore()
-            return
-        self.executor.shutdown(wait=False)
+            self.pending[2].cancel()
+            self.pending = None
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+    def closeEvent(self, event):
+        self.shutdown()
         super().closeEvent(event)
 
 
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     dialog = ConfigurationDialog()
-    dialog.show()
-    return app.exec()
+
+    def interrupt(_signum, _frame):
+        dialog.shutdown()
+        app.exit(130)
+
+    previous_sigint = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, interrupt)
+    # Periodically return from Qt to Python so pending terminal signals are dispatched.
+    signal_timer = QTimer(dialog)
+    signal_timer.timeout.connect(lambda: None)
+    signal_timer.start(100)
+    try:
+        dialog.show()
+        if dialog.touch_mode:
+            dialog.showMaximized()
+        return app.exec()
+    finally:
+        signal_timer.stop()
+        signal.signal(signal.SIGINT, previous_sigint)
+        dialog.shutdown()
+        dialog.close()
 
 
 if __name__ == "__main__":

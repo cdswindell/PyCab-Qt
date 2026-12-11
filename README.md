@@ -55,6 +55,10 @@ in the working directory. Generated files receive dated backups. Removal preserv
 runtime data, custom Python files, and backups. Steam Deck installation is handled by
 PyCab-Flatpak, outside this tool.
 
+On Raspberry Pi, the configuration tool opens maximized with larger text, touch-sized
+controls, and scrollable forms. Ctrl+C closes it, including during an environment check,
+without saving a pending launcher or leaving the diagnostic process running.
+
 ## Development and release
 
 The source launchers do not require a PyCab package installation. From the

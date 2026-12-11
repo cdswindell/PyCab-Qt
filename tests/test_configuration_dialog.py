@@ -101,3 +101,58 @@ print("CONFIGURATION_DIALOG_OK")
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "CONFIGURATION_DIALOG_OK" in result.stdout
+
+
+# The child process isolates the real Qt widgets from unit tests using QCoreApplication.
+def test_pi_touch_configuration_uses_readable_controls_at_portrait_resolution(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    program = """
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from PySide6.QtWidgets import QApplication
+from src.pytrain_ui.qt.configure import ConfigurationDialog
+app = QApplication([])
+with patch("src.pytrain_ui.qt.configure.sys.platform", "linux"), \
+     patch("pytrain.utils.host_info.HostInfo", return_value=SimpleNamespace(is_pi=True)):
+    dialog = ConfigurationDialog()
+assert dialog.touch_mode
+dialog.resize(720, 1180)
+dialog.show()
+app.processEvents()
+assert dialog.width() == 720
+assert dialog.font().pixelSize() >= 24
+assert dialog.fields["interpreter"].font().pixelSize() >= 24
+assert dialog.directory_label.font().pixelSize() >= 24
+assert dialog.fields["interpreter"].height() >= 64
+assert dialog.fields["installation"].height() >= 64
+bar = dialog.tabs.tabBar()
+assert bar.tabRect(bar.count()-1).right() < bar.width()
+for button in dialog.action_buttons:
+    assert button.height() >= 64
+    assert button.mapTo(dialog, button.rect().bottomRight()).y() < dialog.height()
+assert len({button.y() for button in dialog.action_buttons}) == 2
+for index in range(dialog.tabs.count()):
+    dialog.tabs.setCurrentIndex(index)
+    app.processEvents()
+    dialog.grab().save(str(Path.cwd() / f"pi-tab-{index}.png"))
+dialog.close()
+print("TOUCH_CONFIGURATION_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PYTHONPATH=str(root),
+            QT_QPA_PLATFORM="offscreen",
+            HOME=str(tmp_path / "home"),
+            XDG_CONFIG_HOME=str(tmp_path / "config"),
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TOUCH_CONFIGURATION_OK" in result.stdout
