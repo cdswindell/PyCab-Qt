@@ -53,7 +53,9 @@ jobs:
           fi
           python -m pip check
       - run: ruff check . && ruff format --check .
-      - run: pytest
+      - name: Unit tests
+        timeout-minutes: 5
+        run: pytest -vv -o faulthandler_timeout=60
       - name: GUI smoke scenarios
         if: matrix.python == '3.13' && !inputs.full_gui
         timeout-minutes: 10
