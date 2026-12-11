@@ -5,7 +5,9 @@ import QtQuick.Layouts
 Popup {
     id: root
     property Item popupOwner: null
+    readonly property PanePopupScope popupScope: paneScope
     PanePopupScope { id: paneScope; popup: root; owner: root.popupOwner; saveButton: keyboardSave; cancelButton: keyboardCancel }
+    readonly property PanelMetrics metrics: panelMetrics
     PanelMetrics { id: panelMetrics }
     // Keep fixed metrics independent of child font/layout changes during disposal.
     readonly property int footerKeyHeight: panelMetrics.footerActionHeight(22)

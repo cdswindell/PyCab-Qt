@@ -596,11 +596,13 @@ def app_factory(argv):
                 <= 1
             )
             assert accessory_header.height() == 56
-            assert accessory_tabs.height() == 46
+            wait_until(lambda: accessory_tabs.height() == 46)
+            assert accessory_tabs.height() == 46, (accessory_tabs.width(), accessory_tabs.height())
             controls_tab = next(item for item in descendants(accessory_tabs) if item.property("text") == "Controls")
             context.setContextProperty("layoutScaleBy", 1.5)
             pump_events(30)
-            assert accessory_tabs.height() == 69
+            wait_until(lambda: accessory_tabs.height() == 69)
+            assert accessory_tabs.height() == 69, (accessory_tabs.width(), accessory_tabs.height())
             assert evaluate("font.pixelSize", controls_tab.property("contentItem")) == 33
             context.setContextProperty("layoutScaleBy", 1.0)
             pump_events(30)
