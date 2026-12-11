@@ -17,62 +17,76 @@ from ..launch_config import (
 )
 
 
+def _boolean_argument(
+    parser: argparse.ArgumentParser, option: str, *, dest: str | None = None, help_text: str | None = None
+) -> None:
+    """Offer single-dash positive/negative flags without overriding saved choices when omitted."""
+    destination = dest or option.lstrip("-").replace("-", "_")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(option, dest=destination, action="store_true", default=argparse.SUPPRESS, help=help_text)
+    group.add_argument(
+        f"-no-{option[1:]}",
+        dest=destination,
+        action="store_false",
+        default=argparse.SUPPRESS,
+        help=f"disable {option[1:]}",
+    )
+
+
 def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="make_pycab",
         description=(
             "Configure a PyCab launcher using this Python interpreter and the current working directory. "
-            "Run without arguments to open the GUI. CLI mode reuses saved launch choices unless --defaults is given."
+            "Run without arguments to open the GUI. CLI mode reuses saved launch choices unless -defaults is given."
         ),
+        add_help=False,
         argument_default=argparse.SUPPRESS,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--cli", action="store_true", help="use command-line mode (preview by default)")
+    parser.add_argument("-h", "-help", action="help", help="show this help message and exit")
+    parser.add_argument("-cli", action="store_true", help="use command-line mode (preview by default)")
     actions = parser.add_mutually_exclusive_group()
     for flag, action, help_text in (
-        ("--preview", "preview", "print the proposed launcher without changing files"),
-        ("--install", "install", "check this environment and install the launcher and selected startup entries"),
-        ("--remove", "remove", "remove generated launcher files; preserve runtime data and backups"),
-        ("--test-launch", "test", "check the environment and test the proposed launch without installing it"),
+        ("-preview", "preview", "print the proposed launcher without changing files"),
+        ("-install", "install", "check this environment and install the launcher and selected startup entries"),
+        ("-remove", "remove", "remove generated launcher files; preserve runtime data and backups"),
+        ("-test-launch", "test", "check the environment and test the proposed launch without installing it"),
     ):
         actions.add_argument(flag, dest="action", action="store_const", const=action, help=help_text)
     parser.add_argument(
-        "--defaults", action="store_true", help="start with defaults instead of the saved launch profile"
+        "-defaults", action="store_true", help="start with defaults instead of the saved launch profile"
     )
-    parser.add_argument("--installation", choices=("auto", "source", "package"), help="auto detects a source checkout")
-    parser.add_argument("--interface", dest="mode", choices=("cab", "controls"), help="interface to launch")
-    parser.add_argument("--connection", choices=("client", "server"), help="PyTrain operating mode")
-    parser.add_argument("--address", help="PyTrain server or Base 3 IP address; omit for discovery")
-    parser.add_argument("--scope", dest="initial_scope", choices=("route", "accessory", "switch", "engine", "train"))
-    parser.add_argument("--startup", dest="startup_mode", choices=("remember", "roster", "target"))
-    parser.add_argument("--tmcc-id", type=int, help="initial Engine/Train ID; selects target startup unless overridden")
-    parser.add_argument("--windowed", action=argparse.BooleanOptionalAction, help="launch in a window")
-    parser.add_argument("--width", type=int, help="optional display width override")
-    parser.add_argument("--height", type=int, help="optional display height override")
-    parser.add_argument("--row-height", choices=("small", "large"))
+    parser.add_argument("-installation", choices=("auto", "source", "package"), help="auto detects a source checkout")
+    parser.add_argument("-interface", dest="mode", choices=("cab", "controls"), help="interface to launch")
+    parser.add_argument("-connection", choices=("client", "server"), help="PyTrain operating mode")
+    parser.add_argument("-address", help="PyTrain server or Base 3 IP address; omit for discovery")
+    parser.add_argument("-scope", dest="initial_scope", choices=("route", "accessory", "switch", "engine", "train"))
+    parser.add_argument("-startup", dest="startup_mode", choices=("remember", "roster", "target"))
+    parser.add_argument("-tmcc-id", type=int, help="initial Engine/Train ID; selects target startup unless overridden")
+    _boolean_argument(parser, "-windowed", help_text="launch in a window")
+    parser.add_argument("-width", type=int, help="optional display width override")
+    parser.add_argument("-height", type=int, help="optional display height override")
+    parser.add_argument("-row-height", choices=("small", "large"))
+    parser.add_argument("-panels", action="append", help="comma-separated controls panels; repeat for additional panes")
+    parser.add_argument("-first-screen", help="initial controls panel")
+    parser.add_argument("-scale", type=float, help="controls scale")
+    parser.add_argument("-columns", type=int, help="controls tile columns (1–4)")
+    parser.add_argument("-launch-id", type=int, help="Launch Pad address")
+    parser.add_argument("-track-id", type=int, help="optional track address")
+    _boolean_argument(parser, "-base", dest="use_base", help_text="server connects to Base 3")
+    _boolean_argument(parser, "-ser2", help_text="server connects to LCS SER2")
+    parser.add_argument("-port", help="SER2 serial port")
+    parser.add_argument("-baudrate", type=int, choices=(9600, 19200, 38400, 57600, 115200))
+    _boolean_argument(parser, "-debug")
+    _boolean_argument(parser, "-echo")
+    parser.add_argument("-custom-buttons", help="optional custom buttons.py file")
     parser.add_argument(
-        "--panels", action="append", help="comma-separated controls panels; repeat for additional panes"
+        "-env", dest="environment", action="append", metavar="NAME=value", help="literal environment override"
     )
-    parser.add_argument("--first-screen", help="initial controls panel")
-    parser.add_argument("--scale", type=float, help="controls scale")
-    parser.add_argument("--columns", type=int, help="controls tile columns (1–4)")
-    parser.add_argument("--launch-id", type=int, help="Launch Pad address")
-    parser.add_argument("--track-id", type=int, help="optional track address")
-    parser.add_argument(
-        "--base", dest="use_base", action=argparse.BooleanOptionalAction, help="server connects to Base 3"
-    )
-    parser.add_argument("--ser2", action=argparse.BooleanOptionalAction, help="server connects to LCS SER2")
-    parser.add_argument("--port", help="SER2 serial port")
-    parser.add_argument("--baudrate", type=int, choices=(9600, 19200, 38400, 57600, 115200))
-    parser.add_argument("--debug", action=argparse.BooleanOptionalAction)
-    parser.add_argument("--echo", action=argparse.BooleanOptionalAction)
-    parser.add_argument("--custom-buttons", help="optional custom buttons.py file")
-    parser.add_argument(
-        "--env", dest="environment", action="append", metavar="NAME=value", help="literal environment override"
-    )
-    parser.add_argument("--display-fallback", help="Linux DISPLAY fallback; an empty value disables it")
-    parser.add_argument("--desktop", action=argparse.BooleanOptionalAction, help="install a Linux desktop shortcut")
-    parser.add_argument("--autostart", action=argparse.BooleanOptionalAction, help="start at Linux desktop sign-in")
+    parser.add_argument("-display-fallback", help="Linux DISPLAY fallback; an empty value disables it")
+    _boolean_argument(parser, "-desktop", help_text="install a Linux desktop shortcut")
+    _boolean_argument(parser, "-autostart", help_text="start at Linux desktop sign-in")
     return parser
 
 
@@ -105,7 +119,7 @@ def configuration(defaults: LaunchConfig, overrides: dict) -> LaunchConfig:
         config = replace(config, tmcc_id=None)
     if config.connection != "base":
         if values.get("ser2") or values.get("use_base"):
-            raise ValueError("Base 3 and LCS SER2 options require --connection server")
+            raise ValueError("Base 3 and LCS SER2 options require -connection server")
         config = replace(config, ser2=False)
     elif not config.use_base:
         config = replace(config, address="")

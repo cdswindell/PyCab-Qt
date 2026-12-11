@@ -118,15 +118,15 @@ a GUI. It always uses the invoking Python interpreter and current working direct
 even when reusing a saved launch profile. Run without arguments for the GUI, or use:
 
 ```sh
-python cli/make_pycab.py --cli                 # Preview without writing files
-python cli/make_pycab.py --install --connection client
-python cli/make_pycab.py --install --connection server --address 192.168.1.100
-python cli/make_pycab.py --remove
-python cli/make_pycab.py --help
+python cli/make_pycab.py -cli                 # Preview without writing files
+python cli/make_pycab.py -install -connection client
+python cli/make_pycab.py -install -connection server -address 192.168.1.100
+python cli/make_pycab.py -remove
+python cli/make_pycab.py -help
 ```
 
-On Linux, add `--autostart` when installing to enable desktop startup. Other useful
-options include `--interface controls`, `--scope train --tmcc-id 41`, and `--defaults`
+On Linux, add `-autostart` when installing to enable desktop startup. Other useful
+options include `-interface controls`, `-scope train -tmcc-id 41`, and `-defaults`
 to ignore saved choices. Installed packages provide the same options through
 `make_pycab` without the source-script prefix. Preview, install, and removal share
 the GUI's validation and generated files; runtime data is preserved on removal.
