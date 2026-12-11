@@ -45,9 +45,7 @@ ApplicationWindow {
         onAccepted: window.selections += 1
     }
     function keyboardPopup() {
-        for (var i = 0; i < field.data.length; ++i)
-            if (field.data[i].objectName === "searchKeyboard") return field.data[i];
-        return null;
+        return field.touchKeyboard;
     }
 }
 ''', QUrl.fromLocalFile(str(Path(sys.argv[1]) / "search_keyboard_validation.qml")))

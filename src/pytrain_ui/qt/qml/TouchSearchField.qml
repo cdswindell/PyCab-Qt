@@ -23,8 +23,7 @@ TextField {
     TapHandler {
         onTapped: if (root.touchKeyboardEnabled && !keyboard.visible) keyboard.openFor(root)
     }
-    readonly property SearchKeyboard touchKeyboard: keyboard
-    SearchKeyboard {
+    readonly property SearchKeyboard touchKeyboard: SearchKeyboard {
         popupOwner: root.popupOwner || root
         id: keyboard
         title: root.keyboardTitle
