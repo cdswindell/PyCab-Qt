@@ -537,16 +537,22 @@ def factory(argv):
                         expected = round(raw * (5 if axis == 3 else -5))
                         before = len(deliveries)
                         events[:] = [SimpleNamespace(type=1, axis=axis, value=raw)]
-                        deck.poll()
-                        app.processEvents()
-                        assert slider.property("value") == expected, (tab, raw, slider.property("value"))
-                        # An unchanged native stick report arrives every poll while held.
-                        for _ in range(20): deck.poll()
-                        if raw:
-                            wait_until(lambda: len(deliveries) > before)
-                            sent = [r for r, _thread in deliveries[before:] if r.scope == CommandScope.ACC]
-                            assert len(sent) == 1, "Unchanged polls must not add a second repeat stream"
-                            assert sent[0].data == expected
+                        # Keep the router clock fixed while checking unchanged input reports.
+                        # Real hold cadence is covered separately by the joystick scenario;
+                        # a loaded runner may otherwise cross its 100 ms repeat boundary.
+                        tick = deck._router.tick
+                        poll_time = deck._router._last_tick or 0.0
+                        with patch.object(deck._router, "tick", side_effect=lambda _now: tick(poll_time)):
+                            deck.poll()
+                            app.processEvents()
+                            assert slider.property("value") == expected, (tab, raw, slider.property("value"))
+                            # An unchanged native stick report arrives every poll while held.
+                            for _ in range(20): deck.poll()
+                            if raw:
+                                wait_until(lambda: len(deliveries) > before)
+                                sent = [r for r, _thread in deliveries[before:] if r.scope == CommandScope.ACC]
+                                assert len(sent) == 1, "Unchanged polls must not add a second repeat stream"
+                                assert sent[0].data == expected
                         QTest.qWait(30)
                         assert slider.property("value") == expected
                         assert not roster_updates, "Throttle feedback must never rebuild either roster"
