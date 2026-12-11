@@ -201,6 +201,10 @@ def _run(
     from pytrain.utils.host_info import HostInfo, is_linux, is_steam_deck
     from pytrain.resources import gui_resource
 
+    from .qml_runtime import configure_qml_memory
+
+    configure_qml_memory()
+
     from .accessory_controller import AccessoryCatalogController
     from .admin_controller import AdminController
     from .cab_controller import CabController

@@ -266,6 +266,23 @@ def factory(argv):
                                 assert len(sent) == 1, "Release must not send a second power command"
             assert window.grabWindow().save("/private/tmp/keypad-power-" + mode + ".png")
         except BaseException:
+            if "keypad" in locals():
+                parent = keypad.property("parent")
+                bounds_item = keypad.property("boundsItem")
+                origin = parent.mapToScene(QPointF(keypad.property("x"), keypad.property("y")))
+                bounds_origin = bounds_item.mapToScene(QPointF(0, 0))
+                bounds_end = bounds_item.mapToScene(QPointF(bounds_item.width(), bounds_item.height()))
+                print("KEYPAD_GEOMETRY", {
+                    "mode": mode, "profile": profile, "scope": scope,
+                    "window": (window.width(), window.height()),
+                    "popup": (origin.x(), origin.y(), keypad.property("width"), keypad.property("height")),
+                    "bounds": (bounds_origin.x(), bounds_origin.y(), bounds_end.x(), bounds_end.y()),
+                    "available": keypad.property("availableBounds"),
+                    "paneBounds": keypad.property("paneBounds"),
+                    "keyHeight": keypad.property("keyHeight"),
+                    "budget": keypad.property("keypadHeightBudget"),
+                    "deckLayout": keypad.property("deckLayout"),
+                }, flush=True)
             traceback.print_exc()
             failures.append(True)
         finally:
