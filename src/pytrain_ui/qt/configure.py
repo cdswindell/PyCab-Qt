@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .configuration_input import TouchEntryFilter, TouchInputDialog, validate_entry
 from ..launch_config import LaunchConfig, check_environment, install, paths, preview, remove, test_launch
 
 
@@ -67,6 +68,8 @@ class ConfigurationDialog(QDialog):
         self.cancel_check = Event()
         self.processes = []
         self.fields = {}
+        self.input_filters = []
+        self.touch_input = None
         self.action_buttons = []
         defaults = LaunchConfig()
         saved = paths(working_directory=self.working_directory)["config"]
@@ -149,9 +152,17 @@ class ConfigurationDialog(QDialog):
             ],
             defaults.initial_scope or ("train" if defaults.train else "engine"),
         )
-        self.add_text(interface, "tmcc_id", "Initial TMCC ID (optional)", defaults.tmcc_id)
+        self.add_choice(
+            interface,
+            "startup_mode",
+            "Startup behavior",
+            [("Remember last selection", "remember"), ("Open roster", "roster"), ("Open a specified ID", "target")],
+            defaults.startup_behavior,
+        )
+        self.add_text(interface, "tmcc_id", "Initial TMCC ID", defaults.tmcc_id)
         target_note = QLabel(
-            "Engine/Train only. Leave blank to open the roster. An unavailable ID also opens the roster."
+            "Engine/Train: remember the last target in the selected scope, open its roster, or specify an ID. "
+            "An unavailable target opens the roster. Other scopes always open their roster."
         )
         target_note.setWordWrap(True)
         interface.addRow(target_note)
@@ -200,6 +211,7 @@ class ConfigurationDialog(QDialog):
         environment.setPlaceholderText("One NAME=value per line; values are literal, not shell expressions.")
         environment.setMaximumHeight(120)
         self.fields["environment"] = environment
+        self.enable_touch_entry("environment", environment, "Environment overrides", "multiline")
         advanced.addRow("Environment overrides", environment)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -207,7 +219,7 @@ class ConfigurationDialog(QDialog):
         self.output.setPlainText(self.load_warning or "Preview the settings before saving. Nothing has been changed.")
         layout.addWidget(self.output)
         actions = QGridLayout() if self.touch_mode else QHBoxLayout()
-        for index, title in enumerate(("Preview", "Test launch", "Install launcher", "Remove setup", "Close")):
+        for index, title in enumerate(("Preview", "Test launch", "Install launcher", "Remove launcher", "Close")):
             button = QPushButton(title)
             button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
             if self.touch_mode:
@@ -216,7 +228,7 @@ class ConfigurationDialog(QDialog):
                 actions.addWidget(button)
             self.action_buttons.append(button)
         layout.addLayout(actions)
-        for key in ("connection", "mode", "initial_scope"):
+        for key in ("connection", "mode", "initial_scope", "startup_mode"):
             self.fields[key].currentIndexChanged.connect(self.update_options)
         for key in ("ser2", "use_base"):
             self.fields[key].toggled.connect(self.update_options)
@@ -269,6 +281,11 @@ class ConfigurationDialog(QDialog):
         widget.setToolTip(widget.text())
         widget.textChanged.connect(widget.setToolTip)
         self.fields[key] = widget
+        numeric = {"tmcc_id", "width", "height", "columns", "launch_id", "track_id"}
+        kind = (
+            "integer" if key in numeric else "decimal" if key == "scale" else "address" if key == "address" else "text"
+        )
+        self.enable_touch_entry(key, widget, label, kind)
         if browse:
             row = QHBoxLayout()
             row.addWidget(widget)
@@ -278,6 +295,39 @@ class ConfigurationDialog(QDialog):
             form.addRow(label, row)
         else:
             form.addRow(label, widget)
+
+    def enable_touch_entry(self, key, widget, label, kind):
+        if not self.touch_mode:
+            return
+        watched = widget.viewport() if isinstance(widget, QPlainTextEdit) else widget
+        entry_filter = TouchEntryFilter(watched)
+        entry_filter.requested.connect(lambda: QTimer.singleShot(0, lambda: self.open_touch_entry(key, label, kind)))
+        watched.installEventFilter(entry_filter)
+        self.input_filters.append(entry_filter)
+
+    def open_touch_entry(self, key, label, kind):
+        widget = self.fields[key]
+        if self.touch_input is not None or not widget.isEnabled() or self.pending is not None:
+            return
+        title = label.text() if isinstance(label, QLabel) else label
+        value = widget.toPlainText() if isinstance(widget, QPlainTextEdit) else widget.text()
+
+        def validate(text):
+            validate_entry(key, text)
+            if key == "tmcc_id" and not text.strip():
+                raise ValueError("Enter an ID, or cancel and choose a different startup behavior.")
+
+        dialog = TouchInputDialog(title, value, kind, validate, self)
+        setter = widget.setPlainText if isinstance(widget, QPlainTextEdit) else widget.setText
+        dialog.submitted.connect(setter)
+        self.touch_input = dialog
+
+        def dismissed(_result):
+            self.touch_input = None
+            dialog.deleteLater()
+
+        dialog.finished.connect(dismissed)
+        dialog.open()
 
     def browse_file(self, key):
         filename, _ = QFileDialog.getOpenFileName(
@@ -318,9 +368,9 @@ class ConfigurationDialog(QDialog):
             self.fields[key].setEnabled(controls)
         for key in ("initial_scope", "row_height"):
             self.fields[key].setEnabled(not controls)
-        self.fields["tmcc_id"].setEnabled(
-            not controls and self.fields["initial_scope"].currentData() in {"engine", "train"}
-        )
+        engine_scope = not controls and self.fields["initial_scope"].currentData() in {"engine", "train"}
+        self.fields["startup_mode"].setEnabled(engine_scope)
+        self.fields["tmcc_id"].setEnabled(engine_scope and self.fields["startup_mode"].currentData() == "target")
 
     def configuration(self):
         values = {}
@@ -357,7 +407,11 @@ class ConfigurationDialog(QDialog):
         elif not values["use_base"]:
             values["address"] = ""
         values["train"] = values["initial_scope"] == "train"
-        if values["initial_scope"] not in {"engine", "train"} or values["mode"] == "controls":
+        if (
+            values["initial_scope"] not in {"engine", "train"}
+            or values["mode"] == "controls"
+            or values["startup_mode"] != "target"
+        ):
             values["tmcc_id"] = None
         # Preserve legacy generated-buttons profiles without presenting them as the normal workflow.
         return replace(self.defaults, **values, working_directory=str(self.working_directory), profile="")
@@ -367,10 +421,10 @@ class ConfigurationDialog(QDialog):
             self.close()
             return
         try:
-            if action == "Remove setup":
+            if action == "Remove launcher":
                 answer = QMessageBox.question(
                     self,
-                    "Remove setup",
+                    "Remove launcher",
                     "Remove this tool's launcher and startup entries?\n"
                     "Runtime data and custom Python files will be preserved.",
                 )
@@ -442,6 +496,8 @@ class ConfigurationDialog(QDialog):
             self.tabs.setEnabled(True)
 
     def shutdown(self):
+        if self.touch_input is not None:
+            self.touch_input.reject()
         self.timer.stop()
         self.cancel_check.set()
         if self.pending is not None:

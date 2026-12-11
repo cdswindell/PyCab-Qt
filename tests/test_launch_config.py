@@ -205,3 +205,18 @@ def test_initial_scope_and_optional_id_round_trip_through_the_cli(scope, address
     options = QtCabCli.command_parser().parse_args(config.command()[3:])
     assert options.initial_scope == scope
     assert options.tmcc_id == (address if scope in {"engine", "train"} else None)
+
+
+@pytest.mark.parametrize("startup_mode,expected_id", [("remember", None), ("roster", None), ("target", 37)])
+def test_startup_behavior_is_explicit_in_the_generated_command(startup_mode, expected_id):
+    from pytrain_ui.qt.pycab import QtCabCli
+
+    config = LaunchConfig(initial_scope="engine", startup_mode=startup_mode, tmcc_id=37)
+    options = QtCabCli.command_parser().parse_args(config.command()[3:])
+    assert options.startup_mode == startup_mode
+    assert options.tmcc_id == expected_id
+
+
+def test_specified_id_startup_requires_an_id():
+    with pytest.raises(ValueError, match="TMCC ID"):
+        LaunchConfig(initial_scope="train", startup_mode="target").command()

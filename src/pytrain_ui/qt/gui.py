@@ -46,6 +46,7 @@ class QtCabGui:
         controller_profile: str | None = None,
         row_height: str | None = None,
         initial_scope: str | None = None,
+        startup_mode: str | None = None,
     ) -> None:
         if scope not in {CommandScope.ENGINE, CommandScope.TRAIN}:
             raise ValueError("Initial cab scope must be ENGINE or TRAIN")
@@ -57,6 +58,11 @@ class QtCabGui:
             raise ValueError("The row height must be small or large")
         if initial_scope is not None and initial_scope not in {"route", "accessory", "switch", "engine", "train"}:
             raise ValueError("Choose Route, Accessory, Switch, Engine, or Train")
+        if startup_mode not in {None, "remember", "roster", "target"}:
+            raise ValueError("Choose remember, roster, or a specified ID")
+        if startup_mode is not None and initial_scope is None:
+            initial_scope = "train" if scope == CommandScope.TRAIN else "engine"
+        self._startup_mode = startup_mode
         self._initial_workspace_scope = initial_scope
         self._initial_id = tmcc_id
         self._initial_scope = scope
@@ -182,6 +188,8 @@ class QtCabGui:
                 launch_options["row_height"] = self._row_height
             if self._initial_workspace_scope is not None:
                 launch_options["initial_scope"] = self._initial_workspace_scope
+                if self._startup_mode is not None:
+                    launch_options["startup_mode"] = self._startup_mode
             return _run(
                 self._initial_scope,
                 self._initial_id if self._initial_workspace_scope is not None else self._initial_id or 1,

@@ -38,6 +38,10 @@ assert config.tmcc_id is None
 scope = dialog.fields["initial_scope"]
 assert [scope.itemText(i) for i in range(scope.count())] == ["Route", "Accessory", "Switch", "Engine", "Train"]
 scope.setCurrentIndex(scope.findData("train"))
+assert not dialog.fields["tmcc_id"].isEnabled()
+startup = dialog.fields["startup_mode"]
+assert startup.currentData() == "remember"
+startup.setCurrentIndex(startup.findData("target"))
 assert dialog.fields["tmcc_id"].isEnabled()
 dialog.fields["tmcc_id"].setText("41")
 assert dialog.configuration().tmcc_id == 41
@@ -48,6 +52,7 @@ dialog.fields["tmcc_id"].setText("not a number")
 assert dialog.configuration().tmcc_id is None
 scope.setCurrentIndex(scope.findData("engine"))
 dialog.fields["tmcc_id"].clear()
+startup.setCurrentIndex(startup.findData("roster"))
 assert dialog.configuration().tmcc_id is None
 assert dialog.fields["mode"].count() == 2
 assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [

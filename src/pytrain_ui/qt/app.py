@@ -32,6 +32,7 @@ def run_cab(
     full_screen: bool | None = None,
     controller_profile: str | None = None,
     initial_scope: str | None = None,
+    startup_mode: str | None = None,
 ) -> int:
     """Run the Qt cab for an already-initialized PyTrain runtime."""
     from pytrain.utils.host_info import is_steam_deck
@@ -45,6 +46,7 @@ def run_cab(
             "full_screen": full_screen,
             "controller_profile": controller_profile,
             "initial_scope": initial_scope,
+            "startup_mode": startup_mode,
         }.items()
         if value is not None
     }
@@ -139,6 +141,7 @@ def _run(
     full_screen=None,
     explicit_target=False,
     initial_scope=None,
+    startup_mode=None,
     interface=None,
     layout_panels=None,
     layout_scale_by=1.0,
@@ -174,7 +177,7 @@ def _run(
     from .network_monitor import NetworkMonitor
     from .ops_controller import OpsController
     from .selection_controller import SelectedEngineController
-    from .session import DeckPaneSessionObserver, restore_deck_pane, restore_engine, save_engine
+    from .session import DeckPaneSessionObserver, restore_deck_pane, restore_engine, save_cab_target
     from .state_change_bridge import QtStateChangeBridge
     from .state_info_controller import StateInfoController
     from .train_link_controller import TrainLinkController
@@ -209,7 +212,7 @@ def _run(
     if initial_scope is not None:
         from .initial_selection import resolve_initial_selection
 
-        initial_selection = resolve_initial_selection(initial_scope, tmcc_id)
+        initial_selection = resolve_initial_selection(initial_scope, tmcc_id, startup_mode or "target")
         scope, tmcc_id = initial_selection.scope, initial_selection.tmcc_id
         explicit_target = True
     restored_id = None if explicit_target or layout_panels or deck else restore_engine()
@@ -370,12 +373,12 @@ def _run(
         engine.rootContext().setContextProperty("layoutWindowWidth", width)
         engine.rootContext().setContextProperty("layoutWindowHeight", height)
 
-    def remember_current_engine() -> None:
-        if not deck and not layout_panels and cab.scope == CommandScope.ENGINE.name:
-            save_engine(cab.tmccId)
+    def remember_current_target() -> None:
+        if not deck and not layout_panels and cab.scope in {CommandScope.ENGINE.name, CommandScope.TRAIN.name}:
+            save_cab_target(CommandScope[cab.scope], cab.tmccId)
 
     if not deck and not layout_panels:
-        cab.stateChanged.connect(remember_current_engine)
+        cab.stateChanged.connect(remember_current_target)
 
     qml = files(f"{__package__}.qml").joinpath(
         "LayoutMain.qml" if layout_panels else "SteamDeckMain.qml" if deck else "Main.qml"
@@ -441,7 +444,7 @@ def _run(
         cleanup = [
             ("state-change bridge", state_bridge.close),
             ("network monitor", network.close),
-            ("session preferences", remember_current_engine),
+            ("session preferences", remember_current_target),
             ("button haptics", haptics.close),
             ("gamepad", gamepad.close if gamepad is not None else lambda: None),
             # Retire QML while its context controllers and application still exist.

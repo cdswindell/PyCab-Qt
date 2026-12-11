@@ -26,6 +26,7 @@ class LaunchConfig:
     address: str = ""
     tmcc_id: int | None = None
     initial_scope: str = ""
+    startup_mode: str = ""
     train: bool = False
     width: int | None = None
     height: int | None = None
@@ -66,6 +67,12 @@ class LaunchConfig:
     def package(self) -> str:
         return "src.pytrain_ui" if self.source_install else "pytrain_ui"
 
+    @property
+    def startup_behavior(self) -> str:
+        if self.initial_scope not in {"", "engine", "train"}:
+            return "roster"
+        return self.startup_mode or ("target" if self.tmcc_id is not None else "remember")
+
     def validate(self) -> None:
         from math import isfinite
         from .qt.layout_config import first_panel, panel_choices
@@ -94,6 +101,10 @@ class LaunchConfig:
             raise ValueError("Choose a serial port and supported baud rate")
         if self.initial_scope not in {"", "route", "accessory", "switch", "engine", "train"}:
             raise ValueError("Choose Route, Accessory, Switch, Engine, or Train")
+        if self.startup_mode not in {"", "remember", "roster", "target"}:
+            raise ValueError("Choose a startup behavior")
+        if self.mode == "cab" and self.startup_behavior == "target" and self.tmcc_id is None:
+            raise ValueError("Enter a TMCC ID for Open a specified ID")
         if self.tmcc_id is not None and not 1 <= self.tmcc_id <= 9999:
             raise ValueError("Engine/train address must be between 1 and 9999")
         if any(value is not None and value <= 0 for value in (self.width, self.height)):
@@ -160,10 +171,10 @@ class LaunchConfig:
             *diagnostics,
         ]
         scope = self.initial_scope or ("train" if self.train else "engine")
-        if self.tmcc_id is not None and scope in {"engine", "train"}:
+        if self.tmcc_id is not None and scope in {"engine", "train"} and self.startup_behavior == "target":
             args.insert(3, str(self.tmcc_id))
         if self.mode == "cab":
-            args.extend(["-scope", scope])
+            args.extend(["-scope", scope, "-startup", self.startup_behavior])
         for name, value in (("width", self.width), ("height", self.height)):
             if value is not None:
                 args.extend([f"-{name}", str(value)])
@@ -215,6 +226,7 @@ class LaunchConfig:
         options.update(
             tmcc_id=self.tmcc_id if self.initial_scope in {"", "engine", "train"} else None,
             initial_scope=self.initial_scope or ("train" if self.train else "engine"),
+            startup_mode=self.startup_behavior,
             deck=self.mode == "deck",
             controller_profile=self.profile or None,
             row_height=self.row_height,

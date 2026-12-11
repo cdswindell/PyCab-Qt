@@ -241,3 +241,14 @@ def test_each_deck_pane_restores_its_cab_scope_and_both_targets_across_real_rest
         assert result.returncode == 0, phase + result.stdout + result.stderr
         for diagnostic in ("TypeError:", "ReferenceError:", "Binding loop detected"):
             assert diagnostic not in result.stderr, result.stderr
+
+
+def test_single_cab_remembers_engine_and_train_targets_independently(pane_settings):
+    _, _, states = pane_settings
+    session.save_cab_target(CommandScope.ENGINE, 43)
+    session.save_cab_target(CommandScope.TRAIN, 53)
+    assert session.restore_cab_target(CommandScope.ENGINE) == 43
+    assert session.restore_cab_target(CommandScope.TRAIN) == 53
+    states[(CommandScope.TRAIN, 53)].is_deleted = True
+    assert session.restore_cab_target(CommandScope.TRAIN) is None
+    assert session.restore_cab_target(CommandScope.ENGINE) == 43

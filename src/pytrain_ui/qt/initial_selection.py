@@ -14,12 +14,20 @@ class InitialSelection:
     show_catalog: bool
 
 
-def resolve_initial_selection(scope_name: str, tmcc_id: int | None) -> InitialSelection:
+def resolve_initial_selection(scope_name: str, tmcc_id: int | None, startup_mode: str = "target") -> InitialSelection:
     if scope_name not in {"route", "accessory", "switch", "engine", "train"}:
         raise ValueError("Choose Route, Accessory, Switch, Engine, or Train")
+    if startup_mode not in {"remember", "roster", "target"}:
+        raise ValueError("Choose remember, roster, or a specified ID")
     engine_scope = scope_name in {"engine", "train"}
     scope = CommandScope.TRAIN if scope_name == "train" else CommandScope.ENGINE
     address = 0
+    if engine_scope and startup_mode == "remember":
+        from .session import restore_cab_target
+
+        tmcc_id = restore_cab_target(scope)
+    elif startup_mode == "roster":
+        tmcc_id = None
     if engine_scope and tmcc_id is not None and 1 <= tmcc_id <= 9999:
         state = ComponentStateStore.get_state(scope, tmcc_id, create=False)
         if state is not None and not state.is_deleted:

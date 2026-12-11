@@ -14,7 +14,17 @@ SCOPE_CHILD = (
 from src.pytrain_ui.qt.app import _run
 scope_name = sys.argv[1]
 address = None if sys.argv[2] == "none" else int(sys.argv[2])
-valid = (scope_name, address) in {("engine", 1), ("train", 41)}
+startup_mode = sys.argv[3]
+expected_id = address if (scope_name, address) in {("engine", 1), ("train", 41)} else None
+if startup_mode == "remember":
+    QGuiApplication.setOrganizationName("PyTrain")
+    QGuiApplication.setApplicationName("PyTrain")
+    from src.pytrain_ui.qt.session import save_cab_target
+    expected_id = 41 if scope_name == "train" else 1
+    save_cab_target(CommandScope.TRAIN if scope_name == "train" else CommandScope.ENGINE, expected_id)
+elif startup_mode == "roster":
+    expected_id = None
+valid = expected_id is not None
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -26,7 +36,7 @@ def factory(argv):
                 assert workspace.property("engineCatalogVisible") is not valid
                 controller = workspace.property("cabController")
                 if valid:
-                    wait_until(lambda: controller.tmccId == address)
+                    wait_until(lambda: controller.tmccId == expected_id)
                     assert controller.scope == scope_name.upper()
                 else:
                     assert controller.tmccId == 0
@@ -43,8 +53,14 @@ def factory(argv):
 """
         + DECK_RUN.replace(
             "result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)",
-            "result = _run(CommandScope.ENGINE, address, [], initial_scope=scope_name, full_screen=False)",
-        ).replace("    stop.assert_called_once_with()", "")
+            "result = _run(CommandScope.ENGINE, address, [], initial_scope=scope_name, startup_mode=startup_mode, full_screen=False)",
+        )
+        .replace("    stop.assert_called_once_with()", "")
+        .replace(
+            # Exercise real single-cab restoration instead of the Deck harness's stub.
+            'patch("pytrain_ui.qt.session.restore_engine", return_value=None)',
+            'patch("pytrain_ui.qt.session.restore_deck_pane", return_value=None)',
+        )
     )
     .replace("pytrain_ui.", "src.pytrain_ui.")
     .replace("src.src.", "src.")
@@ -53,19 +69,25 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 @pytest.mark.parametrize(
-    "scope,address",
+    "scope,address,startup_mode",
     [
-        ("route", None),
-        ("accessory", None),
-        ("switch", None),
-        ("engine", None),
-        ("train", None),
-        ("engine", 1),
-        ("train", 41),
-        ("engine", 999),
-        ("train", 999),
+        ("route", None, "target"),
+        ("accessory", None, "target"),
+        ("switch", None, "target"),
+        ("engine", None, "target"),
+        ("train", None, "target"),
+        ("engine", 1, "target"),
+        ("train", 41, "target"),
+        ("engine", 999, "target"),
+        ("train", 999, "target"),
+        ("engine", 999, "remember"),
+        ("train", 999, "remember"),
+        ("engine", 1, "roster"),
+        ("train", 41, "roster"),
     ],
 )
-def test_source_cab_opens_the_selected_scope_and_only_existing_targets(scope, address):
-    result = run_native_program(SCOPE_CHILD, arguments=(scope, "none" if address is None else str(address)), timeout=20)
+def test_source_cab_opens_the_selected_scope_and_only_existing_targets(scope, address, startup_mode):
+    result = run_native_program(
+        SCOPE_CHILD, arguments=(scope, "none" if address is None else str(address), startup_mode), timeout=20
+    )
     assert result.returncode == 0, result.stdout + result.stderr

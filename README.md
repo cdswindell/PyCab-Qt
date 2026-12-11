@@ -39,10 +39,13 @@ the current directory and defaults to the Python interpreter running it.
 
 Choose **PyTrain Client** (optional server IP) or **PyTrain Server** (optional Base 3
 IP and LCS SER2 connection). Blank IP addresses select discovery. For Cab, select an
-initial scope: Route, Accessory, Switch, Engine, or Train. Engine/Train accepts an
-optional TMCC ID; an omitted, missing, or deleted target opens that scope's roster.
-The generated command uses `-scope NAME` and an optional positional ID. Choose Cab or
-Layout controls; display sizing is automatic except for optional width/height overrides.
+initial scope: Route, Accessory, Switch, Engine, or Train. For Engine/Train, choose
+a startup behavior: **Remember last selection**, **Open roster**, or
+**Open a specified ID**. Engine and Train remember their last targets separately;
+remembering uses the selected scope. A missing or deleted target opens that scope's
+roster. Other scopes always open their roster. The generated command uses `-scope NAME`,
+`-startup remember|roster|target`, and a positional ID only for specified-ID startup.
+Cab and Layout controls use automatic display sizing, with optional width/height overrides.
 macOS retains its existing default sizes. Advanced options include a custom buttons.py,
 logging, environment overrides, and a Linux DISPLAY fallback that preserves existing
 X11/Wayland session settings.
@@ -58,7 +61,10 @@ runtime data, custom Python files, and backups. Steam Deck installation is handl
 PyCab-Flatpak, outside this tool.
 
 On Raspberry Pi, the configuration tool opens maximized with larger text, touch-sized
-controls, and scrollable forms. Ctrl+C closes it, including during an environment check,
+controls, and scrollable forms. Tap an editable field to open a numeric keypad, IP
+keypad, or text keyboard. Done validates and applies the entry; Cancel preserves it.
+**Remove launcher** removes generated launcher integration while preserving runtime data.
+Ctrl+C closes it, including during an environment check,
 without saving a pending launcher or leaving the diagnostic process running.
 
 ## Development and release

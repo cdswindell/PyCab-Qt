@@ -173,6 +173,9 @@ class QtCabCommand(CommandBase):
             }
             initial_scope = getattr(options, "initial_scope", None)
             startup = {"initial_scope": initial_scope} if isinstance(initial_scope, str) else {}
+            startup_mode = getattr(options, "startup_mode", None)
+            if isinstance(startup_mode, str):
+                startup["startup_mode"] = startup_mode
             return run_cab(
                 self._cli.scope, self._cli.tmcc_id, [], **dimensions, **row_options, **window_options, **startup
             )
@@ -199,6 +202,13 @@ class QtCabCli(CliBase):
     @classmethod
     def command_parser(cls) -> ArgumentParser:
         parser = PyTrainArgumentParser(add_help=False)
+        parser.add_argument(
+            "-startup",
+            "--startup",
+            dest="startup_mode",
+            choices=("remember", "roster", "target"),
+            help="Remember the selected scope's last target, open its roster, or open a specified ID",
+        )
         parser.add_argument(
             "-scope",
             "--initial-scope",
@@ -297,6 +307,10 @@ class QtCabCli(CliBase):
             raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
         if self._args.layout and self._args.deck:
             raise ValueError("-layout and -deck cannot be combined")
+        if self._args.startup_mode is not None and self._args.initial_scope is None:
+            self._args.initial_scope = "train" if self._args.train else "engine"
+        if self._args.startup_mode == "target" and self._args.tmcc_id is None:
+            raise ValueError("A specified-ID startup needs a TMCC ID")
         if self._args.initial_scope and (self._args.layout or self._args.deck):
             raise ValueError("Initial scope is available for the single Cab interface")
         self._scope = (

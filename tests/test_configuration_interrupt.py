@@ -8,8 +8,8 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("busy", [False, True])
-def test_ctrl_c_exits_promptly_and_cancels_an_active_environment_check(tmp_path: Path, busy: bool) -> None:
+@pytest.mark.parametrize("mode", ["idle", "busy", "keypad"])
+def test_ctrl_c_exits_promptly_and_cancels_an_active_environment_check(tmp_path: Path, mode: str) -> None:
     root = Path(__file__).resolve().parents[1]
     interpreter = tmp_path / "slow-python"
     interpreter.write_text(
@@ -31,6 +31,11 @@ busy = sys.argv[1] == "busy"
 original_show = configure.ConfigurationDialog.show
 def show(dialog):
     original_show(dialog)
+    if sys.argv[1] == "keypad":
+        startup = dialog.fields["startup_mode"]
+        startup.setCurrentIndex(startup.findData("target"))
+        dialog.open_touch_entry("tmcc_id", "Initial TMCC ID", "integer")
+        assert dialog.touch_input is not None
     if busy:
         dialog.fields["interpreter"].setText(str(Path.cwd() / "slow-python"))
         dialog.perform("Install launcher")
@@ -49,7 +54,7 @@ print("INTERRUPT_HANDLED", flush=True)
 sys.exit(result)
 """
     result = subprocess.run(
-        [sys.executable, "-c", program, "busy" if busy else "idle"],
+        [sys.executable, "-c", program, mode],
         cwd=tmp_path,
         env=dict(
             os.environ,
@@ -66,7 +71,7 @@ sys.exit(result)
     assert result.returncode == 130, result.stdout + result.stderr
     assert "INTERRUPT_HANDLED" in result.stdout
     assert "Traceback" not in result.stderr
-    if busy:
+    if mode == "busy":
         child_pid = int((tmp_path / "diagnostic.pid").read_text())
         with pytest.raises(ProcessLookupError):
             os.kill(child_pid, 0)

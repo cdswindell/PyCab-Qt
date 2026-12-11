@@ -47,6 +47,19 @@ def save_engine(tmcc_id: int) -> None:
     settings.setValue(_LAST_ENGINE_BT, int(getattr(state, "bt_int", 0) or 0))
 
 
+def restore_cab_target(scope: CommandScope) -> int | None:
+    """Restore the last live target in the selected engine/train scope."""
+    address = restore_engine() if scope == CommandScope.ENGINE else _number(QSettings(), "cab/last_train_id")
+    return _existing(scope, address)
+
+
+def save_cab_target(scope: CommandScope, address: int) -> None:
+    if scope == CommandScope.ENGINE:
+        save_engine(address)
+    elif scope == CommandScope.TRAIN and _existing(scope, address) is not None:
+        QSettings().setValue("cab/last_train_id", address)
+
+
 _WORKSPACE_SCOPES = {"ENGINE", "TRAIN", "SWITCH", "ROUTE", "ACCESSORY"}
 
 
