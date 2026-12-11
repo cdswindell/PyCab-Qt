@@ -12,7 +12,7 @@ Rectangle {
     property bool layoutMode: false
     property bool deckLayout: false
     property real controlScale: 1
-    property bool allNodes: false
+    property bool allNodes: admin.isServer
     property int revision: 0
     readonly property bool compact: height < 850 * controlScale
     readonly property int buttonGap: compact ? 16 : 22
@@ -33,7 +33,7 @@ Rectangle {
     onVisibleChanged: {
         admin.setNetworkVisible(visible)
         if (visible) {
-            allNodes = false
+            allNodes = admin.isServer
             admin.refresh()
         } else {
             refreshStatus = ""
@@ -379,6 +379,7 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: root.buttonColumnGap
+                    enabled: !root.admin.isServer
                     SelectionButton { objectName: "managePyTrainScopeLocal"; text: "Local"; radio: true; selected: !root.allNodes; onClicked: root.allNodes = false }
                     SelectionButton { objectName: "managePyTrainScopeAll"; text: "All"; radio: true; selected: root.allNodes; onClicked: root.allNodes = true }
                 }
@@ -397,10 +398,18 @@ Rectangle {
                     columnSpacing: root.buttonColumnGap
                     AdminButton { text: "Restart"; command: "RESTART" }
                     AdminButton { text: "Reboot"; command: "REBOOT" }
-                    AdminButton { text: "Update PyTrain"; command: "UPDATE" }
+                    AdminButton { text: "Update PyCab"; command: "UPDATE" }
                     AdminButton { text: "Upgrade Pi OS"; command: "UPGRADE" }
                     AdminButton { text: "Quit"; command: "QUIT" }
                     AdminButton { text: "Shutdown"; command: "SHUTDOWN" }
+                }
+                Label {
+                    objectName: "managePyCabUpdateStatus"
+                    Layout.fillWidth: true
+                    text: root.admin.updateStatus
+                    wrapMode: Text.WordWrap
+                    color: "#bad4ea"
+                    font.pixelSize: 16 * root.controlScale
                 }
                 Label {
                     objectName: root.layoutMode ? "layoutAdminStatus" : "managePyTrainStatus"

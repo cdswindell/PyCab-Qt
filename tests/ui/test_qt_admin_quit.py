@@ -67,11 +67,12 @@ def test_quit_respects_node_selection_and_normal_shutdown(monkeypatch, server, a
     exit_requested = Mock()
     controller.exitRequested.connect(exit_requested)
     try:
+        assert controller.isServer is server
         assert controller.canRun("QUIT", all_nodes)
         controller.run("QUIT", all_nodes)
         app.processEvents()
         if server:
-            runtime.request_gui_server_action.assert_called_once_with(Sync.QUIT, broadcast=all_nodes)
+            runtime.request_gui_server_action.assert_called_once_with(Sync.QUIT, broadcast=True)
             build.assert_not_called()
             runtime.request_local_quit.assert_not_called()
             exit_requested.assert_called_once_with()
@@ -96,3 +97,87 @@ def test_local_quit_requests_teardown_without_dispatch(monkeypatch):
     monkeypatch.setattr(runtime, "_request_admin_exit", request)
     runtime.request_local_quit()
     request.assert_called_once_with(Sync.QUIT, source="local")
+
+
+@pytest.mark.parametrize("command", [Sync.RESTART, Sync.UPDATE, Sync.REBOOT, Sync.SHUTDOWN])
+@pytest.mark.parametrize("server", [False, True])
+@pytest.mark.parametrize("all_nodes", [False, True])
+def test_maintenance_preserves_server_broadcast_and_client_device_scope(monkeypatch, command, server, all_nodes):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    runtime = Mock(is_server=server)
+    monkeypatch.setattr(module.PyTrain, "current", Mock(return_value=runtime))
+    monkeypatch.setitem(vars(module), "installed_flatpak_tag", lambda: None)
+    monkeypatch.setitem(vars(module), "is_steam_deck", lambda: False)
+    monkeypatch.setitem(vars(module), "is_linux", lambda: False)
+    monkeypatch.setitem(vars(module), "self_update_disabled", lambda: False)
+    monkeypatch.setitem(
+        vars(module), "Thread", lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))
+    )
+    build = Mock()
+    monkeypatch.setattr(module.CommandReq, "build", build)
+    controller = module.AdminController(Mock())
+    exit_requested = Mock()
+    controller.exitRequested.connect(exit_requested)
+    try:
+        controller.run(command.name, all_nodes)
+        app.processEvents()
+        if server:
+            runtime.request_gui_server_action.assert_called_once_with(command, broadcast=True)
+            runtime.do_admin_cmd.assert_not_called()
+            build.assert_not_called()
+            exit_requested.assert_called_once_with()
+        elif all_nodes:
+            build.assert_called_once_with(command)
+            build.return_value.send.assert_called_once_with()
+            runtime.do_admin_cmd.assert_not_called()
+            exit_requested.assert_not_called()
+        else:
+            runtime.do_admin_cmd.assert_called_once_with(command, ["me"])
+            runtime.request_gui_server_action.assert_not_called()
+            build.assert_not_called()
+            exit_requested.assert_not_called()
+    finally:
+        controller.close()
+
+
+def test_availability_check_is_background_cached_and_does_not_disable_updates(monkeypatch):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    runtime = Mock(is_server=False)
+    monkeypatch.setattr(module.PyTrain, "current", Mock(return_value=runtime))
+    monkeypatch.setattr(module, "installed_flatpak_tag", lambda: None)
+    monkeypatch.setattr(module, "self_update_disabled", lambda: False)
+    monkeypatch.setattr(module, "is_linux", lambda: False)
+    work = []
+    real_loader = module.SnapshotLoader
+
+    def loader(read, parent, **options):
+        return real_loader(read, parent, submit=work.append, **options)
+
+    check = Mock(return_value="This device: PyCab is current")
+    monkeypatch.setattr(module, "SnapshotLoader", loader)
+    monkeypatch.setattr(module, "check_gui_update", check)
+    controller = module.AdminController(Mock())
+    try:
+        controller.setNetworkVisible(True)
+        assert "checking" in controller.updateStatus
+        check.assert_not_called()
+        for _ in range(20):
+            if len(work) == 2:
+                break
+            QTest.qWait(10)
+        assert len(work) == 2
+        for task in work:
+            task()
+        app.processEvents()
+        assert controller.updateStatus == "This device: PyCab is current"
+        assert controller.canRun("UPDATE", False) and controller.canRun("UPDATE", True)
+        controller.setNetworkVisible(False)
+        controller.setNetworkVisible(True)
+        QTest.qWait(50)
+        check.assert_called_once_with()
+        controller.close()
+        controller.setNetworkVisible(True)
+        QTest.qWait(50)
+        check.assert_called_once_with()
+    finally:
+        controller.close()

@@ -22,6 +22,7 @@ dependencies = [
     "PySide6 >= 6.10, < 7",
     "pygame-ce >= 2.5.6",
     "Pillow >= 11",
+    "packaging >= 24",
 ]
 
 [project.scripts]

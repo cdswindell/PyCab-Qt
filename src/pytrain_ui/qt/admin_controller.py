@@ -3,6 +3,7 @@
 from ipaddress import ip_address
 from socket import AF_INET
 from threading import Thread
+from time import monotonic
 
 import psutil
 
@@ -19,6 +20,7 @@ from pytrain.utils.host_info import HostInfo, is_linux, is_steam_deck
 from pytrain.utils.update_policy import self_update_disabled
 
 
+from ..updates import check_gui_update
 from .network_monitor import NetworkMonitor
 from .snapshot_loader import SnapshotLoader
 from .state_change_bridge import QtStateChangeBridge
@@ -49,6 +51,10 @@ class AdminController(QObject):
         self._state_bridge.changesReady.connect(self._state_changed)
         self._busy = False
         self._status = ""
+        self._update_status = "This device: update not checked"
+        self._next_update_check = 0.0
+        self._update_loader = SnapshotLoader(check_gui_update, self)
+        self._update_loader.ready.connect(self._apply_update_status)
         self.finished.connect(self._finish)
         self.refresh()
 
@@ -59,10 +65,16 @@ class AdminController(QObject):
     @Slot(bool)
     def setNetworkVisible(self, visible: bool) -> None:
         self._network.set_active(self, visible)
+        if visible and not self._closed and monotonic() >= self._next_update_check:
+            self._next_update_check = monotonic() + 300
+            self._update_status = "This device: checking for PyCab updates…"
+            self.changed.emit()
+            self._update_loader.refresh()
 
     def close(self) -> None:
         self._closed = True
         self._loader.close()
+        self._update_loader.close()
         if self._owns_state_bridge:
             self._state_bridge.close()
         else:
@@ -70,6 +82,20 @@ class AdminController(QObject):
         self._network.set_active(self, False)
         if self._owns_network:
             self._network.close()
+
+    @Property(bool, constant=True)
+    def isServer(self) -> bool:
+        return bool(self._runtime and self._runtime.is_server)
+
+    @Property(str, notify=changed)
+    def updateStatus(self) -> str:
+        return self._update_status
+
+    @Slot(object)
+    def _apply_update_status(self, status: str) -> None:
+        if not self._closed:
+            self._update_status = status
+            self.changed.emit()
 
     @Property(str, constant=True)
     def version(self) -> str:
@@ -175,6 +201,7 @@ class AdminController(QObject):
     def canRun(self, name: str, all_nodes: bool) -> bool:
         if self._closed or self._runtime is None or self._busy:
             return False
+        all_nodes = all_nodes or self.isServer
         if name == "RESYNC":
             return self.synchronized and not self.databaseLoading
         if name in {"REBOOT", "SHUTDOWN"} and self._flatpak_tag and not all_nodes:
@@ -187,6 +214,7 @@ class AdminController(QObject):
 
     @Slot(str, bool)
     def run(self, name: str, all_nodes: bool) -> None:
+        all_nodes = all_nodes or self.isServer
         if not self.canRun(name, all_nodes):
             return
         self._busy = True

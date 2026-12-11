@@ -46,7 +46,7 @@ def show(dialog):
         os.kill(os.getpid(), signal.SIGINT)
     QTimer.singleShot(200, interrupt)
 configure.ConfigurationDialog.show = show
-result = configure.main()
+result = configure.main([])
 assert signal.getsignal(signal.SIGINT) is previous
 assert not Path(".pycab-launch.json").exists()
 assert not (Path.home() / "launch_pycab.bash").exists()

@@ -268,6 +268,20 @@ def paths(home: Path | None = None, working_directory: Path | None = None) -> di
     }
 
 
+def load_configuration(working_directory: Path | None = None) -> LaunchConfig:
+    """Reload launch choices while retaining this invocation's directory and interpreter."""
+    directory = working_directory or Path.cwd()
+    saved = paths(working_directory=directory)["config"]
+    if not saved.is_file():
+        return LaunchConfig(working_directory=str(directory))
+    values = json.loads(saved.read_text(encoding="utf-8"))["launch"]
+    if "panels" in values:
+        values["panels"] = tuple(values["panels"])
+    values["environment"] = tuple(tuple(pair) for pair in values.get("environment", ()))
+    values.update(working_directory=str(directory), interpreter=sys.executable)
+    return LaunchConfig(**values)
+
+
 def preview(config: LaunchConfig, home: Path | None = None) -> str:
     destinations = paths(home, config.directory)
     command = config.command(destinations["buttons"])

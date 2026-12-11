@@ -67,6 +67,26 @@ keypad, or text keyboard. Done validates and applies the entry; Cancel preserves
 Ctrl+C closes it, including during an environment check,
 without saving a pending launcher or leaving the diagnostic process running.
 
+## Maintenance
+
+In server mode, Maintenance Scope selects **All** and disables both scope selectors:
+server maintenance applies to the entire layout. In client mode, **Local** targets
+all instances on that device; **All** targets the server and connected clients.
+Restart retains the original application and arguments, with the current Logging
+and Debugging settings.
+
+**Update PyCab** displays a background availability check labeled **This device**.
+The check uses the source checkout's configured upstream, the installed package
+variant on PyPI, or the Flatpak host release. Results are cached for five minutes
+and refreshed when the management panel is opened again. Offline checks report
+that availability is unknown. This local indication never disables the update
+button or claims that other nodes are current.
+
+Source updates pull the PyCab checkout with `--ff-only`, then install its matching
+`requirements.txt` or `requirements-nogpio.txt` using the running Python interpreter.
+Package updates upgrade the installed PyCab variant. Both install a newer core
+PyTrain when the declared dependency requires it. OS upgrade behavior is unchanged.
+
 ## Development and release
 
 The source launchers do not require a PyCab package installation. From the
@@ -92,6 +112,24 @@ launchers from the checkout root. They import through `src.pytrain_ui` without p
 restarts the same interpreter in module mode to establish the normal checkout import
 context; application arguments and exit status are preserved. You can also use
 `python -m cli.pycab-qt`, `python -m cli.pycontrols`, or `python -m cli.make_pycab`.
+
+The launcher configuration tool also supports terminal operation, without opening
+a GUI. It always uses the invoking Python interpreter and current working directory,
+even when reusing a saved launch profile. Run without arguments for the GUI, or use:
+
+```sh
+python cli/make_pycab.py --cli                 # Preview without writing files
+python cli/make_pycab.py --install --connection client
+python cli/make_pycab.py --install --connection server --address 192.168.1.100
+python cli/make_pycab.py --remove
+python cli/make_pycab.py --help
+```
+
+On Linux, add `--autostart` when installing to enable desktop startup. Other useful
+options include `--interface controls`, `--scope train --tmcc-id 41`, and `--defaults`
+to ignore saved choices. Installed packages provide the same options through
+`make_pycab` without the source-script prefix. Preview, install, and removal share
+the GUI's validation and generated files; runtime data is preserved on removal.
 
 CI builds and installs the no-GPIO GUI wheel against released core 2.17.0.
 `pytest` runs unit tests; `pytest -o addopts= -m qt_gui` runs native scenarios.

@@ -2,7 +2,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-import json
 from pathlib import Path
 import signal
 import sys
@@ -31,7 +30,16 @@ from PySide6.QtWidgets import (
 )
 
 from .configuration_input import TouchEntryFilter, TouchInputDialog, validate_entry
-from ..launch_config import LaunchConfig, check_environment, install, paths, preview, remove, test_launch
+from ..launch_config import (
+    LaunchConfig,
+    check_environment,
+    install,
+    load_configuration,
+    paths,
+    preview,
+    remove,
+    test_launch,
+)
 
 
 class ConfigurationDialog(QDialog):
@@ -72,18 +80,11 @@ class ConfigurationDialog(QDialog):
         self.touch_input = None
         self.action_buttons = []
         defaults = LaunchConfig()
-        saved = paths(working_directory=self.working_directory)["config"]
         self.load_warning = ""
-        if saved.is_file():
-            try:
-                values = json.loads(saved.read_text())["launch"]
-                values["panels"] = tuple(values["panels"])
-                values["environment"] = tuple(tuple(pair) for pair in values.get("environment", ()))
-                # The current invocation chooses both directory and interpreter, even after a move.
-                values.update(working_directory=str(self.working_directory), interpreter=sys.executable)
-                defaults = LaunchConfig(**values)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                self.load_warning = f"Could not load the saved profile: {exc}"
+        try:
+            defaults = load_configuration(self.working_directory)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.load_warning = f"Could not load the saved profile: {exc}"
         self.defaults = defaults
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
@@ -510,8 +511,13 @@ class ConfigurationDialog(QDialog):
         super().closeEvent(event)
 
 
-def main() -> int:
-    app = QApplication.instance() or QApplication(sys.argv)
+def main(args: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if args is None else args
+    if arguments:
+        from .configure_cli import main as command_main
+
+        return command_main(arguments)
+    app = QApplication.instance() or QApplication([sys.argv[0]])
     dialog = ConfigurationDialog()
 
     def interrupt(_signum, _frame):
