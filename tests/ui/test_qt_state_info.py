@@ -1198,7 +1198,11 @@ def app_factory(argv):
                 click(visible("accessoryDeviceInfoTab"))
                 wait_info()
                 if kind == "SENSOR":
+                    sensor_info = visible("accessoryDeviceStateInfo")
+                    # The controller reply can precede QML's deferred identity initialization.
+                    wait_until(lambda: sensor_info.property("accessoryDraftId") == address)
                     visible("accessoryRoadName").setProperty("text", "Another draft")
+                    wait_until(lambda: sensor_info.property("hasUnsavedChanges"))
                     evaluate('window.navigateFromMenu("Manage PyTrain")')
                     assert confirmation.property("visible")
                     click_label("Keep Editing")

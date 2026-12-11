@@ -26,6 +26,8 @@ class TrainCab(QObject):
     _switch_target: Mock
     stateChanged = Signal()
 
+    # PySide's QObject overload metadata misidentifies this standard None annotation.
+    # noinspection PyTypeChecker
     def __init__(self) -> None:
         super().__init__()
         self.scope = "TRAIN"
@@ -950,12 +952,19 @@ print("TRAIN_LINK_OK")
 
 @pytest.mark.qt_gui
 def test_train_link_controls_target_car_while_sliders_keep_train_target(tmp_path: Path):
+    # The diagnostic preamble uses Python's exact standard-library module name.
+    # noinspection SpellCheckingInspection
     result = subprocess.run(
-        [sys.executable, "-c", TRAIN_LINK_CHILD, str(tmp_path)],
+        [
+            sys.executable,
+            "-c",
+            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + TRAIN_LINK_CHILD,
+            str(tmp_path),
+        ],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=25,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

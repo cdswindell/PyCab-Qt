@@ -50,6 +50,12 @@ def factory(argv):
                     assert choices.property("contentHeight") <= choices.height()+1, (
                         "All Sensor Track choices must fit", choices.property("contentHeight"), choices.height())
                     scroll_bar = visual_named(pane.workspace,"sensorSequenceScrollBar")
+                    wait_until(
+                        lambda: not scroll_bar.isVisible() and scroll_bar.property("gutterWidth") == 0,
+                        ("Sensor scrollbar did not finish its delayed layout update",
+                         choices.property("contentHeight"), choices.height(), scroll_bar.property("size"),
+                         scroll_bar.property("gutterWidth")),
+                    )
                     assert not scroll_bar.isVisible() and scroll_bar.property("gutterWidth") == 0
                 pane.evaluate('window.openStateInfo("ACC",50,false,"SENSOR",true)')
                 QTest.qWait(80)
