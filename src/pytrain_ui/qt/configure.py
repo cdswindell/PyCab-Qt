@@ -1,142 +1,381 @@
-"""Graphical connection, layout, and Raspberry Pi autostart configuration."""
+"""Configure source or PyPI launches using the current directory and Python environment."""
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
+from pathlib import Path
 import sys
 
-from ..launch_config import LaunchConfig, install, paths, preview, remove, start
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..launch_config import LaunchConfig, check_environment, install, paths, preview, remove, test_launch
 
 
-def main() -> int:
-    from PySide6.QtWidgets import (
-        QApplication,
-        QCheckBox,
-        QComboBox,
-        QDialog,
-        QFormLayout,
-        QHBoxLayout,
-        QLineEdit,
-        QMessageBox,
-        QPlainTextEdit,
-        QScrollArea,
-        QWidget,
-        QPushButton,
-        QVBoxLayout,
-    )
+class ConfigurationDialog(QDialog):
+    """Edit one launch profile without changing the directory that owns runtime files."""
 
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = QDialog()
-    dialog.setWindowTitle("Configure PyCab-Qt")
-    layout = QVBoxLayout(dialog)
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    form_widget = QWidget()
-    form = QFormLayout(form_widget)
-    scroll.setWidget(form_widget)
-    layout.addWidget(scroll)
-    fields = {}
-    defaults = LaunchConfig()
-    saved = paths()["config"]
-    if saved.is_file():
-        try:
-            values = json.loads(saved.read_text())["launch"]
-            values["panels"] = tuple(values["panels"])
-            defaults = LaunchConfig(**values)
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    combos = {
-        "mode": ["cab", "deck", "controls"],
-        "connection": ["discover", "server", "base"],
-        "row_height": ["small", "large"],
-    }
-    labels = {
-        "mode": "Interface",
-        "connection": "Connection",
-        "address": "Server / Base3 address",
-        "tmcc_id": "Initial engine/train address",
-        "train": "Start on Train",
-        "width": "Width",
-        "height": "Height",
-        "windowed": "Windowed",
-        "panels": "Panes (separate with ;)",
-        "first_screen": "First controls panel",
-        "scale": "Control scale",
-        "columns": "Tile columns",
-        "launch_id": "Launch Pad address",
-        "track_id": "Track address (optional)",
-        "row_height": "Roster row height",
-        "profile": "Controller profile path",
-        "buttons": "Generate buttons.py launch",
-        "interpreter": "Python interpreter",
-    }
-    for key, label in labels.items():
-        value = getattr(defaults, key)
-        if key in combos:
-            widget = QComboBox()
-            widget.addItems(combos[key])
-            widget.setCurrentText(str(value))
-        elif isinstance(value, bool):
-            widget = QCheckBox()
-            widget.setChecked(value)
-        else:
-            text = ";".join(value) if key == "panels" else "" if value is None else str(value)
-            widget = QLineEdit(text)
-        fields[key] = widget
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Configure PyCab-Qt")
+        self.working_directory = Path.cwd()
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.pending = None
+        self.processes = []
+        self.fields = {}
+        self.action_buttons = []
+        defaults = LaunchConfig()
+        saved = paths(working_directory=self.working_directory)["config"]
+        self.load_warning = ""
+        if saved.is_file():
+            try:
+                values = json.loads(saved.read_text())["launch"]
+                values["panels"] = tuple(values["panels"])
+                values["environment"] = tuple(tuple(pair) for pair in values.get("environment", ()))
+                # The current invocation chooses both directory and interpreter, even after a move.
+                values.update(working_directory=str(self.working_directory), interpreter=sys.executable)
+                defaults = LaunchConfig(**values)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self.load_warning = f"Could not load the saved profile: {exc}"
+        self.defaults = defaults
+        layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+        installation = self.add_tab("Installation")
+        self.directory_label = QLabel(str(self.working_directory))
+        self.directory_label.setWordWrap(True)
+        self.directory_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        installation.addRow("Working directory", self.directory_label)
+        note = QLabel(
+            "Cache, logs, history, and the saved profile stay in this directory.\n"
+            "To use another directory, close this tool and run it from there."
+        )
+        note.setWordWrap(True)
+        installation.addRow(note)
+        self.add_choice(
+            installation,
+            "installation",
+            "Installation type",
+            [("GitHub source checkout", "source"), ("PyPI package", "package")],
+            "source" if defaults.source_install else "package",
+        )
+        self.add_text(installation, "interpreter", "Python interpreter", defaults.interpreter, browse=True)
+        installation.addRow(QLabel(f"Running Python {sys.version.split()[0]}; the active interpreter is the default."))
+        connection = self.add_tab("Connection")
+        self.add_choice(
+            connection,
+            "connection",
+            "Operating mode",
+            [("PyTrain Client", "client"), ("PyTrain Server", "base")],
+            "base" if defaults.connection == "base" else "client",
+        )
+        self.address_label = QLabel()
+        self.add_text(connection, "address", self.address_label, defaults.address)
+        self.discovery_note = QLabel()
+        self.discovery_note.setWordWrap(True)
+        connection.addRow(self.discovery_note)
+        self.add_check(connection, "use_base", "Connect to Lionel Base 3", defaults.use_base)
+        self.add_check(connection, "ser2", "Connect to LCS SER2", defaults.ser2)
+        self.add_text(connection, "port", "SER2 serial port", defaults.port)
+        self.add_choice(
+            connection,
+            "baudrate",
+            "SER2 baud rate",
+            [(str(rate), rate) for rate in (9600, 19200, 38400, 57600, 115200)],
+            defaults.baudrate,
+        )
+        interface = self.add_tab("Interface")
+        self.add_choice(
+            interface,
+            "mode",
+            "Interface",
+            [("Cab", "cab"), ("Layout controls", "controls")],
+            "controls" if defaults.mode == "controls" else "cab",
+        )
+        self.add_choice(
+            interface,
+            "initial_scope",
+            "Initial scope",
+            [
+                ("Route", "route"),
+                ("Accessory", "accessory"),
+                ("Switch", "switch"),
+                ("Engine", "engine"),
+                ("Train", "train"),
+            ],
+            defaults.initial_scope or ("train" if defaults.train else "engine"),
+        )
+        self.add_text(interface, "tmcc_id", "Initial TMCC ID (optional)", defaults.tmcc_id)
+        target_note = QLabel(
+            "Engine/Train only. Leave blank to open the roster. An unavailable ID also opens the roster."
+        )
+        target_note.setWordWrap(True)
+        interface.addRow(target_note)
+        self.add_check(interface, "windowed", "Windowed", defaults.windowed)
+        self.add_choice(
+            interface, "row_height", "Roster row height", [("Small", "small"), ("Large", "large")], defaults.row_height
+        )
+        interface.addRow(QLabel("Display size: automatic. macOS keeps its default window dimensions."))
+        self.add_text(interface, "width", "Width override (optional)", defaults.width)
+        self.add_text(interface, "height", "Height override (optional)", defaults.height)
+        for key, label in (
+            ("panels", "Panels per pane (separate panes with ;)"),
+            ("first_screen", "First controls panel (optional)"),
+            ("scale", "Control scale"),
+            ("columns", "Tile columns"),
+            ("launch_id", "Launch Pad address"),
+            ("track_id", "Track address (optional)"),
+        ):
+            value = ";".join(defaults.panels) if key == "panels" else getattr(defaults, key)
+            self.add_text(interface, key, label, value)
+        advanced = self.add_tab("Advanced")
+        self.add_text(advanced, "custom_buttons", "Custom buttons.py (optional)", defaults.custom_buttons, browse=True)
+        advanced.addRow(QLabel("Leave blank for a normal Qt launch. Custom Python is for GPIO or other customization."))
+        self.add_check(advanced, "debug", "Debug logging", defaults.debug)
+        self.add_check(advanced, "echo", "Echo received commands", defaults.echo)
+        self.add_text(advanced, "display_fallback", "Linux DISPLAY fallback", defaults.display_fallback)
+        advanced.addRow(QLabel("Used only when neither DISPLAY nor WAYLAND_DISPLAY is set."))
+        environment = QPlainTextEdit("\n".join(f"{name}={value}" for name, value in defaults.environment))
+        environment.setPlaceholderText("One NAME=value per line; values are literal, not shell expressions.")
+        environment.setMaximumHeight(120)
+        self.fields["environment"] = environment
+        advanced.addRow("Environment overrides", environment)
+        integration = self.add_tab("Startup")
+        integration.addRow("Launcher", QLabel(str(paths()["launcher"])))
+        integration.addRow(QLabel("Use this same script manually or at Linux desktop login."))
+        self.desktop = QCheckBox("Install desktop shortcut")
+        self.desktop.setChecked(sys.platform.startswith("linux"))
+        self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
+        self.autostart.setChecked(paths()["autostart"].is_file())
+        for widget in (self.desktop, self.autostart):
+            widget.setEnabled(sys.platform.startswith("linux"))
+            integration.addRow(widget)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setMaximumHeight(180)
+        self.output.setPlainText(self.load_warning or "Preview the settings before saving. Nothing has been changed.")
+        layout.addWidget(self.output)
+        actions = QHBoxLayout()
+        for title in ("Preview", "Test launch", "Save launcher", "Remove setup", "Close"):
+            button = QPushButton(title)
+            button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
+            actions.addWidget(button)
+            self.action_buttons.append(button)
+        layout.addLayout(actions)
+        for key in ("connection", "mode", "initial_scope"):
+            self.fields[key].currentIndexChanged.connect(self.update_options)
+        for key in ("ser2", "use_base"):
+            self.fields[key].toggled.connect(self.update_options)
+        self.update_options()
+        self.timer = QTimer(self)
+        self.timer.setInterval(50)
+        self.timer.timeout.connect(self.finish_check)
+        geometry = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(760, geometry.width()), min(820, geometry.height()))
+
+    def add_tab(self, title):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        widget = QWidget()
+        form = QFormLayout(widget)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        scroll.setWidget(widget)
+        self.tabs.addTab(scroll, title)
+        return form
+
+    def add_choice(self, form, key, label, choices, value):
+        widget = QComboBox()
+        for text, data in choices:
+            widget.addItem(text, data)
+        widget.setCurrentIndex(max(0, widget.findData(value)))
+        self.fields[key] = widget
         form.addRow(label, widget)
-    desktop = QCheckBox("Install desktop shortcut")
-    desktop.setChecked(True)
-    autostart = QCheckBox("Launch automatically at desktop login")
-    autostart.setChecked(paths()["autostart"].is_file())
-    layout.addWidget(desktop)
-    layout.addWidget(autostart)
-    output = QPlainTextEdit()
-    output.setReadOnly(True)
-    output.setMaximumHeight(100)
-    layout.addWidget(output)
-    actions = QHBoxLayout()
-    layout.addLayout(actions)
 
-    def configuration():
+    def add_check(self, form, key, label, value):
+        widget = QCheckBox(label)
+        widget.setChecked(value)
+        self.fields[key] = widget
+        form.addRow(widget)
+
+    def add_text(self, form, key, label, value, browse=False):
+        widget = QLineEdit("" if value is None else str(value))
+        widget.setCursorPosition(0)
+        widget.setToolTip(widget.text())
+        widget.textChanged.connect(widget.setToolTip)
+        self.fields[key] = widget
+        if browse:
+            row = QHBoxLayout()
+            row.addWidget(widget)
+            button = QPushButton("Browse…")
+            button.clicked.connect(lambda: self.browse_file(key))
+            row.addWidget(button)
+            form.addRow(label, row)
+        else:
+            form.addRow(label, widget)
+
+    def browse_file(self, key):
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Python" if key == "interpreter" else "Select buttons.py",
+            self.fields[key].text() or str(self.working_directory),
+        )
+        if filename:
+            self.fields[key].setText(filename)
+            self.fields[key].setCursorPosition(0)
+
+    def update_options(self):
+        server = self.fields["connection"].currentData() == "base"
+        self.address_label.setText("Base 3 IP address (optional)" if server else "PyTrain server IP address (optional)")
+        self.discovery_note.setText(
+            "Leave the address blank to discover the " + ("Base 3." if server else "PyTrain server.")
+        )
+        for key in ("ser2", "use_base"):
+            self.fields[key].setEnabled(server)
+        self.fields["address"].setEnabled(not server or self.fields["use_base"].isChecked())
+        for key in ("port", "baudrate"):
+            self.fields[key].setEnabled(server and self.fields["ser2"].isChecked())
+        controls = self.fields["mode"].currentData() == "controls"
+        for key in ("panels", "first_screen", "scale", "columns", "launch_id", "track_id"):
+            self.fields[key].setEnabled(controls)
+        for key in ("initial_scope", "row_height"):
+            self.fields[key].setEnabled(not controls)
+        self.fields["tmcc_id"].setEnabled(
+            not controls and self.fields["initial_scope"].currentData() in {"engine", "train"}
+        )
+
+    def configuration(self):
         values = {}
-        for key, widget in fields.items():
-            if key in combos:
-                value = widget.currentText()
+        for key, widget in self.fields.items():
+            if isinstance(widget, QComboBox):
+                value = widget.currentData()
             elif isinstance(widget, QCheckBox):
                 value = widget.isChecked()
+            elif key == "environment":
+                pairs = []
+                for line in widget.toPlainText().splitlines():
+                    if not line.strip():
+                        continue
+                    name, separator, content = line.partition("=")
+                    if not separator:
+                        raise ValueError("Environment overrides need one NAME=value per line")
+                    pairs.append((name.strip(), content))
+                value = tuple(pairs)
             else:
                 value = widget.text().strip()
-                if key in {"tmcc_id", "width", "height", "columns", "launch_id"}:
+                if key in {"columns", "launch_id"}:
                     value = int(value)
-                elif key == "track_id":
+                elif key == "tmcc_id":
+                    value = int(value) if value and widget.isEnabled() else None
+                elif key in {"width", "height", "track_id"}:
                     value = int(value) if value else None
                 elif key == "scale":
                     value = float(value)
                 elif key == "panels":
                     value = tuple(pane.strip() for pane in value.split(";") if pane.strip())
             values[key] = value
-        return LaunchConfig(**values)
+        if values["connection"] != "base":
+            values["ser2"] = False
+        elif not values["use_base"]:
+            values["address"] = ""
+        values["train"] = values["initial_scope"] == "train"
+        if values["initial_scope"] not in {"engine", "train"} or values["mode"] == "controls":
+            values["tmcc_id"] = None
+        # Preserve legacy generated-buttons profiles without presenting them as the normal workflow.
+        return replace(self.defaults, **values, working_directory=str(self.working_directory), profile="")
 
-    def perform(action):
+    def perform(self, action):
+        if action == "Close":
+            self.close()
+            return
         try:
+            if action == "Remove setup":
+                answer = QMessageBox.question(
+                    self,
+                    "Remove setup",
+                    "Remove this tool's launcher and startup entries?\n"
+                    "Runtime data and custom Python files will be preserved.",
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    remove(working_directory=self.working_directory)
+                    self.output.setPlainText("Removed generated setup. Runtime files and backups were preserved.")
+                return
+            config = self.configuration()
             if action == "Preview":
-                output.setPlainText(preview(configuration()))
-            elif action == "Install":
-                install(configuration(), desktop=desktop.isChecked(), autostart=autostart.isChecked())
-                output.setPlainText("Installed. Existing tool-owned files were backed up.")
-            elif action == "Remove":
-                remove()
-                output.setPlainText("Removed generated files. Backups were retained.")
-            elif action == "Start":
-                start()
-                output.setPlainText("Started the installed launcher.")
+                destinations = paths(working_directory=config.directory)
+                summary = (
+                    f"Working directory: {config.directory}\nPython: {config.interpreter}\n"
+                    f"Autostart: {'enabled' if self.autostart.isChecked() else 'disabled'}\n"
+                    f"Launcher: {destinations['launcher']}\nProfile: {destinations['config']}\n"
+                    f"Startup diagnostics: {config.directory / '.pycab-launch.log'}\n\n"
+                )
+                self.output.setPlainText(summary + preview(config))
+                return
+            self.output.setPlainText("Checking the selected Python environment…")
+            worker = check_environment if action == "Save launcher" else test_launch
+            self.pending = (action, config, self.executor.submit(worker, config))
+            for button in self.action_buttons:
+                button.setEnabled(False)
+            self.tabs.setEnabled(False)
+            self.timer.start()
         except (OSError, ValueError, TypeError) as exc:
-            QMessageBox.warning(dialog, "Configuration", str(exc))
+            QMessageBox.warning(self, "Configuration", str(exc))
 
-    for title in ("Preview", "Install", "Remove", "Start"):
-        button = QPushButton(title)
-        button.clicked.connect(lambda _checked=False, action=title: perform(action))
-        actions.addWidget(button)
-    screen = app.primaryScreen().availableGeometry()
-    dialog.resize(min(650, screen.width()), min(800, screen.height()))
+    def finish_check(self):
+        action, config, future = self.pending
+        if not future.done():
+            return
+        self.timer.stop()
+        self.pending = None
+        try:
+            result = future.result()
+            if action == "Save launcher":
+                locations = install(config, desktop=self.desktop.isChecked(), autostart=self.autostart.isChecked())
+                self.output.setPlainText(
+                    f"Saved {locations['launcher']} using Python {result}.\n"
+                    "Existing generated files received dated backups."
+                )
+            else:
+                process = result
+                self.processes.append(process)
+                self.output.setPlainText(
+                    f"Test launch started (PID {process.pid}).\n"
+                    f"Startup diagnostics: {config.directory / '.pycab-launch.log'}"
+                )
+        except (OSError, ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "Configuration", str(exc))
+        finally:
+            for button in self.action_buttons:
+                button.setEnabled(True)
+            self.tabs.setEnabled(True)
+
+    def closeEvent(self, event):
+        if self.pending is not None:
+            event.ignore()
+            return
+        self.executor.shutdown(wait=False)
+        super().closeEvent(event)
+
+
+def main() -> int:
+    app = QApplication.instance() or QApplication(sys.argv)
+    dialog = ConfigurationDialog()
     dialog.show()
     return app.exec()
 

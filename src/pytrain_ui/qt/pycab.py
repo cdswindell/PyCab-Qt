@@ -58,24 +58,61 @@ class QtCabCommand(CommandBase):
             if base is None:
                 raise RuntimeError("pycab could not find a Lionel Base on the local network")
 
-        CommandBase.__init__(
-            self,
-            None,
-            None,
-            1,
-            scope=cli.scope,
-            server=cli.args.server if "server" in cli.args else None,
-            client=cli.args.client if "client" in cli.args else False,
-            base=base,
-            cache_sync=True,
-            debug=getattr(cli.args, "debug", False),
-            echo=getattr(cli.args, "echo", False),
-            gui_admin_close=self._close_for_admin_action,
-            gui_owns_admin_lifecycle=True,
-        )
+        # CommandBase can start Base 3/client runtimes, but does not expose SER2.
+        # Create that runtime explicitly, then attach through its normal lifecycle.
+        serial_runtime = self.start_serial_runtime(cli, base)
+        try:
+            super().__init__(
+                None,
+                None,
+                1,
+                scope=cli.scope,
+                server=cli.args.server if "server" in cli.args else None,
+                client=cli.args.client if "client" in cli.args else False,
+                base=base,
+                cache_sync=True,
+                debug=getattr(cli.args, "debug", False),
+                echo=getattr(cli.args, "echo", False),
+                gui_admin_close=self._close_for_admin_action,
+                gui_owns_admin_lifecycle=True,
+            )
+        except BaseException:
+            if serial_runtime is not None:
+                try:
+                    serial_runtime.shutdown()
+                except Exception:
+                    import logging
+
+                    logging.getLogger(__name__).exception("SER2 cleanup failed; preserving the startup error")
+            raise
+        if serial_runtime is not None and not self.is_synchronized():
+            from pytrain.db.state_watcher import StateWatcher
+
+            assert self.pytrain is not None
+            self._sync_state = self.pytrain.store.get_state(CommandScope.SYNC, 99)
+            assert self._sync_state is not None
+            self._sync_watcher = StateWatcher(self._sync_state, self._sync_complete)
+            if self.is_synchronized():
+                self._sc.set()
         if self.pytrain is not None:
             register_runtime_updates(self.pytrain)
         self._command = self._build_command()
+
+    @staticmethod
+    def start_serial_runtime(cli, base):
+        if getattr(cli.args, "ser2", False) is not True:
+            return None
+        from pytrain.cli.pytrain import PyTrain
+
+        if PyTrain.current(raise_exception=False) is not None:
+            return None
+        runtime_args = ["-api", "-headless", "-ser2", "-port", cli.args.port, "-baudrate", str(cli.args.baudrate)]
+        if base:
+            runtime_args.extend(["-base", base])
+        for flag in ("debug", "echo"):
+            if getattr(cli.args, flag, False):
+                runtime_args.append(f"-{flag}")
+        return PyTrain(runtime_args)
 
     def _close_for_admin_action(self) -> None:
         from PySide6.QtCore import QCoreApplication, QMetaObject, Qt
@@ -125,8 +162,8 @@ class QtCabCommand(CommandBase):
                     self._cli.scope,
                     self._cli.tmcc_id,
                     [],
-                    width=options.width,
-                    height=options.height,
+                    width=options.width or 1280,
+                    height=options.height or 800,
                     controller_profile=options.controller_profile,
                     **row_options,
                     **window_options,
@@ -134,7 +171,11 @@ class QtCabCommand(CommandBase):
             dimensions = {
                 key: value for key in ("width", "height") if isinstance(value := getattr(options, key, None), int)
             }
-            return run_cab(self._cli.scope, self._cli.tmcc_id, [], **dimensions, **row_options, **window_options)
+            initial_scope = getattr(options, "initial_scope", None)
+            startup = {"initial_scope": initial_scope} if isinstance(initial_scope, str) else {}
+            return run_cab(
+                self._cli.scope, self._cli.tmcc_id, [], **dimensions, **row_options, **window_options, **startup
+            )
         finally:
             if self.pytrain is not None:
                 watcher = getattr(self, "_sync_watcher", None)
@@ -159,11 +200,19 @@ class QtCabCli(CliBase):
     def command_parser(cls) -> ArgumentParser:
         parser = PyTrainArgumentParser(add_help=False)
         parser.add_argument(
+            "-scope",
+            "--initial-scope",
+            dest="initial_scope",
+            type=str.lower,
+            choices=("route", "accessory", "switch", "engine", "train"),
+            help="Initial Cab scope; an omitted or unavailable engine/train ID opens its roster",
+        )
+        parser.add_argument(
             "tmcc_id",
             nargs="?",
             type=int,
-            default=1,
-            help="Initial engine or train TMCC ID (default: 1); target can be changed in the UI",
+            default=None,
+            help="Optional initial engine/train TMCC ID; target can be changed in the UI",
         )
         parser.add_argument(
             "-train",
@@ -212,13 +261,24 @@ class QtCabCli(CliBase):
             "-track-id", "--track-id", type=int, choices=range(1, 100), help="Optional Launch Pad track-power accessory"
         )
         parser.add_argument("-deck", "--deck", action="store_true", help="Open the two-pane Steam Deck Qt interface")
-        parser.add_argument("-width", "--width", type=_positive_dimension, default=1280, help="Window width in pixels")
         parser.add_argument(
-            "-height", "--height", type=_positive_dimension, default=800, help="Window height in pixels"
+            "-width",
+            "--width",
+            type=_positive_dimension,
+            default=None,
+            help="Optional width; otherwise use the display",
+        )
+        parser.add_argument(
+            "-height",
+            "--height",
+            type=_positive_dimension,
+            default=None,
+            help="Optional height; otherwise use the display",
         )
         parser.add_argument(
             "-controller-profile", "--controller-profile", help="Steam Deck controller profile JSON file"
         )
+        parser.add_argument("-ser2", action="store_true", help="Connect directly to LCS SER2 (Server mode)")
         parser.add_argument("-debug", action="store_true", help="Enable debug logging")
         parser.add_argument("-echo", action="store_true", help="Echo received TMCC/PDI commands to console")
         parser = PyTrainArgumentParser("Qt cab options", parents=[parser, cls.cli_parser()], conflict_handler="resolve")
@@ -233,10 +293,20 @@ class QtCabCli(CliBase):
 
     def __init__(self, arg_parser: ArgumentParser = None, cmd_line: list[str] = None, do_fire: bool = True) -> None:
         super().__init__(arg_parser, cmd_line, do_fire)
+        if (self._args.ser2 or self._args.base is not None) and (self._args.client or self._args.server):
+            raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
         if self._args.layout and self._args.deck:
             raise ValueError("-layout and -deck cannot be combined")
-        self._scope = CommandScope.TRAIN if self._args.train else CommandScope.ENGINE
+        if self._args.initial_scope and (self._args.layout or self._args.deck):
+            raise ValueError("Initial scope is available for the single Cab interface")
+        self._scope = (
+            CommandScope.TRAIN
+            if self._args.initial_scope == "train" or (self._args.train and self._args.initial_scope is None)
+            else CommandScope.ENGINE
+        )
         self._tmcc_id = self._args.tmcc_id
+        if self._tmcc_id is None and self._args.initial_scope is None:
+            self._tmcc_id = 1
         cmd = QtCabCommand(self)
         if self.do_fire:
             cmd.fire(baudrate=self._baudrate, port=self._port, server=self._server)
@@ -247,7 +317,7 @@ class QtCabCli(CliBase):
         return self._scope
 
     @property
-    def tmcc_id(self) -> int:
+    def tmcc_id(self) -> int | None:
         return self._tmcc_id
 
 

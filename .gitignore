@@ -30,3 +30,8 @@ replay.txt
 src/*.egg-info/
 src/pytrain/_version.py
 src/pytrain_ui/_version.py
+.pycab-launch.json
+.pycab-launch.json.bak.*
+.pycab-launch.log
+buttons_pycab.py
+buttons_pycab.py.bak.*

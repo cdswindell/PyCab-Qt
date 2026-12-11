@@ -80,6 +80,7 @@ class CabController(QObject):
         parent: QObject | None = None,
         *,
         remember_initial: bool = True,
+        create_initial: bool = True,
         remembered_targets: dict[CommandScope, int] | None = None,
         request_sender=None,
         throttle_canceler=None,
@@ -154,7 +155,8 @@ class CabController(QObject):
         self._last_targets: dict[CommandScope, int] = dict(remembered_targets or {})
         if self._owns_cab_cache:
             # Preserve existing target creation during pre-event-loop startup (G11).
-            ComponentStateStore.get_state(scope, tmcc_id, create=True)
+            if create_initial:
+                ComponentStateStore.get_state(scope, tmcc_id, create=True)
             self._cab_cache = CabStateCache(self)
         if self._cab_cache is not None:
             self._cab_cache.changed.connect(self._apply_cab_cache)

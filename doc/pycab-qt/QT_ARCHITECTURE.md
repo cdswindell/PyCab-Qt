@@ -291,7 +291,7 @@ The detailed launch flags, panel behavior, scaling rules, and buttons-file examp
 | Device identity, route elements, LCS configuration, supported railroad settings | PyTrain/Core state and the appropriate Base 3/device operations and readback |
 | Handheld assignments | Existing configurable JSON profile and shared profile loader |
 | Configured operating-accessory definitions | Existing accessory configuration/registry files |
-| Startup GUI, pane choices, dimensions, launch options | CLI or buttons-file configuration; `make_gui` generates supported launch configurations |
+| Startup GUI, pane choices, dimensions, launch options | CLI or buttons-file configuration; `make_pycab` generates Qt launch configurations |
 | Small/Large roster rows, button haptics, PyControls columns, remembered cab selections | Local Qt `QSettings` |
 | Search/filter/scroll position and unsaved draft | Workspace/controller state for the running application unless explicitly persisted |
 

@@ -75,7 +75,7 @@ widen to fit four-digit IDs. Launch Pad status messages use a 60-pixel base font
 and wrap within a reserved status area.
 
 The roster retains larger touch targets and separated sort and filter rows. Its
-`scale_by` default is `1.0`, matching the component panels in `make_gui.py`.
+`scale_by` default is `1.0`, matching the Qt configuration tool [make_pycab.py](../cli/make_pycab.py).
 Increase control sizing with `-scale-by 1.25` or `QtControlsGui(scale_by=1.25)`.
 This setting scales roster, motor/light, Admin, and Launch Pad controls and shared
 headings. It also enlarges the accessory Back/title row and ACC keypad content.

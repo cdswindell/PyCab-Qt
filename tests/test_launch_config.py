@@ -14,6 +14,7 @@ from pytrain_ui.launch_config import LaunchConfig, OWNER, install, paths, previe
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
@@ -47,7 +48,7 @@ def test_launcher_preserves_literal_arguments(isolated_home):
     source = preview(config, isolated_home)
     syntax = subprocess.run(["/bin/sh", "-n"], input=source, text=True, capture_output=True, check=False)
     assert syntax.returncode == 0, syntax.stderr
-    command = source.split("exec ", 1)[1].removesuffix(' "$@"\n')
+    command = source.splitlines()[-1].removeprefix("exec ").removesuffix(' "$@"')
     assert shlex.split(command) == config.command()
 
 
@@ -56,7 +57,7 @@ def test_install_backs_up_and_remove_preserves_foreign_files(isolated_home):
     locations = install(config, autostart=True, home=isolated_home)
     original = locations["launcher"].read_text()
     install(replace(config, tmcc_id=12), autostart=True, home=isolated_home)
-    backups = list(locations["launcher"].parent.glob("launch.sh.bak.*"))
+    backups = list(locations["launcher"].parent.glob("launch_pycab.bash.bak.*"))
     assert len(backups) == 1
     assert backups[0].read_text() == original
     locations["desktop"].write_text("User replacement")
@@ -82,3 +83,125 @@ def test_disabling_autostart_removes_only_owned_entry(isolated_home):
     install(LaunchConfig(), autostart=False, home=isolated_home)
     assert not locations["autostart"].exists()
     assert locations["desktop"].is_file()
+
+
+@pytest.mark.parametrize(
+    "connection,address,expected",
+    [
+        ("client", "", ["-client"]),
+        ("client", "192.0.2.10", ["-server", "192.0.2.10"]),
+        ("base", "", ["-base"]),
+        ("base", "192.0.2.20", ["-base", "192.0.2.20"]),
+    ],
+)
+def test_operating_mode_maps_discovery_and_explicit_addresses(connection, address, expected):
+    config = LaunchConfig(connection=connection, address=address)
+    assert config.connection_args() == expected
+
+
+def test_server_serial_only_and_combined_connections_parse(isolated_home):
+    from pytrain_ui.qt.pycab import QtCabCli
+
+    assert LaunchConfig().directory == isolated_home
+    for use_base in (False, True):
+        config = LaunchConfig(
+            connection="base", ser2=True, use_base=use_base, port="/dev/serial/by-id/my-device", baudrate=19200
+        )
+        options = QtCabCli.command_parser().parse_args(config.command()[3:])
+        assert options.ser2 is True
+        assert options.port == config.port
+        assert options.baudrate == 19200
+        assert options.base == ("" if use_base else None)
+        assert not options.client
+
+
+def test_source_launch_uses_current_directory_without_installing_the_gui(isolated_home):
+    source = isolated_home / "src/pytrain_ui/qt/pycab.py"
+    source.parent.mkdir(parents=True)
+    source.touch()
+    config = LaunchConfig(installation="source")
+    command = config.command()
+    assert command[2] == "src.pytrain_ui.qt.pycab"
+    assert "-width" not in command and "-height" not in command
+    assert "sys.path" not in preview(config)
+    assert "PYTHONPATH" not in preview(config)
+    assert paths(isolated_home)["launcher"] == isolated_home / "launch_pycab.bash"
+    assert paths(isolated_home)["config"].parent == isolated_home
+    assert "-width" in replace(config, width=1024).command()
+
+
+def test_launcher_restores_directory_and_preserves_environment_and_extra_arguments(isolated_home):
+    import json
+    import os
+    import sys
+
+    work = isolated_home / "runtime directory $ with spaces"
+    work.mkdir()
+    python = isolated_home / "selected python"
+    python.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        "from pathlib import Path\n"
+        "Path('result.json').write_text(json.dumps({'cwd':os.getcwd(), 'args':sys.argv[1:], "
+        "'display':os.environ.get('DISPLAY'), 'literal':os.environ['LAUNCH_LITERAL']}))\n"
+    )
+    python.chmod(0o755)
+    config = LaunchConfig(
+        interpreter=str(python),
+        working_directory=str(work),
+        installation="package",
+        environment=(("LAUNCH_LITERAL", "$(touch unwanted) 'quoted'"),),
+    )
+    script = preview(config, isolated_home)
+    result = subprocess.run(
+        ["/bin/sh", "-c", script, "launcher", "argument with spaces"],
+        cwd=isolated_home,
+        env=dict(os.environ, DISPLAY=":77"),
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    record = json.loads((work / "result.json").read_text())
+    assert record["cwd"] == str(work)
+    assert record["args"] == config.command()[1:] + ["argument with spaces"]
+    assert record["display"] == ":77"
+    assert record["literal"] == "$(touch unwanted) 'quoted'"
+    assert (work / ".pycab-launch.log").is_file()
+    assert not (work / "unwanted").exists()
+
+
+def test_custom_buttons_remain_user_owned_when_setup_is_removed(isolated_home):
+    custom = isolated_home / "my buttons.py"
+    custom.write_text("# User-owned GPIO definitions\n")
+    config = LaunchConfig(custom_buttons=str(custom))
+    locations = install(config, home=isolated_home)
+    assert str(custom) in config.command()
+    assert not locations["buttons"].exists()
+    remove(isolated_home)
+    assert custom.read_text() == "# User-owned GPIO definitions\n"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"connection": "base", "use_base": False},
+        {"connection": "client", "ser2": True},
+        {"address": "not an IP address"},
+        {"environment": (("BAD NAME", "value"),)},
+        {"width": 0},
+    ],
+)
+def test_invalid_profiles_are_rejected_before_writing(isolated_home, changes):
+    with pytest.raises(ValueError):
+        install(replace(LaunchConfig(), **changes), home=isolated_home)
+    assert not paths(isolated_home)["launcher"].exists()
+
+
+@pytest.mark.parametrize("scope", ["route", "accessory", "switch", "engine", "train"])
+@pytest.mark.parametrize("address", [None, 37])
+def test_initial_scope_and_optional_id_round_trip_through_the_cli(scope, address):
+    from pytrain_ui.qt.pycab import QtCabCli
+
+    config = LaunchConfig(initial_scope=scope, tmcc_id=address)
+    options = QtCabCli.command_parser().parse_args(config.command()[3:])
+    assert options.initial_scope == scope
+    assert options.tmcc_id == (address if scope in {"engine", "train"} else None)

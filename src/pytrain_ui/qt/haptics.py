@@ -97,7 +97,7 @@ class HapticOutput:
 
     def _run(self) -> None:
         try:
-            command = [sys.executable, "-m", "pytrain_ui.qt.haptic_output"]
+            command = [sys.executable, "-m", f"{__package__}.haptic_output"]
             if log.isEnabledFor(logging.DEBUG):
                 command.append("--debug")
             self._process = subprocess.Popen(

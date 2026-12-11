@@ -281,10 +281,6 @@ def test_pycontrols_entry_point_uses_one_runtime_and_supports_size_overrides(mon
         [
             "-layout",
             "-width",
-            "800",
-            "-height",
-            "480",
-            "-width",
             "1600",
             "-panels",
             "power,routes",

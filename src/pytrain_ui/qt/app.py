@@ -12,9 +12,18 @@ from importlib.resources import as_file, files
 log = logging.getLogger(__name__)
 
 
+def display_dimensions(screen, width=None, height=None, *, layout=False, deck=False, fullscreen=False):
+    """Honor overrides; otherwise use the display, keeping existing Mac and Deck defaults."""
+    fallback = (1280, 800) if deck else (800, 480) if layout else (720, 1280)
+    if not deck and sys.platform != "darwin" and screen is not None:
+        size = screen.size() if fullscreen else screen.availableGeometry()
+        fallback = size.width(), size.height()
+    return fallback[0] if width is None else width, fallback[1] if height is None else height
+
+
 def run_cab(
     scope,
-    tmcc_id: int,
+    tmcc_id: int | None,
     args: list[str] | None = None,
     *,
     row_height: str | None = None,
@@ -22,6 +31,7 @@ def run_cab(
     height: int | None = None,
     full_screen: bool | None = None,
     controller_profile: str | None = None,
+    initial_scope: str | None = None,
 ) -> int:
     """Run the Qt cab for an already-initialized PyTrain runtime."""
     from pytrain.utils.host_info import is_steam_deck
@@ -34,6 +44,7 @@ def run_cab(
             "height": height,
             "full_screen": full_screen,
             "controller_profile": controller_profile,
+            "initial_scope": initial_scope,
         }.items()
         if value is not None
     }
@@ -73,8 +84,8 @@ def run_deck(
 def run_layout(
     panels=None,
     *,
-    width=800,
-    height=480,
+    width=None,
+    height=None,
     full_screen=None,
     launch_id=39,
     track_id=None,
@@ -92,8 +103,7 @@ def run_layout(
         raise ValueError("The preferred column count must be between 1 and 4")
     panes = tuple([tuple(PANELS)] if panels is None else panels)
     if (
-        width <= 0
-        or height <= 0
+        any(value is not None and value <= 0 for value in (width, height))
         or not panes
         or any(not pane or any(key not in PANELS for key in pane) for pane in panes)
     ):
@@ -123,11 +133,12 @@ def _run(
     args,
     *,
     deck=False,
-    width=1280,
-    height=800,
+    width=None,
+    height=None,
     controller_profile=None,
     full_screen=None,
     explicit_target=False,
+    initial_scope=None,
     interface=None,
     layout_panels=None,
     layout_scale_by=1.0,
@@ -178,11 +189,9 @@ def _run(
     app.setApplicationName("PyTrain")
     app.setOrganizationName("PyTrain")
     fullscreen = full_screen if full_screen is not None else is_linux() and (is_steam_deck() or HostInfo().is_pi)
-    if layout_panels and fullscreen:
-        screen = app.primaryScreen()
-        if screen is not None:
-            size = screen.size()
-            width, height = size.width(), size.height()
+    width, height = display_dimensions(
+        app.primaryScreen(), width, height, layout=bool(layout_panels), deck=deck, fullscreen=fullscreen
+    )
 
     icon = QIcon()
     for size in ("small", "large"):
@@ -196,8 +205,15 @@ def _run(
     if not icon.isNull():
         app.setWindowIcon(icon)
 
+    initial_selection = None
+    if initial_scope is not None:
+        from .initial_selection import resolve_initial_selection
+
+        initial_selection = resolve_initial_selection(initial_scope, tmcc_id)
+        scope, tmcc_id = initial_selection.scope, initial_selection.tmcc_id
+        explicit_target = True
     restored_id = None if explicit_target or layout_panels or deck else restore_engine()
-    show_catalog = restored_id is None and not explicit_target
+    show_catalog = initial_selection.show_catalog if initial_selection else restored_id is None and not explicit_target
     if restored_id is not None:
         scope = CommandScope.ENGINE
         tmcc_id = restored_id
@@ -263,6 +279,7 @@ def _run(
             pane_scope,
             pane_id,
             remember_initial=not pane_catalog,
+            create_initial=initial_selection is None or initial_selection.tmcc_id > 0,
             remembered_targets=session.targets if session else None,
             background_refresh=True,
             request_sender=request_sender.submit,
@@ -360,11 +377,17 @@ def _run(
     if not deck and not layout_panels:
         cab.stateChanged.connect(remember_current_engine)
 
-    qml = files("pytrain_ui.qt.qml").joinpath(
+    qml = files(f"{__package__}.qml").joinpath(
         "LayoutMain.qml" if layout_panels else "SteamDeckMain.qml" if deck else "Main.qml"
     )
     with as_file(qml) as qml_path:
         engine.load(QUrl.fromLocalFile(str(qml_path)))
+    if not deck and engine.rootObjects():
+        window = engine.rootObjects()[0]
+        window.setProperty("width", width)
+        window.setProperty("height", height)
+        if initial_selection is not None and not layout_panels:
+            window.setProperty("activeScope", initial_selection.workspace_scope)
     session_observers = []
     if deck and engine.rootObjects():
         window = engine.rootObjects()[0]

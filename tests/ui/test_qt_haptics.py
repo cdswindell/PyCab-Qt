@@ -225,7 +225,7 @@ def test_helper_routes_fresh_presses_to_controller_or_mac_and_ignores_stale_feed
 
 @pytest.mark.parametrize("debug", [False, True])
 def test_output_only_helper_exits_on_eof_without_a_gui_or_train_connection(debug):
-    command = [sys.executable, "-m", "pytrain_ui.qt.haptic_output"]
+    command = [sys.executable, "-m", "src.pytrain_ui.qt.haptic_output"]
     if debug:
         command.append("--debug")
     result = subprocess.run(command, input=b"", capture_output=True, timeout=10)

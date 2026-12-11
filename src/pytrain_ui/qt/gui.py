@@ -45,6 +45,7 @@ class QtCabGui:
         deck: bool | None = None,
         controller_profile: str | None = None,
         row_height: str | None = None,
+        initial_scope: str | None = None,
     ) -> None:
         if scope not in {CommandScope.ENGINE, CommandScope.TRAIN}:
             raise ValueError("Initial cab scope must be ENGINE or TRAIN")
@@ -54,6 +55,9 @@ class QtCabGui:
             raise ValueError("Window dimensions must be positive")
         if row_height is not None and row_height not in ("small", "large"):
             raise ValueError("The row height must be small or large")
+        if initial_scope is not None and initial_scope not in {"route", "accessory", "switch", "engine", "train"}:
+            raise ValueError("Choose Route, Accessory, Switch, Engine, or Train")
+        self._initial_workspace_scope = initial_scope
         self._initial_id = tmcc_id
         self._initial_scope = scope
         self._width = width
@@ -176,13 +180,15 @@ class QtCabGui:
                 )
             elif self._row_height is not None:
                 launch_options["row_height"] = self._row_height
+            if self._initial_workspace_scope is not None:
+                launch_options["initial_scope"] = self._initial_workspace_scope
             return _run(
                 self._initial_scope,
-                self._initial_id or 1,
+                self._initial_id if self._initial_workspace_scope is not None else self._initial_id or 1,
                 [],
                 deck=deck,
-                width=self._width or (1280 if deck else 720),
-                height=self._height or (800 if deck else 1280),
+                width=self._width if self._width is not None else (1280 if deck else None),
+                height=self._height if self._height is not None else (800 if deck else None),
                 controller_profile=self._controller_profile,
                 full_screen=self._full_screen,
                 explicit_target=self._initial_id is not None,

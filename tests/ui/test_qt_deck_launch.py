@@ -30,7 +30,7 @@ def test_deck_parser_preserves_profile_and_dimensions() -> None:
     assert options.controller_profile == "/profiles/My Deck.json"
     defaults = QtCabCli.command_parser().parse_args([])
     assert defaults.deck is False
-    assert (defaults.width, defaults.height) == (1280, 800)
+    assert (defaults.width, defaults.height) == (None, None)
 
 
 @pytest.mark.parametrize("flag", ["--width", "--height"])
