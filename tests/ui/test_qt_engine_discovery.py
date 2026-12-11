@@ -15,7 +15,7 @@ import traceback
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QObject, QTimer, Qt
+from PySide6.QtCore import QObject, QPointF, QTimer, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickWindow
@@ -102,9 +102,11 @@ def factory(argv):
                     current = item.mapToScene(item.boundingRect().center()).toPoint()
                     if current != point:
                         point = current
+                        QTest.mouseMove(window, point)
                         stable_since = monotonic()
                 assert monotonic() - stable_since >= .08, "The discovery control did not settle"
                 clicked = QSignalSpy(item.clicked) if item.metaObject().indexOfSignal("clicked()") >= 0 else None
+                assert window.contentItem().contains(QPointF(point)), (item.objectName(), point, window.size())
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
                 if clicked is not None:
                     wait_for(lambda: clicked.count() == 1)
@@ -164,7 +166,9 @@ def factory(argv):
                     assert workspace.property("stateInfoVisible") and controller.model["creating"]
                     assert controller.model["identity"][0]["value"] == "My Locomotive"
                     assert not ready
-                    click(next(item for item in descendants(window.contentItem())
+                    assert not controller.model.get("busy"), "Discovery must not program the draft engine"
+                    # Info views share control names; target the active controller's view.
+                    click(next(item for item in descendants(value("controllerInfo"))
                                if item.isVisible() and item.objectName() == "closeStateInfoButton"))
                     QTest.qWait(20)
                     click_text("Discard")

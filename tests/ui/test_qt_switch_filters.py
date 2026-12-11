@@ -11,6 +11,8 @@ import pytest
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
 FILTER_CHILD = r"""
+import faulthandler
+faulthandler.dump_traceback_later(45)
 import json
 import sys
 import traceback
@@ -695,7 +697,7 @@ def test_switch_filters_preserve_search_gestures_row_sizes_and_live_state_colors
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

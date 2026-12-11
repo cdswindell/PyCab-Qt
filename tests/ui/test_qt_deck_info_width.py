@@ -54,6 +54,12 @@ def factory(argv):
                         details = visible_named(pane.workspace, "stateInfoDetails")
                         name = visible_named(pane.workspace, "stateInfoIdentity-name")
                         assert details is not None and name is not None
+                        def field_fills_details():
+                            left_edge = name.mapToItem(details, QPointF(0, 0)).x()
+                            right_edge = name.mapToItem(details, QPointF(name.width(), 0)).x()
+                            return abs(left_edge) < 1 and abs(right_edge - details.width()) < 1
+                        # The deferred width binding completes after the model's layout pass.
+                        wait_until(field_fills_details, "Info identity width must finish its deferred layout")
                         left = name.mapToItem(details, QPointF(0, 0)).x()
                         right = name.mapToItem(details, QPointF(name.width(), 0)).x()
                         assert abs(left) < 1 and abs(right - details.width()) < 1, (
