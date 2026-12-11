@@ -159,6 +159,10 @@ def factory(argv):
                 click_text("Cab")
                 wait_for(lambda: not workspace.property("engineCatalogVisible"))
                 assert context.contextProperty("cabController").tmccId == 1
+            if mode != "edited":
+                # Before-open discovery can start with the editor already hidden.
+                # Wait for record completion and navigation, not that initial state.
+                wait_for(lambda: ready == [("ENGINE", 8)] and not workspace.property("engineCatalogVisible"))
             title = named("cabOperatingTitle")
             assert title.isVisible(), "The operating cab must always restore its header"
             assert title.property("title").strip()

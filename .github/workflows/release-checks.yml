@@ -67,4 +67,4 @@ jobs:
           QV4_FORCE_INTERPRETER: ${{ inputs.qml_interpreter && '1' || '' }}
           QV4_GC_TIMELIMIT: ${{ inputs.qml_gc_nonincremental && '0' || '' }}
           GUI_FILTER: ${{ inputs.gui_filter }}
-        run: pytest -o addopts= -m qt_gui -n 4 --dist=loadfile -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+        run: pytest -o addopts= -m qt_gui -n 4 --dist=loadfile -vv --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
