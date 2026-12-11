@@ -698,6 +698,7 @@ import sys
 import traceback
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
+from tests.ui.native_deck_support import wait_until
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QTimer, Qt
 from PySide6.QtGui import QGuiApplication
@@ -881,6 +882,10 @@ def app_factory(argv):
                 assert caption.property("lineCount") == 1, title + " must remain on one line"
                 assert not caption.property("truncated")
                 if panel.property("roomyEditor"):
+                    wait_until(
+                        lambda: details.childItems()[0].scale() == 1,
+                        "Larger editor layout did not settle at full text size",
+                    )
                     assert details.childItems()[0].scale() == 1, "Larger fields must fit without shrinking their text"
 
             for width, height in ((720, 1280), (639, 800), (480, 800)):

@@ -58,6 +58,10 @@ def factory(argv):
                 details = info.findChild(QObject,"stateInfoDetails")
                 content = details.childItems()[0]
                 if profile == "deck":
+                    wait_until(
+                        lambda: abs(content.width()*content.scale()-details.width()) <= 1,
+                        "Sensor Info layout did not fill the available width",
+                    )
                     assert abs(content.width()*content.scale()-details.width()) <= 1, (
                         "Sensor Info fields must fill the available width",
                         content.width(),content.scale(),details.width())
