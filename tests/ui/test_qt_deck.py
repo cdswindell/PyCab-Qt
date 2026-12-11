@@ -219,6 +219,12 @@ def factory(argv):
                     sort_controls = workspace.findChild(QObject, prefix + "SortControls")
                     roster_root = tools.property("parent")
                     title = roster_root.findChild(QObject, "cabMenuTitleLabel")
+                    # The scope change schedules layout polish; wait for its geometry,
+                    # keeping the same one-pixel requirement under parallel CI load.
+                    wait_until(
+                        lambda: abs(title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x() - workspace.width() / 2) <= 1,
+                        message=scope + " title layout did not center",
+                    )
                     title_center = title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x()
                     assert abs(title_center - workspace.width() / 2) <= 1, scope + " title must remain centered"
                     assert title.property("contentWidth") <= title.width() + 1
