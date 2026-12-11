@@ -145,8 +145,8 @@ longer than subsequent runs.
 
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
 `tox -e qt-gui` runs the complete native GUI suite sequentially.
-`tox -e qt-gui-parallel` runs it with twelve workers; use
-`tox -e qt-gui-parallel -- -n 4` to choose another worker count. GitHub runs the
+Use `tox -e qt-gui -- -n 12 --dist=loadfile` to run it with twelve workers,
+or substitute another worker count. GitHub runs the
 complete GUI suite with four workers. Release checks always require the complete
 suite. To request it on GitHub without publishing anything, run the **Qt package
 checks** workflow manually with **full_gui** enabled, or use
