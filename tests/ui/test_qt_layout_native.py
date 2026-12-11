@@ -89,11 +89,26 @@ configured = ConfiguredAccessory(
 )
 failures = []
 qml_warnings = []
+native_trace_written = False
 sent = []
 def capture_qml_warning(_type, _context, message):
+    global native_trace_written
     if ".qml" in message or "TypeError" in message or "ReferenceError" in message:
         # Retain the interaction that triggered the warning, including event delivery.
         qml_warnings.append(message + "\n" + "".join(traceback.format_stack(limit=4)))
+    if sys.platform == "linux" and "Cannot find member data" in message and not native_trace_written:
+        native_trace_written = True
+        # Capture Qt's original C++ call stack while its message callback is active.
+        import ctypes
+        native = ctypes.CDLL(None)
+        if not hasattr(native, "backtrace") or not hasattr(native, "backtrace_symbols_fd"):
+            return
+        frames = (ctypes.c_void_p * 80)()
+        native.backtrace.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+        native.backtrace.restype = ctypes.c_int
+        native.backtrace_symbols_fd.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int, ctypes.c_int]
+        native.backtrace_symbols_fd.restype = None
+        native.backtrace_symbols_fd(frames, native.backtrace(frames, len(frames)), 2)
 
 
 qInstallMessageHandler(capture_qml_warning)
