@@ -137,15 +137,19 @@ CI builds and installs the no-GPIO GUI wheel against the released core dependenc
 `tox -p` and routine GitHub checks run the same selection: unit tests on Python
 3.11–3.14, Ruff, and eleven representative native GUI smoke scenarios on Python 3.13.
 The smoke scenarios cover startup, shared button input, Pi-sized layout controls,
-and server/client maintenance scope. Both use the no-GPIO wheel and offscreen
-software rendering for GUI checks. Tox requires all four interpreters so a missing
-version cannot silently skip a required check. Initial environment setup takes
+and server/client maintenance scope. Local and GitHub smoke checks use four
+pytest workers, with tests from each file kept together. Both use the no-GPIO
+wheel and offscreen software rendering for GUI checks. Tox requires all four
+interpreters so a missing version cannot silently skip a required check. Initial environment setup takes
 longer than subsequent runs.
 
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
-`tox -e qt-gui` runs the complete native GUI suite. Release checks always require
-the complete suite. To request it on GitHub without publishing anything, run the
-**Qt package checks** workflow manually with **full_gui** enabled, or use
+`tox -e qt-gui` runs the complete native GUI suite sequentially.
+`tox -e qt-gui-parallel` runs it with twelve workers; use
+`tox -e qt-gui-parallel -- -n 4` to choose another worker count. GitHub runs the
+complete GUI suite with four workers. Release checks always require the complete
+suite. To request it on GitHub without publishing anything, run the **Qt package
+checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
 accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for
 targeted diagnostics on Python 3.13; release checks leave it empty and run the

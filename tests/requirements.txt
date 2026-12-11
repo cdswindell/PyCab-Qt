@@ -1,5 +1,6 @@
 pytest>=9
 pytest-cov>=7
+pytest-xdist>=3.8,<4
 ruff
 build
 setuptools-scm>=8

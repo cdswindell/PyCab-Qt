@@ -34,7 +34,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
           GUI_FILTER: ${{ inputs.gui_filter }}
-        run: pytest -o addopts= -m qt_smoke -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+        run: pytest -o addopts= -m qt_smoke -n 4 --dist=loadfile -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
       - name: Full native Qt scenarios
         if: matrix.python == '3.13' && inputs.full_gui
         timeout-minutes: 30
@@ -42,4 +42,4 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
           GUI_FILTER: ${{ inputs.gui_filter }}
-        run: pytest -o addopts= -m qt_gui -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+        run: pytest -o addopts= -m qt_gui -n 4 --dist=loadfile -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
