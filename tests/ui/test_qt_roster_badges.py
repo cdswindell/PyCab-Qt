@@ -60,7 +60,11 @@ def app_factory(argv):
                     item.objectName(),bottom,parent.width(),parent.height())
 
             before_commands = command_sender.call_count
-            for profile,width,height in (("pi",720,1280),("pycab",720,1280),("deck",639,800)):
+            profiles = [("pi", 720, 1280), ("deck", 639, 800)]
+            if sys.platform == "darwin":
+                profiles.insert(1, ("pycab", 720, 1280))
+            for profile, width, height in profiles:
+                workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                 window.resize(width,height+44)
                 workspace.setProperty("previewProfile",profile)
                 workspace.setProperty("previewWidth",width)

@@ -67,4 +67,16 @@ jobs:
           QV4_FORCE_INTERPRETER: ${{ inputs.qml_interpreter && '1' || '' }}
           QV4_GC_TIMELIMIT: ${{ inputs.qml_gc_nonincremental && '0' || '' }}
           GUI_FILTER: ${{ inputs.gui_filter }}
-        run: pytest -o addopts= -m qt_gui -n 4 --dist=loadfile -vv --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+        run: |
+          marker="qt_gui and not qt_performance"
+          if [ -n "$GUI_FILTER" ]; then marker="qt_gui"; fi
+          pytest -o addopts= -m "$marker" -n 4 --dist=loadfile -vv --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+      - name: Native Qt latency scenario
+        if: matrix.python == '3.13' && inputs.full_gui && inputs.gui_filter == ''
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QV4_FORCE_INTERPRETER: ${{ inputs.qml_interpreter && '1' || '' }}
+          QV4_GC_TIMELIMIT: ${{ inputs.qml_gc_nonincremental && '0' || '' }}
+        run: pytest -o addopts= -m qt_performance -n 0 -vv --tb=short -o faulthandler_timeout=120

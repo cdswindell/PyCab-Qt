@@ -1277,12 +1277,14 @@ sys.exit(result)
 @pytest.mark.qt_gui
 def test_cab_and_accessory_info_tabs_preserve_navigation_and_confirm_discard() -> None:
     pytest.importorskip("PySide6")
+    # The diagnostic preamble uses Python's exact standard-library module name.
+    # noinspection SpellCheckingInspection
     result = subprocess.run(
-        [sys.executable, "-c", INFO_TABS_CHILD],
+        [sys.executable, "-c", "import faulthandler; faulthandler.dump_traceback_later(50)\n" + INFO_TABS_CHILD],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

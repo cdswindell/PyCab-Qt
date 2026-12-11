@@ -354,7 +354,8 @@ def app_factory(argv):
             assert accessory_row.height() == 156
             click(visible("accessoryRowHeightPicker"))
             click(visible("accessoryRowHeightOptionSmall"))
-            assert accessory_row.height() == 112
+            expected_small_height = 62 if window.property("workspace").property("piLayout") else 112
+            assert accessory_row.height() == expected_small_height
             click(visible("accessoryRowHeightPicker"))
             click(visible("accessoryRowHeightOptionLarge"))
             assert accessory_row.height() == 156

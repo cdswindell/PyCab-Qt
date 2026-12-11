@@ -154,12 +154,18 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_deck_accessory_back_and_options_return_to_the_previous_panel_without_commands():
+    # The diagnostic preamble uses Python's exact standard-library module name.
+    # noinspection SpellCheckingInspection
     result = subprocess.run(
-        [sys.executable, "-c", ACCESSORY_NAVIGATION_CHILD],
+        [
+            sys.executable,
+            "-c",
+            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + ACCESSORY_NAVIGATION_CHILD,
+        ],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

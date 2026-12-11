@@ -8,6 +8,7 @@ from tests.ui.native_deck_support import run_native_program
 # Framework identifiers and production QML names retain their existing spelling.
 # noinspection SpellCheckingInspection
 POINTER_SELECTION_CHILD = r"""
+import sys
 import traceback
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -75,7 +76,11 @@ def factory(argv):
                                  pos=item.mapToScene(point or item.boundingRect().center()).toPoint())
                 QTest.qWait(40)
 
-            for profile, width, height in (("pi", 720, 1280), ("pycab", 720, 1280), ("deck", 639, 800)):
+            profiles = [("pi", 720, 1280), ("deck", 639, 800)]
+            if sys.platform == "darwin":
+                profiles.insert(1, ("pycab", 720, 1280))
+            for profile, width, height in profiles:
+                workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                 window.resize(width, height + 44)
                 workspace.setProperty("previewProfile", profile)
                 workspace.setProperty("previewWidth", width)

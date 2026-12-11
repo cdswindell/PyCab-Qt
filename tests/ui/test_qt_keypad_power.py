@@ -1,6 +1,7 @@
 """Keypad power actions target entered addresses without moving the current cab."""
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -96,6 +97,7 @@ def test_keypad_power_rejects_invalid_or_unknown_targets(power_cab, scope, addre
 POWER_CHILD = (
     DECK_CHILD[: DECK_CHILD.index("def factory(argv):")]
     + r"""
+from pathlib import Path
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum as Engine1
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum as Engine2
@@ -268,25 +270,29 @@ def factory(argv):
                                 assert not view.property("effectsVisible") and not view.property("stateInfoVisible")
                                 QTest.qWait(40)
                                 assert len(sent) == 1, "Release must not send a second power command"
-            assert window.grabWindow().save("/private/tmp/keypad-power-" + mode + ".png")
+            assert window.grabWindow().save(str(Path(sys.argv[2]) / ("keypad-power-" + mode + ".png")))
         except BaseException:
-            if "keypad" in locals():
-                parent = keypad.property("parent")
-                bounds_item = keypad.property("boundsItem")
-                origin = parent.mapToScene(QPointF(keypad.property("x"), keypad.property("y")))
-                bounds_origin = bounds_item.mapToScene(QPointF(0, 0))
-                bounds_end = bounds_item.mapToScene(QPointF(bounds_item.width(), bounds_item.height()))
-                print("KEYPAD_GEOMETRY", {
-                    "mode": mode, "profile": profile, "scope": scope,
-                    "window": (window.width(), window.height()),
-                    "popup": (origin.x(), origin.y(), keypad.property("width"), keypad.property("height")),
-                    "bounds": (bounds_origin.x(), bounds_origin.y(), bounds_end.x(), bounds_end.y()),
-                    "available": keypad.property("availableBounds"),
-                    "paneBounds": keypad.property("paneBounds"),
-                    "keyHeight": keypad.property("keyHeight"),
-                    "budget": keypad.property("keypadHeightBudget"),
-                    "deckLayout": keypad.property("deckLayout"),
-                }, flush=True)
+            try:
+                if "keypad" in locals():
+                    parent = keypad.property("parent")
+                    bounds_item = keypad.property("boundsItem")
+                    origin = parent.mapToScene(QPointF(keypad.property("x"), keypad.property("y")))
+                    bounds_origin = bounds_item.mapToScene(QPointF(0, 0))
+                    bounds_end = bounds_item.mapToScene(QPointF(bounds_item.width(), bounds_item.height()))
+                    print("KEYPAD_GEOMETRY", {
+                        "mode": mode, "profile": profile, "scope": scope,
+                        "window": (window.width(), window.height()),
+                        "popup": (origin.x(), origin.y(), keypad.property("width"), keypad.property("height")),
+                        "bounds": (bounds_origin.x(), bounds_origin.y(), bounds_end.x(), bounds_end.y()),
+                        "available": keypad.property("availableBounds"),
+                        "paneBounds": keypad.property("paneBounds"),
+                        "keyHeight": keypad.property("keyHeight"),
+                        "budget": keypad.property("keypadHeightBudget"),
+                        "deckLayout": keypad.property("deckLayout"),
+                    }, flush=True)
+            except Exception as diagnostic_error:
+                # A diagnostic failure must never hide the original assertion.
+                print("KEYPAD_GEOMETRY_UNAVAILABLE", str(diagnostic_error), flush=True)
             traceback.print_exc()
             failures.append(True)
         finally:
@@ -305,9 +311,9 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("mode", ["single", "deck"])
-def test_keypad_power_commands_and_navigation_across_profiles(mode):
+def test_keypad_power_commands_and_navigation_across_profiles(mode, tmp_path: Path):
     result = subprocess.run(
-        [sys.executable, "-c", POWER_CHILD, mode],
+        [sys.executable, "-c", POWER_CHILD, mode, str(tmp_path)],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
@@ -316,3 +322,4 @@ def test_keypad_power_commands_and_navigation_across_profiles(mode):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr
+    assert (tmp_path / ("keypad-power-" + mode + ".png")).is_file()

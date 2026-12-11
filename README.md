@@ -158,9 +158,11 @@ longer than subsequent runs.
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
 `tox -e qt-gui` runs the complete native GUI suite with twelve workers.
 Use `tox -e qt-gui -- -n 4` to choose another worker count, or `-n 0` for a
-sequential run. GitHub runs the
-complete GUI suite with four workers. Release checks always require the complete
-suite. To request it on GitHub without publishing anything, run the **Qt package
+sequential run. GitHub runs functional GUI scenarios with four workers, then
+runs the latency measurement alone so other GUI processes cannot distort its
+250 ms event-loop limit. The complete selection is the same locally and on GitHub.
+Use `tox -e qt-gui -- -m qt_performance -n 0` for that isolated measurement locally.
+Release checks always require the complete suite. To request it on GitHub without publishing anything, run the **Qt package
 checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
 accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for

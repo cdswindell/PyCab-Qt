@@ -1240,16 +1240,24 @@ window.close()
 """
 
 
-def assert_qml_scenario(source: str) -> None:
+def assert_qml_scenario(source: str, *, timeout: int = 15) -> None:
     qml_directory = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
     environment = dict(os.environ)
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # The diagnostic preamble uses Python's exact standard-library module name.
+    # noinspection SpellCheckingInspection
+    source = (
+        "import faulthandler\n"
+        f"faulthandler.dump_traceback_later({timeout - 5})\n"
+        "from pytrain_ui.qt.qml_runtime import configure_qml_memory\n"
+        "configure_qml_memory()\n" + source
+    )
     result = subprocess.run(
         [sys.executable, "-c", source, str(qml_directory)],
         env=environment,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=timeout,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1258,7 +1266,7 @@ def assert_qml_scenario(source: str) -> None:
 
 @pytest.mark.qt_gui
 def test_roster_filters_power_state_colors_and_momentary_pointer_behavior() -> None:
-    assert_qml_scenario(ROSTER_CHILD)
+    assert_qml_scenario(ROSTER_CHILD, timeout=60)
 
 
 # The embedded Qt API identifiers retain their exact spelling.

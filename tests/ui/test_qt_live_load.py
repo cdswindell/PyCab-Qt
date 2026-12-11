@@ -244,6 +244,7 @@ def factory(argv):
 
 
 @pytest.mark.qt_gui
+@pytest.mark.qt_performance
 def test_populated_deck_keeps_feedback_input_painting_and_close_responsive():
     result = subprocess.run(
         [sys.executable, "-c", LIVE_LOAD_CHILD],

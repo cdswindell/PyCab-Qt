@@ -22,6 +22,9 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
 
+from pytrain_ui.qt.qml_runtime import configure_qml_memory
+configure_qml_memory()
+
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 engine = QQmlEngine()
