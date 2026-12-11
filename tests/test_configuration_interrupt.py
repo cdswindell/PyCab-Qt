@@ -33,7 +33,7 @@ def show(dialog):
     original_show(dialog)
     if busy:
         dialog.fields["interpreter"].setText(str(Path.cwd() / "slow-python"))
-        dialog.perform("Save launcher")
+        dialog.perform("Install launcher")
     def interrupt():
         if busy and not Path("diagnostic.pid").is_file():
             QTimer.singleShot(20, interrupt)

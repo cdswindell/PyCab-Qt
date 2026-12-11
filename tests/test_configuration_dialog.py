@@ -50,6 +50,9 @@ scope.setCurrentIndex(scope.findData("engine"))
 dialog.fields["tmcc_id"].clear()
 assert dialog.configuration().tmcc_id is None
 assert dialog.fields["mode"].count() == 2
+assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
+    "Installation", "Connection", "Interface", "Startup", "Advanced"]
+assert "Install launcher" in [button.text() for button in dialog.action_buttons]
 connection = dialog.fields["connection"]
 assert [connection.itemText(i) for i in range(connection.count())] == ["PyTrain Client", "PyTrain Server"]
 assert dialog.fields["ser2"].isEnabled()
@@ -156,3 +159,60 @@ print("TOUCH_CONFIGURATION_OK")
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "TOUCH_CONFIGURATION_OK" in result.stdout
+
+
+def test_install_launcher_reports_enabled_and_disabled_autostart(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    program = """
+from pathlib import Path
+from time import sleep
+from unittest.mock import patch
+from PySide6.QtWidgets import QApplication
+from src.pytrain_ui.qt import configure
+from src.pytrain_ui.launch_config import paths
+app = QApplication([])
+with patch("src.pytrain_ui.qt.configure.sys.platform", "linux"), \\
+     patch("src.pytrain_ui.qt.configure.check_environment", return_value="3.13"):
+    dialog = configure.ConfigurationDialog(touch_mode=False)
+    dialog.show()
+    app.processEvents()
+    assert "DISABLED" in dialog.autostart_status.text()
+    dialog.autostart.setChecked(True)
+    assert "currently disabled" in dialog.autostart_status.text()
+    assert "Install launcher" in dialog.autostart_status.text()
+    for enabled in (True, False):
+        dialog.autostart.setChecked(enabled)
+        dialog.perform("Install launcher")
+        for attempt in range(100):
+            app.processEvents()
+            if dialog.pending is None:
+                break
+            sleep(.01)
+        assert dialog.pending is None
+        assert paths()["launcher"].is_file()
+        assert paths()["autostart"].is_file() is enabled
+        expected = "ENABLED" if enabled else "DISABLED"
+        assert expected in dialog.autostart_status.text()
+        assert expected in dialog.output.toPlainText()
+        assert "Launcher installed." in dialog.output.toPlainText()
+    dialog.close()
+print("INSTALL_FEEDBACK_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PYTHONPATH=str(root),
+            QT_QPA_PLATFORM="offscreen",
+            HOME=str(tmp_path / "home"),
+            XDG_CONFIG_HOME=str(tmp_path / "config"),
+            XDG_DATA_HOME=str(tmp_path / "data"),
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "INSTALL_FEEDBACK_OK" in result.stdout

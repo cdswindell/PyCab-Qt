@@ -47,9 +47,11 @@ macOS retains its existing default sizes. Advanced options include a custom butt
 logging, environment overrides, and a Linux DISPLAY fallback that preserves existing
 X11/Wayland session settings.
 
-Preview or test the launch before saving. Save writes `~/launch_pycab.bash` and
+Preview or test the launch before installation. **Install launcher** writes `~/launch_pycab.bash` and
 `.pycab-launch.json` in the captured working directory. The same home-directory script
-runs manually or through optional Linux desktop-login autostart. It invokes the selected
+runs manually or through optional Linux desktop-login autostart. Select that option
+on the **Startup** tab before pressing **Install launcher**; the result explicitly
+reports whether desktop autostart is enabled. It invokes the selected
 Python directly, without activation, and writes startup diagnostics to `.pycab-launch.log`
 in the working directory. Generated files receive dated backups. Removal preserves
 runtime data, custom Python files, and backups. Steam Deck installation is handled by

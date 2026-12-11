@@ -172,6 +172,23 @@ class ConfigurationDialog(QDialog):
         ):
             value = ";".join(defaults.panels) if key == "panels" else getattr(defaults, key)
             self.add_text(interface, key, label, value)
+        integration = self.add_tab("Startup")
+        integration.addRow("Launcher", QLabel(str(paths()["launcher"])))
+        integration.addRow(QLabel("Use this same script manually or at Linux desktop login."))
+        self.desktop = QCheckBox("Install desktop shortcut")
+        self.desktop.setChecked(sys.platform.startswith("linux"))
+        self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
+        self.autostart_installed = paths()["autostart"].is_file()
+        self.autostart.setChecked(sys.platform.startswith("linux") and self.autostart_installed)
+        for widget in (self.desktop, self.autostart):
+            widget.setEnabled(sys.platform.startswith("linux"))
+            integration.addRow(widget)
+        self.autostart_status = QLabel()
+        self.autostart_status.setWordWrap(True)
+        integration.addRow(self.autostart_status)
+        integration.addRow(QLabel("Press Install launcher to install the script and apply these startup options."))
+        self.autostart.toggled.connect(self.update_autostart_status)
+        self.update_autostart_status()
         advanced = self.add_tab("Advanced")
         self.add_text(advanced, "custom_buttons", "Custom buttons.py (optional)", defaults.custom_buttons, browse=True)
         advanced.addRow(QLabel("Leave blank for a normal Qt launch. Custom Python is for GPIO or other customization."))
@@ -184,23 +201,13 @@ class ConfigurationDialog(QDialog):
         environment.setMaximumHeight(120)
         self.fields["environment"] = environment
         advanced.addRow("Environment overrides", environment)
-        integration = self.add_tab("Startup")
-        integration.addRow("Launcher", QLabel(str(paths()["launcher"])))
-        integration.addRow(QLabel("Use this same script manually or at Linux desktop login."))
-        self.desktop = QCheckBox("Install desktop shortcut")
-        self.desktop.setChecked(sys.platform.startswith("linux"))
-        self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
-        self.autostart.setChecked(paths()["autostart"].is_file())
-        for widget in (self.desktop, self.autostart):
-            widget.setEnabled(sys.platform.startswith("linux"))
-            integration.addRow(widget)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumHeight(120 if self.touch_mode else 180)
         self.output.setPlainText(self.load_warning or "Preview the settings before saving. Nothing has been changed.")
         layout.addWidget(self.output)
         actions = QGridLayout() if self.touch_mode else QHBoxLayout()
-        for index, title in enumerate(("Preview", "Test launch", "Save launcher", "Remove setup", "Close")):
+        for index, title in enumerate(("Preview", "Test launch", "Install launcher", "Remove setup", "Close")):
             button = QPushButton(title)
             button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
             if self.touch_mode:
@@ -282,6 +289,19 @@ class ConfigurationDialog(QDialog):
             self.fields[key].setText(filename)
             self.fields[key].setCursorPosition(0)
 
+    def update_autostart_status(self):
+        if not sys.platform.startswith("linux"):
+            message = "Desktop autostart is available on Linux."
+        elif self.autostart.isChecked() != self.autostart_installed:
+            current = "enabled" if self.autostart_installed else "disabled"
+            requested = "enable" if self.autostart.isChecked() else "disable"
+            message = f"Desktop autostart is currently {current}.\nPress Install launcher to {requested} it."
+        elif self.autostart_installed:
+            message = "Desktop autostart: ENABLED. PyCab will start when you sign in to the desktop."
+        else:
+            message = "Desktop autostart: DISABLED. The launcher can still be run manually."
+        self.autostart_status.setText(message)
+
     def update_options(self):
         server = self.fields["connection"].currentData() == "base"
         self.address_label.setText("Base 3 IP address (optional)" if server else "PyTrain server IP address (optional)")
@@ -356,6 +376,9 @@ class ConfigurationDialog(QDialog):
                 )
                 if answer == QMessageBox.StandardButton.Yes:
                     remove(working_directory=self.working_directory)
+                    self.autostart_installed = paths()["autostart"].is_file()
+                    self.autostart.setChecked(self.autostart_installed)
+                    self.update_autostart_status()
                     self.output.setPlainText("Removed generated setup. Runtime files and backups were preserved.")
                 return
             config = self.configuration()
@@ -372,7 +395,7 @@ class ConfigurationDialog(QDialog):
                 self.output.setPlainText(summary + preview(config))
                 return
             self.output.setPlainText("Checking the selected Python environment…")
-            worker = check_environment if action == "Save launcher" else test_launch
+            worker = check_environment if action == "Install launcher" else test_launch
             self.pending = (action, config, self.executor.submit(worker, config, self.cancel_check))
             for button in self.action_buttons:
                 button.setEnabled(False)
@@ -391,10 +414,17 @@ class ConfigurationDialog(QDialog):
         self.pending = None
         try:
             result = future.result()
-            if action == "Save launcher":
+            if action == "Install launcher":
                 locations = install(config, desktop=self.desktop.isChecked(), autostart=self.autostart.isChecked())
+                self.autostart_installed = locations["autostart"].is_file()
+                self.update_autostart_status()
+                startup = (
+                    "Desktop autostart ENABLED: PyCab will start at your next desktop sign-in."
+                    if self.autostart_installed
+                    else "Desktop autostart DISABLED: run the launcher manually."
+                )
                 self.output.setPlainText(
-                    f"Saved {locations['launcher']} using Python {result}.\n"
+                    f"Launcher installed.\n{startup}\n{locations['launcher']}\nPython {result}.\n"
                     "Existing generated files received dated backups."
                 )
             else:
