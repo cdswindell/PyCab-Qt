@@ -28,12 +28,16 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
       - run: python -m pip install -r tests/requirements.txt
       - run: python scripts/build_nogpio.py
-      - run: python -m pip install dist-nogpio/*.whl
-      - name: Select optional Qt compatibility version
-        if: inputs.qt_version != ''
+      - name: Install GUI wheel and selected Qt version
         env:
           QT_COMPAT_VERSION: ${{ inputs.qt_version }}
-        run: python -m pip install "PySide6==$QT_COMPAT_VERSION"
+        run: |
+          if [ -n "$QT_COMPAT_VERSION" ]; then
+            python -m pip install dist-nogpio/*.whl "PySide6==$QT_COMPAT_VERSION"
+          else
+            python -m pip install dist-nogpio/*.whl
+          fi
+          python -m pip check
       - run: ruff check . && ruff format --check .
       - run: pytest
       - name: GUI smoke scenarios
