@@ -455,7 +455,7 @@ def _run(
             session_observers.append(DeckPaneSessionObserver(side, bundle["cabController"], workspace, app))
         gamepad.attach(window)
     selection_observer = None
-    if interface is not None and engine.rootObjects():
+    if engine.rootObjects() and hasattr(engine.rootObjects()[0], "activeTargetChanged"):
         from .startup_observer import StartupSelectionObserver
 
         window = engine.rootObjects()[0]

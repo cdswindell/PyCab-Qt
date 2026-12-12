@@ -1,0 +1,122 @@
+# Observe the active PyCab selection
+
+Custom code in `buttons.py` can poll PyCab's selection, subscribe to changes, or
+use both. Importing this object creates neither a GUI nor a PyTrain runtime:
+
+```python
+from pytrain_ui import cab_selection
+```
+
+## Load your buttons file
+
+For a package installation, start PyCab from your application working directory:
+
+```bash
+pycab-qt -buttons_file buttons.py
+```
+
+For a GitHub checkout, run from its root:
+
+```bash
+python cli/pycab-qt.py -buttons_file buttons.py
+```
+
+The normal connection, interface, logging, and startup arguments still apply.
+`-buttons-file` is an equivalent spelling. The filename may be absolute or
+relative to the working directory. No buttons file is loaded unless requested.
+
+PyCab waits for PyTrain state synchronization, loads the script on PyTrain's
+buttons-loader thread, and then starts the GUI on the main thread. The script
+must finish its top-level initialization: register callbacks or start a worker
+and return. Do not put a polling loop or wait for a GUI selection at the top
+level; that would prevent GUI startup. The script has its own namespace, so
+callbacks can continue using its imports, constants, and helper functions.
+
+When a buttons file launched by normal `pytrain` already creates `QtCabGui`,
+the same shared object works alongside that GUI's existing observation methods.
+Do not create another `QtCabGui` or launch another PyCab from a buttons file
+passed to an already-running standalone `pycab-qt` command.
+
+## Poll the current selection
+
+```python
+selection = cab_selection.current
+scope = selection.scope
+address = selection.tmcc_id
+```
+
+The snapshot is immutable and read atomically. Keep the snapshot when using
+both fields together. `cab_selection.scope` and `cab_selection.tmcc_id` are
+convenience properties, but two separate reads can straddle a selection change.
+
+`scope` is a `pytrain.protocol.constants.CommandScope`, including `ENGINE`,
+`TRAIN`, `SWITCH`, `ROUTE`, or `ACC`. The ID is an integer, or `None` when that
+scope has no selected record. Before the first selection and after GUI shutdown,
+both fields are `None`. `revision` increases when the GUI commits a different scope/ID pair.
+Merely polling does not increment it or send notifications.
+
+The object describes the committed operating target, not a temporary search or
+roster highlight. On the Deck, this is the focused pane. Switching focus to a
+different target generates a change. Selecting a Train Link car reports that
+car as `ENGINE` with its engine ID; returning to the whole train reports `TRAIN`
+with the train ID. This follows the existing `QtCabGui` observation behavior.
+
+For code already running on a worker thread, an optional blocking wait avoids
+repeated polling:
+
+```python
+previous = cab_selection.current
+newer = cab_selection.wait_for_selection_change(previous.revision, timeout=1.0)
+if newer is not None:
+    print(newer.scope, newer.tmcc_id)
+```
+
+A change that happens before the wait begins is still detected. The wait returns
+`None` on timeout or shutdown. It returns the latest snapshot; rapid changes can
+be coalesced. Several workers can wait independently. No Qt objects are accessed
+by polling or waiting.
+
+## Subscribe and unsubscribe
+
+A complete `buttons.py` example:
+
+```python
+from pytrain.protocol.constants import CommandScope
+from pytrain_ui import cab_selection
+
+
+def update_controls(selection):
+    if selection.scope in (CommandScope.ENGINE, CommandScope.TRAIN):
+        print(f"Selected {selection.scope.name} {selection.tmcc_id}")
+
+
+def update_indicator(selection):
+    print("Scope:", selection.scope)
+
+
+stop_controls = cab_selection.subscribe(update_controls)
+stop_indicator = cab_selection.subscribe(update_indicator)
+```
+
+Each registration is independent, even if the same callback is registered twice.
+Each receives future scope/ID changes, including the initial GUI selection when
+registered during buttons-file loading. An unchanged pair is not reported again.
+Subscribing after startup does not immediately replay the current selection;
+read `.current` to inspect it.
+
+When you want to stop one subscription:
+
+```python
+stop_controls()
+stop_controls()  # Calling it again is harmless.
+# update_indicator remains subscribed.
+```
+
+Callbacks run synchronously on Qt's GUI thread, in registration order, outside
+the polling lock. Keep them short: queue slow GPIO, network, or other work to
+your own worker. A callback can poll or unsubscribe itself. Unsubscribing prevents
+future notifications; a notification already being dispatched can still finish.
+Ordinary callback exceptions are logged and other subscribers still run.
+
+GUI shutdown releases all subscriptions and wakes selection waiters. Restart
+loads the buttons file again and establishes fresh subscriptions.

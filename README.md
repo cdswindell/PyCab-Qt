@@ -65,6 +65,11 @@ In a PyTrain buttons.py file, import `QtCabGui` from `pytrain_ui.qt.gui`, or
 the existing runtime. PyTrain runs its event loop on the main thread after the
 buttons script loads. Do not call a standalone CLI launcher from buttons.py.
 
+Custom `buttons.py` code can also observe a directly launched cab with
+`pycab-qt -buttons_file buttons.py`. The shared `from pytrain_ui import
+cab_selection` object provides atomic polling and independent callback
+subscriptions. See [selection polling and callbacks](doc/SELECTION_API.md).
+
 `make_pycab` opens the launcher configuration GUI. Run it from the application
 working directory, or run `python cli/make_pycab.py` from a source checkout.
 Choose the connection and interface, enable desktop autostart on the **Startup**

@@ -1,0 +1,134 @@
+"""Thread-safe polling and subscriptions for the active PyCab operating target."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+import logging
+from threading import Condition
+
+from pytrain.db.component_state import ComponentState
+from pytrain.db.component_state_store import ComponentStateStore
+from pytrain.protocol.constants import CommandScope
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class CabSelection:
+    """Immutable scope/address pair; revision advances only when the target changes."""
+
+    scope: CommandScope | None = None
+    tmcc_id: int | None = None
+    revision: int = 0
+
+
+class CabSelectionMonitor:
+    """Observe committed selections without constructing a GUI or a PyTrain runtime.
+
+    Callbacks run on the publishing GUI thread, outside the monitor lock. They
+    must return promptly. Subscribe more than once to register independent
+    callbacks, including independent registrations of the same callable.
+    """
+
+    def __init__(self) -> None:
+        self._condition = Condition()
+        self._selection = CabSelection()
+        self._subscribers: dict[object, Callable[[CabSelection], None]] = {}
+        self._closed = False
+
+    @property
+    def current(self) -> CabSelection:
+        """Return the atomic polling snapshot; no GUI interaction or waiting."""
+        return self.selection
+
+    @property
+    def selection(self) -> CabSelection:
+        with self._condition:
+            return self._selection
+
+    @property
+    def scope(self) -> CommandScope | None:
+        return self.selection.scope
+
+    @property
+    def tmcc_id(self) -> int | None:
+        return self.selection.tmcc_id
+
+    @property
+    def active_state(self) -> ComponentState | None:
+        """Return the selected record without creating a provisional state."""
+        return self._state_for(self.selection)
+
+    @staticmethod
+    def _state_for(target: CabSelection) -> ComponentState | None:
+        if target.scope is None or target.tmcc_id is None:
+            return None
+        state = ComponentStateStore.get_state(target.scope, target.tmcc_id, create=False)
+        return state if state is not None and not state.is_deleted else None
+
+    @property
+    def active_engine_state(self) -> ComponentState | None:
+        """Return the selected engine, car, or train, matching EngineGui semantics."""
+        target = self.selection
+        if target.scope in {CommandScope.ENGINE, CommandScope.TRAIN}:
+            return self._state_for(target)
+        return None
+
+    def subscribe(self, callback: Callable[[CabSelection], None]) -> Callable[[], None]:
+        """Observe future target changes; return an idempotent unsubscribe function."""
+        if not callable(callback):
+            raise TypeError("A selection subscriber must be callable")
+        token = object()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The cab has closed")
+            self._subscribers[token] = callback
+
+        def unsubscribe() -> None:
+            with self._condition:
+                self._subscribers.pop(token, None)
+
+        return unsubscribe
+
+    def wait_for_selection_change(self, revision: int, timeout: float | None = None) -> CabSelection | None:
+        """Wait for a newer snapshot; return None on timeout or after shutdown.
+
+        A revision avoids lost wakeups if selection changes before the wait starts.
+        Multiple waiters are notified together; rapid changes may be coalesced.
+        """
+        with self._condition:
+            self._condition.wait_for(lambda: self._selection.revision > revision or self._closed, timeout)
+            return self._selection if not self._closed and self._selection.revision > revision else None
+
+    def report_selection(self, scope: str, tmcc_id: int) -> None:
+        """Receive an already committed QML selection on the Qt thread."""
+        selected_scope = CommandScope[scope] if scope else None
+        selected_id = tmcc_id if tmcc_id > 0 else None
+        with self._condition:
+            if self._closed or (selected_scope, selected_id) == (self._selection.scope, self._selection.tmcc_id):
+                return
+            target = self._selection = CabSelection(selected_scope, selected_id, self._selection.revision + 1)
+            callbacks = tuple(self._subscribers.values())
+            self._condition.notify_all()
+        for callback in callbacks:
+            try:
+                callback(target)
+            except Exception:
+                log.exception("Qt cab selection subscriber failed")
+
+    def _begin_session(self) -> None:
+        """Allow subscriptions for a new GUI session after the previous one closed."""
+        with self._condition:
+            self._closed = False
+
+    def _finish_session(self) -> None:
+        """Release callbacks and wake waiters; polling then reports no active target."""
+        with self._condition:
+            self._closed = True
+            self._selection = CabSelection(revision=self._selection.revision)
+            self._subscribers.clear()
+            self._condition.notify_all()
+
+
+cab_selection = CabSelectionMonitor()

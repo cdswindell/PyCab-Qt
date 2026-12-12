@@ -285,6 +285,15 @@ No `buttons.py` is needed for these standalone GUIs. See the
 [Cab manual](pycab-qt/README.md) and [PyControls guide](qt-layout-controller.md)
 for operating the interfaces.
 
+## Custom selection-aware buttons
+
+To attach custom GPIO or other code to a directly launched cab, add
+`-buttons_file buttons.py` to the package command or the source launcher. Your
+script can import `cab_selection` from `pytrain_ui`, poll its `.current` snapshot,
+and register several callbacks with separate unsubscribe functions. See
+[selection polling and callbacks](SELECTION_API.md) for working examples and
+startup/threading rules.
+
 ## Update an installation
 
 For a package installation, activate its environment and upgrade the same variant:

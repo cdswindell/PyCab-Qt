@@ -12,6 +12,7 @@ from pytrain.protocol.constants import DEFAULT_BAUDRATE, DEFAULT_PORT, CommandSc
 from pytrain.utils.argument_parser import PyTrainArgumentParser
 from pytrain.utils.ip_tools import find_base_address
 
+from ..selection import cab_selection
 from ..updates import register_runtime_updates
 from ..version import get_display_version
 
@@ -139,6 +140,15 @@ class QtCabCommand(CommandBase):
             if self.pytrain is not None and self.pytrain.admin_exit_requested:
                 return 0
             options = getattr(self._cli, "args", None)
+            cab_selection._begin_session()
+            buttons_file = getattr(options, "buttons_file", None)
+            if isinstance(buttons_file, str) and buttons_file:
+                from .buttons_loader import CabButtonsFileLoader
+
+                # State is synchronized; the script registers observers before Qt starts.
+                CabButtonsFileLoader(buttons_file, self.pytrain).join()
+                if self.pytrain is not None and self.pytrain.admin_exit_requested:
+                    return 0
             standalone_panel = getattr(options, "standalone_panel", None)
             if isinstance(standalone_panel, str):
                 from .app import run_standalone
@@ -193,6 +203,7 @@ class QtCabCommand(CommandBase):
                 self._cli.scope, self._cli.tmcc_id, [], **dimensions, **row_options, **window_options, **startup
             )
         finally:
+            cab_selection._finish_session()
             if self.pytrain is not None:
                 watcher = getattr(self, "_sync_watcher", None)
                 if watcher is not None:
@@ -302,6 +313,12 @@ class QtCabCli(CliBase):
             "-controller-profile", "--controller-profile", help="Steam Deck controller profile JSON file"
         )
         parser.add_argument("-ser2", action="store_true", help="Connect directly to LCS SER2 (Server mode)")
+        parser.add_argument(
+            "-buttons_file",
+            "-buttons-file",
+            metavar="PATH",
+            help="Load a custom buttons.py through PyTrain after state synchronization",
+        )
         parser.add_argument("-debug", action="store_true", help="Enable debug logging")
         parser.add_argument("-echo", action="store_true", help="Echo received TMCC/PDI commands to console")
         parser = PyTrainArgumentParser("Qt cab options", parents=[parser, cls.cli_parser()], conflict_handler="resolve")
