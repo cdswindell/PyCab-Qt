@@ -33,7 +33,7 @@ jobs:
           
           output=Path('cold-input-diagnostics');output.mkdir(exist_ok=True)
           records=[]
-          for index,mode in enumerate(('legacy','reused')*3,1):
+          for index,mode in enumerate(('legacy','reused'),1):
               setup='''
           import json
           import threading
@@ -77,6 +77,8 @@ jobs:
               source=source.replace('                    other=visual_named', '                    phase_wall,phase_cpu=monotonic(),thread_time()\n                    other=visual_named')
               source=source.replace('                    bell=visual_named', '                    timings["route_wall"]=monotonic()-phase_wall\n                    timings["route_cpu"]=thread_time()-phase_cpu\n                    phase_wall,phase_cpu=monotonic(),thread_time()\n                    bell=visual_named')
               source=source.replace('                    measuring[0]=False', '                    timings["bell_wall"]=monotonic()-phase_wall\n                    timings["bell_cpu"]=thread_time()-phase_cpu\n                    measuring[0]=False')
+              source=source.replace('                    assert other is not None and other.isEnabled()', '                    timings["route_lookup_wall"]=monotonic()-phase_wall\n                    timings["route_lookup_cpu"]=thread_time()-phase_cpu\n                    assert other is not None and other.isEnabled()')
+              source=source.replace('                    assert bell is not None and bell.isEnabled()', '                    timings["bell_lookup_wall"]=monotonic()-phase_wall\n                    timings["bell_lookup_cpu"]=thread_time()-phase_cpu\n                    assert bell is not None and bell.isEnabled()')
               result=run_native_program(source,timeout=30)
               (output/f'{index}-{mode}.log').write_text(result.stdout+result.stderr)
               lines=[line.removeprefix('WORKER_COMPARISON ') for line in result.stdout.splitlines() if line.startswith('WORKER_COMPARISON ')]
