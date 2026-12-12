@@ -1040,6 +1040,15 @@ class QtDeckController(QObject):
             log.warning("Steam Deck input poll failed: %s", exc)
 
     def close(self):
-        self._timer.stop()
-        self.release()
-        self._provider.stop()
+        # Retire the open Help scope while its QML bindings are still alive.
+        # Engine destruction must not unwind an engaged popup after its owner.
+        for name, cleanup in (
+            ("input polling", self._timer.stop),
+            ("Help presentation", self.closeControls),
+            ("held input", self.release),
+            ("input provider", self._provider.stop),
+        ):
+            try:
+                cleanup()
+            except Exception as exc:
+                log.warning("Unable to close Steam Deck %s; continuing shutdown: %s", name, str(exc))
