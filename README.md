@@ -93,6 +93,8 @@ PyTrain when the declared dependency requires it. OS upgrade behavior is unchang
 
 ## Development and release
 
+For Qt background and the GUI architecture, see [For Developers](doc/INSTALLATION.md#for-developers).
+
 For a source installation, follow the [GitHub checkout procedure](doc/INSTALLATION.md#install-from-github).
 Install `tests/requirements.txt` in the development environment to run the checks.
 Source launches use the Python scripts in `cli/` from the checkout root; package

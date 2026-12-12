@@ -310,3 +310,17 @@ Steam Deck installation and host updates are managed in
 provide the released installer and update procedure once that path is ready;
 these Python installation instructions do not describe an available stable Qt
 Flatpak release.
+
+## For Developers
+
+Qt is a framework for building graphical applications across desktop and embedded
+platforms. Its [official introduction](https://doc.qt.io/qt-6/qt-intro.html)
+explains the framework, its tools, and its user-interface technologies.
+[Qt for Python](https://doc.qt.io/qtforpython-6/) provides PySide6, the bindings
+that let Python code use Qt 6.
+
+PyCab uses Python/PySide6 controllers with Qt Quick interfaces written in QML.
+QML describes the visible controls and their interaction; the controllers connect
+them to the PyTrain runtime. The [PyCab and PyControls architecture guide](pycab-qt/QT_ARCHITECTURE.md)
+describes the package boundaries, entry points, event loop, threads, state updates,
+shared components, and testing approach. Start there before changing GUI behavior.
