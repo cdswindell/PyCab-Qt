@@ -162,7 +162,8 @@ class BackgroundTasks(QObject):
             self._worker.start()
         elif self._state not in _pending:
             _pending[self._state] = _PendingOwner(self, self._worker)
-        pump.timer.start()
+        if not pump.timer.isActive():
+            pump.timer.start()
 
     def close(self) -> None:
         self._state.close()
