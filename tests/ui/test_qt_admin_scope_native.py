@@ -21,7 +21,7 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from tests.ui.native_deck_support import wait_until
 
@@ -56,7 +56,14 @@ assert panel is not None, [error.toString() for error in component.errors()]
 window = QQuickWindow()
 width, height = (1280, 800) if presentation == "deck" else (800, 1280)
 window.resize(width, height)
+# The window owns its scene. Destroy it before the QML engine so native
+# scene-graph cleanup cannot visit an already deleted standalone panel.
+panel.setParent(window.contentItem())
 panel.setParentItem(window.contentItem())
+retired = []
+panel.destroyed.connect(lambda: retired.append("panel"))
+window.destroyed.connect(lambda: retired.append("window"))
+assert panel.parent() is window.contentItem()
 panel.setWidth(width)
 panel.setHeight(height)
 window.show()
@@ -102,11 +109,13 @@ assert panel.property("allNodes") is server
 # Retire QML while its controller is still alive, matching application teardown.
 panel.setVisible(False)
 window.close()
-delete(panel)
+delete(window)
+assert sorted(retired) == ["panel", "window"]
+assert not isValid(panel) and not isValid(window)
+assert isValid(component) and isValid(engine)
 delete(component)
 delete(engine)
 admin.close()
-delete(window)
 """
 
 
