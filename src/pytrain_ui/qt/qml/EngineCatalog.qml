@@ -171,12 +171,17 @@ RosterPanel {
     Component.onCompleted: syncRoster()
     ListModel { id: rosterModel; dynamicRoles: true }
 
+    property var rowSignatures: ({})
+
     function syncRoster() {
+        const nextSignatures = {}
         const focusedKey = rosterFocus.beginUpdate()
         // Update feedback in place so rows retain their viewport position and active gestures.
         for (let index = 0; index < rosterRows.length; ++index) {
             const nextRow = rosterRows[index]
             const key = nextRow.scope + ":" + nextRow.tmccId
+            const signature = JSON.stringify(nextRow)
+            nextSignatures[key] = signature
             let existing = index
             while (existing < rosterModel.count && rosterModel.get(existing).targetKey !== key)
                 ++existing
@@ -185,11 +190,13 @@ RosterPanel {
             else {
                 if (existing !== index)
                     rosterModel.move(existing, index, 1)
-                rosterModel.setProperty(index, "rowData", nextRow)
+                if (root.rowSignatures[key] !== signature)
+                    rosterModel.setProperty(index, "rowData", nextRow)
             }
         }
         if (rosterModel.count > rosterRows.length)
             rosterModel.remove(rosterRows.length, rosterModel.count - rosterRows.length)
+        root.rowSignatures = nextSignatures
         rosterFocus.finishUpdate(focusedKey, rosterRows)
     }
 

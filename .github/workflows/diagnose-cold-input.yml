@@ -33,7 +33,13 @@ jobs:
           
           output=Path('cold-input-diagnostics');output.mkdir(exist_ok=True)
           records=[]
-          for index,mode in enumerate(('legacy','reused'),1):
+          from subprocess import check_output
+          import pytrain_ui.qt
+          qml_path=Path(pytrain_ui.qt.__file__).parent/'qml'/'EngineCatalog.qml'
+          filtered=qml_path.read_text()
+          original=check_output(['git','show','e154086:src/pytrain_ui/qt/qml/EngineCatalog.qml'],text=True)
+          for index,mode in enumerate(('original','filtered')*2,1):
+              qml_path.write_text(original if mode=='original' else filtered)
               setup='''
           import json
           import threading
@@ -53,7 +59,7 @@ jobs:
               return result
           threading.Thread.start=traced_start
           '''
-              if mode=='legacy':
+              if mode in ('original','filtered'):
                   setup+='''
           real_init=SnapshotLoader.__init__
           def legacy_init(loader,*args,**kwargs):
