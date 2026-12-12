@@ -4,6 +4,8 @@ Timer {
     id: root
 
     property bool immediateSingleTap: false
+    // Tests may supply an explicit clock without changing the real timer cadence.
+    property var timeSource: Date.now
     interval: 400
     property double firstTapTime: 0
     signal singleTap()
@@ -12,7 +14,7 @@ Timer {
     onTriggered: if (!immediateSingleTap) singleTap()
 
     function registerTap() {
-        const now = Date.now()
+        const now = timeSource()
         const pending = running
         const elapsed = now - firstTapTime
         // A busy event loop may deliver the next tap before the timer's timeout.
