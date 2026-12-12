@@ -1,0 +1,89 @@
+"""The GUI commands report their own version without starting a runtime."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from pytrain_ui import version as gui_version
+from pytrain_ui.qt.pycab import QtCabCli
+
+
+@pytest.mark.parametrize("flag", ["-v", "-version"])
+def test_version_parser_exits_before_starting_a_runtime(monkeypatch, capsys, flag):
+    monkeypatch.setattr("pytrain_ui.qt.pycab.get_version", lambda: "7.8.9")
+    with pytest.raises(SystemExit) as stopped:
+        QtCabCli.command_parser().parse_args([flag])
+    assert stopped.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == "PyCab-Qt 7.8.9\n"
+    assert captured.err == ""
+
+
+def test_live_checkout_version_takes_priority_over_stale_build_metadata(monkeypatch, tmp_path):
+    source_file = tmp_path / "src/pytrain_ui/version.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.touch()
+    # Worktrees have a .git file, rather than a directory.
+    (tmp_path / ".git").touch()
+    (tmp_path / "pyproject.toml").touch()
+    monkeypatch.setattr(gui_version, "__file__", str(source_file))
+    calls = []
+
+    def live_version(**options):
+        calls.append(options)
+        return "2.17.6+g1234567"
+
+    monkeypatch.setattr("setuptools_scm.get_version", live_version)
+    monkeypatch.setitem(sys.modules, "pytrain_ui._version", SimpleNamespace(version="0.1.0"))
+    assert gui_version.get_version() == "2.17.6+g1234567"
+    assert calls == [{"root": str(tmp_path), "version_scheme": "only-version", "fallback_version": "0.1.0"}]
+
+
+def test_installed_version_uses_imported_build_without_git_or_distribution_lookup(monkeypatch, tmp_path):
+    monkeypatch.setattr(gui_version, "__file__", str(tmp_path / "pytrain_ui/version.py"))
+    monkeypatch.setitem(sys.modules, "pytrain_ui._version", SimpleNamespace(version="2.17.6"))
+    assert gui_version.get_version() == "2.17.6"
+
+
+@pytest.mark.parametrize("command,module", [("pycab-qt", "pycab"), ("pycontrols", "pycontrols")])
+@pytest.mark.parametrize("flag", ["-v", "-version"])
+@pytest.mark.parametrize("installation", ["source", "installed"])
+def test_version_command_needs_no_display_or_server(tmp_path, command, module, flag, installation):
+    root = Path(__file__).resolve().parents[1]
+    environment = dict(os.environ)
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
+        environment.pop(name, None)
+    if installation == "source":
+        arguments = [sys.executable, str(root / "cli" / f"{command}.py"), flag]
+        working_directory = root
+        expected = gui_version.get_version()
+    else:
+        # Reproduce a wheel's import layout and generated version without an installation
+        # into the developer's environment or reliance on unrelated distribution metadata.
+        shutil.copytree(
+            root / "src/pytrain_ui",
+            tmp_path / "pytrain_ui",
+            ignore=shutil.ignore_patterns("__pycache__", "_version.py"),
+        )
+        (tmp_path / "pytrain_ui/_version.py").write_text('version = "7.8.9"\n', encoding="utf-8")
+        environment["PYTHONPATH"] = str(tmp_path)
+        arguments = [sys.executable, "-m", f"pytrain_ui.qt.{module}", flag]
+        working_directory = tmp_path
+        expected = "7.8.9"
+    result = subprocess.run(
+        arguments,
+        cwd=working_directory,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"PyCab-Qt {expected}\n"
+    assert result.stderr == ""

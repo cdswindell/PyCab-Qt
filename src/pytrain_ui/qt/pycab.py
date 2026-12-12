@@ -13,6 +13,7 @@ from pytrain.utils.argument_parser import PyTrainArgumentParser
 from pytrain.utils.ip_tools import find_base_address
 
 from ..updates import register_runtime_updates
+from ..version import get_version
 
 from .app import run_cab
 
@@ -304,6 +305,13 @@ class QtCabCli(CliBase):
         parser.add_argument("-debug", action="store_true", help="Enable debug logging")
         parser.add_argument("-echo", action="store_true", help="Echo received TMCC/PDI commands to console")
         parser = PyTrainArgumentParser("Qt cab options", parents=[parser, cls.cli_parser()], conflict_handler="resolve")
+        parser.add_argument(
+            "-v",
+            "-version",
+            action="version",
+            version=f"PyCab-Qt {get_version()}",
+            help="Show PyCab-Qt version and exit",
+        )
         parser.add_argument("-help", action="help", help="Show this help message and exit")
         parser.add_argument(
             "-base",
