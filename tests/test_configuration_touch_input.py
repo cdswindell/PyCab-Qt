@@ -47,6 +47,7 @@ def test_touch_entry_rejects_invalid_values(key, value):
 
 # The embedded program uses real Qt input and widget API spellings.
 # noinspection SpellCheckingInspection
+@pytest.mark.qt_gui
 def test_touch_fields_open_keypads_and_keyboards_without_a_desktop_input_service(tmp_path: Path):
     root = Path(__file__).resolve().parents[1]
     program = r"""
