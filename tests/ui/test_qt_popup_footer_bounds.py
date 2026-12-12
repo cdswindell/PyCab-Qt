@@ -15,17 +15,17 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
+from PySide6.QtQml import QQmlApplicationEngine, QQmlEngine, QQmlExpression
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
-engine = QQmlEngine()
+# Match the application owner: a standalone root belongs to its QML engine.
+engine = QQmlApplicationEngine()
 profile, width, height, qml_directory = sys.argv[1:]
-component = QQmlComponent(engine)
-component.setData(b'''
+engine.loadData(b'''
 import QtQuick
 import QtQuick.Controls
 import "."
@@ -74,9 +74,8 @@ ApplicationWindow {
     }
 }
 ''', QUrl.fromLocalFile(str(Path(qml_directory) / "popup_footer_validation.qml")))
-assert component.status() == QQmlComponent.Ready, component.errors()
-window = component.create()
-assert window is not None, component.errors()
+assert len(engine.rootObjects()) == 1, "The standalone QML window must load"
+window = engine.rootObjects()[0]
 window.resize(int(width), int(height))
 
 
@@ -146,8 +145,16 @@ value('keyboard.openWithText("Thirty-two-character roster name");'
       'keyboard.errorText="Please review this name before saving the current record."')
 QTest.qWait(60)
 check("keyboard", {"Clear", "Cancel", "Done"})
+retired = []
+window.destroyed.connect(lambda: retired.append("window"))
+engine.destroyed.connect(lambda: retired.append("engine"))
+assert isValid(window) and isValid(engine)
 delete(window)
+assert retired == ["window"]
+assert not isValid(window) and isValid(engine)
 delete(engine)
+assert retired == ["window", "engine"]
+assert not isValid(engine)
 print("POPUP_FOOTERS_OK", flush=True)
 """
 

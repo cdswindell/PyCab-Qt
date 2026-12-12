@@ -15,10 +15,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from pytrain_ui.panels import panel_actions, panel_title
 
@@ -48,10 +48,10 @@ class Cab(QObject):
         self.calls.append(("command", command))
 
 cab = Cab()
-engine = QQmlEngine()
+# Match the application owner: a standalone root belongs to its QML engine.
+engine = QQmlApplicationEngine()
 engine.rootContext().setContextProperty("testCab", cab)
-component = QQmlComponent(engine)
-component.setData(b"""
+engine.loadData(b"""
 import QtQuick
 import QtQuick.Controls
 import "."
@@ -73,9 +73,8 @@ ApplicationWindow {
     }
 }
 """, QUrl.fromLocalFile(str(Path(sys.argv[2]) / "cab_dialog_bounds.qml")))
-assert component.status() == QQmlComponent.Ready, component.errors()
-window = component.create()
-assert window is not None, component.errors()
+assert len(engine.rootObjects()) == 1, "The standalone QML window must load"
+window = engine.rootObjects()[0]
 profile = sys.argv[1]
 window.resize(639 if profile == "deck" else 720, 500 if profile == "deck" else 900)
 panel = window.findChild(QObject, "testedCabDialog")
@@ -190,8 +189,16 @@ for key in ("crew", "tower", "lights", "conductor", "station", "steward"):
             check_page(key, category)
 
 panel.close()
+retired = []
+window.destroyed.connect(lambda: retired.append("window"))
+engine.destroyed.connect(lambda: retired.append("engine"))
+assert isValid(window) and isValid(engine)
 delete(window)
+assert retired == ["window"]
+assert not isValid(window) and isValid(engine)
 delete(engine)
+assert retired == ["window", "engine"]
+assert not isValid(engine)
 print("CAB_DIALOG_LAYOUT_OK", flush=True)
 '''
 
