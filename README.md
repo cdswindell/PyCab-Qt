@@ -117,18 +117,21 @@ interpreters so a missing version cannot silently skip a required check. Initial
 longer than subsequent runs.
 
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
-`tox -e qt-gui` runs the complete native GUI suite with twelve workers.
+`tox -e qt-gui` runs the complete functional native GUI suite with twelve workers.
 Use `tox -e qt-gui -- -n 4` to choose another worker count, or `-n 0` for a
-sequential run. GitHub runs functional GUI scenarios with four workers, then
-runs the latency measurement alone so other GUI processes cannot distort its
-250 ms event-loop limit. The complete selection is the same locally and on GitHub.
-Use `tox -e qt-gui -- -m qt_performance -n 0` for that isolated measurement locally.
-Release checks always require the complete suite. To request it on GitHub without publishing anything, run the **Qt package
+sequential run. GitHub runs the same functional GUI selection with four workers.
+Performance measurements run separately: use `tox -e qt-performance` locally or
+the manual **Qt responsiveness diagnostics** workflow on GitHub. The workflow
+accepts a source branch, tag, or commit and preserves its log and JUnit report,
+including failed measurements. These diagnostics do not block package or Flatpak
+publication. The existing composite benchmark is retained while its measurement
+is redesigned; its loop interval is not a direct measure of an uninterrupted UI
+freeze. Release checks require all unit tests and the complete functional GUI suite. To request it on GitHub without publishing anything, run the **Qt package
 checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
 accepts the same test-name expression as `tox -e qt-gui -- -k EXPRESSION` for
 targeted diagnostics on Python 3.13; release checks leave it empty and run the
-complete suite with the full Python matrix. Manual runs can also set **qt_version**
+complete functional suite with the full Python matrix. Manual runs can also set **qt_version**
 to compare a specific PySide6 release; ordinary and release checks use the package's
 declared dependencies without that override.
 The complete suite contains real hold
