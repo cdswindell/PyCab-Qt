@@ -1,5 +1,7 @@
 name: Diagnose cold populated Deck input
 on:
+  push:
+    branches: [codex/qt-snapshot-workers]
   workflow_dispatch:
 permissions:
   contents: read
