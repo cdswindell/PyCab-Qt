@@ -434,7 +434,7 @@ def factory(argv):
                 name = visual_named(target, "activeTargetName")
                 state = visual_named(target, "activeTargetState")
                 gap = state.y() - name.y() - name.height()
-                assert 0 <= gap <= 3, {
+                gap_diagnostic = {
                     "gap": gap, "target": target.objectName(),
                     "target_size": [target.width(), target.height()],
                     "name_geometry": [name.x(), name.y(), name.width(), name.height()],
@@ -449,6 +449,37 @@ def factory(argv):
                     "frame_after_targets_ready": any(frame >= targets_ready_at for frame in painted_frames),
                     "exposed": window.isExposed(), "scene_graph_ready": window.isSceneGraphInitialized(),
                 }
+                if not 0 <= gap <= 3:
+                    # Observe recovery only after the original failure is captured. This must
+                    # still fail even if an asynchronously incubated delegate later settles.
+                    def snapshot():
+                        layout = name.parentItem()
+                        return {
+                            "at": monotonic(), "gap": state.y() - name.y() - name.height(),
+                            "target_y": target.y(), "viewport_height": target_list.height(),
+                            "content_y": target_list.property("contentY"),
+                            "target_visible": target.isVisible(),
+                            "target_component_complete": target.isComponentComplete(),
+                            "layout_component_complete": layout.isComponentComplete(),
+                            "layout_size": [layout.width(), layout.height()],
+                            "name_geometry": [name.x(), name.y(), name.width(), name.height()],
+                            "state_geometry": [state.x(), state.y(), state.width(), state.height()],
+                            "frame_count": len(painted_frames),
+                            "last_frame_at": painted_frames[-1] if painted_frames else None,
+                        }
+                    try:
+                        gap_diagnostic["initial_delegate"] = snapshot()
+                        window.requestUpdate()
+                        QTest.qWait(60)
+                        gap_diagnostic["after_next_frame_request"] = snapshot()
+                        maximum_y = max(0, target_list.property("contentHeight") - target_list.height())
+                        target_list.setProperty("contentY", min(maximum_y, max(0, target.y())))
+                        window.requestUpdate()
+                        QTest.qWait(60)
+                        gap_diagnostic["after_scroll_into_view"] = snapshot()
+                    except Exception as diagnostic_error:
+                        gap_diagnostic["observation_error"] = repr(diagnostic_error)
+                assert 0 <= gap <= 3, gap_diagnostic
                 assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
                 dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
                 wait_until(lambda: dismiss.width() == dismiss.height() == 44,
