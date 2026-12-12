@@ -628,7 +628,7 @@ class DeckAction:
     value: float
     phase: str
     button: int | None = None
-    # True when the CATALOG_JUMP_MODIFIER button (R1) was held as this action was
+    # True when the catalog jump modifier (L1 or R1) was held as this action was
     # produced. Button and D-pad presses set it. The provider reports only the
     # physical fact that the modifier was held, so the router keeps sole ownership of
     # what is on screen -- the flag is ignored when the catalog is closed.
@@ -743,9 +743,8 @@ class ControlProfile:
 
     @property
     def catalog_jump_modifier_buttons(self) -> frozenset[int]:
-        # Button indices whose action makes them the catalog-jump modifier (R1 in the
-        # bundled profile). Usually one, but a profile may bind several and any of
-        # them held enables the jump.
+        # Button indices whose action makes them the catalog-jump modifier (L1 and R1 in
+        # the bundled profile). Any configured modifier held enables the jump.
         return self.ui.buttons_for("catalog", "jump_modifier", {i: b.action for i, b in self.buttons.items()})
 
     @classmethod
@@ -1884,7 +1883,7 @@ class SteamDeckInputProvider:
         if y != self._hat_y:
             previous_y = self._hat_y
             self._hat_y = y
-            # Report whether the catalog-jump modifier (R1) is held as this direction
+            # Report whether the catalog-jump modifier (L1 or R1) is held as this direction
             # is pressed, so the router can turn the press into a jump to the
             # first/last catalog entry rather than a one-entry scroll.
             # Emit a release for the previously held vertical direction so the
@@ -2256,7 +2255,7 @@ class DeckInputRouter:
             # L1 is the admin chord modifier while that panel is up: no coupler.
             return
         if self.profile.ui_action("catalog", action) == "jump_modifier" and getattr(gui, "catalog_visible", False):
-            # While the catalog panel is open, R1 is the jump modifier rather than a
+            # While the catalog panel is open, either shoulder is a jump modifier rather than a
             # coupler button: it performs no action of its own, and the D-pad press
             # made while it is held does the jumping.
             return
