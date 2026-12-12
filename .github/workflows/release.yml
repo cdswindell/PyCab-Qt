@@ -54,6 +54,7 @@ jobs:
             dist/
             dist-nogpio/
   publish:
+    name: Publish pycab-qt
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
@@ -64,10 +65,26 @@ jobs:
         with:
           name: gui-distributions
           path: artifacts
-      - run: mkdir dist && cp artifacts/dist/* artifacts/dist-nogpio/* dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: artifacts/dist/
+  publish-nogpio:
+    name: Publish pycab-qt-nogpio
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi-nogpio
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: gui-distributions
+          path: artifacts
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: artifacts/dist-nogpio/
   flatpak:
-    needs: [select, publish]
+    needs: [select, publish, publish-nogpio]
     runs-on: ubuntu-latest
     steps:
       - name: Request stable Flatpak rebuild
