@@ -233,9 +233,10 @@ def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
 ADMIN_SYNC_CHILD = (
     DECK_SETUP
     + r"""
-from threading import Event, get_ident
+from threading import Event, Lock, get_ident
 from types import SimpleNamespace
 from PySide6.QtQml import QQmlEngine
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
 from pytrain_ui.qt.admin_controller import AdminController
 from pytrain_ui.qt.catalog_controller import EngineCatalogController
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
@@ -247,6 +248,10 @@ entered = set()
 threads = set()
 loading = {"value": False}
 applications = []
+completion_lock = Lock()
+active_reads = set()
+completed_reads = set()
+delivery_completed = Event()
 real_engine_read = EngineCatalogController._read_catalog
 real_accessory_read = AccessoryCatalogController._read_catalog
 real_ops_read = OpsController._read_rows
@@ -254,25 +259,43 @@ real_status_read = AdminController._read_status
 
 def barrier(name):
     if blocked.is_set():
-        threads.add(get_ident())
-        entered.add(name)
+        with completion_lock:
+            threads.add(get_ident())
+            entered.add(name)
+            active_reads.add((name,get_ident()))
         assert release.wait(10), "Snapshot test barrier timed out"
+        return True
+    return False
+
+def capture(name, read):
+    admitted=barrier(name)
+    try:
+        return read()
+    finally:
+        if admitted:
+            with completion_lock:
+                active_reads.discard((name,get_ident()))
+                completed_reads.add(name)
+
+def readers_blocked():
+    with completion_lock:
+        return entered == {"engine", "accessory", "operations", "status"} and bool(active_reads)
+
+def readers_completed():
+    with completion_lock:
+        return not active_reads and completed_reads == {"engine", "accessory", "operations", "status"}
 
 def engine_read(cls):
-    barrier("engine")
-    return real_engine_read()
+    return capture("engine", real_engine_read)
 
 def accessory_read(controller):
-    barrier("accessory")
-    return real_accessory_read(controller)
+    return capture("accessory", lambda:real_accessory_read(controller))
 
 def ops_read(controller):
-    barrier("operations")
-    return real_ops_read(controller)
+    return capture("operations", lambda:real_ops_read(controller))
 
 def status_read(controller):
-    barrier("status")
-    server, name, _synchronized, _loading = real_status_read(controller)
+    server, name, _synchronized, _loading = capture("status", lambda:real_status_read(controller))
     return server, name, not loading["value"], loading["value"]
 
 def send(request, **_kwargs):
@@ -293,7 +316,8 @@ def factory(argv):
             admin = pane.controllers["managePyTrainController"]
             wait_until(lambda: admin.synchronized)
             pane.workspace.setProperty("manageVisible", True)
-            QTest.qWait(60)
+            wait_for_native_target(window,lambda:pane.workspace.findChild(QObject,"managePyTrainCloseButton"))
+            admin.finished.connect(lambda _message:delivery_completed.set())
             blocked.set()
             loading["value"] = True
             admin.run("RESYNC", False)
@@ -304,41 +328,40 @@ def factory(argv):
                     "switchOpsController", "routeOpsController"
                 ):
                     side.controllers[key].reload()
-            wait_until(lambda: sent.is_set() and entered == {"engine", "accessory", "operations", "status"})
+            wait_until(lambda: sent.is_set() and readers_blocked(), "All four snapshot readers and RESYNC delivery must enter the barrier")
             for profile in ("deck", "pi", "pycab"):
                 pane.workspace.setProperty("deckPane", False)
                 pane.workspace.setProperty("previewProfile", profile)
                 pane.workspace.setProperty("manageVisible", True)
-                QTest.qWait(30)
-                close = pane.workspace.findChild(QObject, "managePyTrainCloseButton")
-                point = close.mapToScene(close.boundingRect().center()).toPoint()
+                close,point = wait_for_native_target(
+                    window,lambda:pane.workspace.findChild(QObject,"managePyTrainCloseButton"))
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
                 assert not pane.workspace.property("manageVisible"), "Close must work before status/catalog/sync return"
                 pane.workspace.setProperty("manageVisible", True)
-                QTest.qWait(30)
+                wait_for_native_target(window,lambda:pane.workspace.findChild(QObject,"managePyTrainCloseButton"))
                 deck._router.handle(DeckAction("reset", "left", 1.0, "pressed", 2))
                 deck._router.handle(DeckAction("reset", "left", 0.0, "released", 2))
                 assert not pane.workspace.property("manageVisible"), "X must use the same immediate Close"
                 assert not release.is_set()
             pane.workspace.setProperty("previewProfile", "deck")
             pane.workspace.setProperty("deckPane", True)
-            QTest.qWait(40)
             other = deck.right
-            key = visual_named(other.workspace, "scopeButton-ACCESSORY")
-            QTest.mouseClick(window, Qt.LeftButton, pos=key.mapToScene(key.boundingRect().center()).toPoint())
-            QTest.qWait(30)
+            key,point = wait_for_native_target(window,lambda:visual_named(other.workspace,"scopeButton-ACCESSORY"))
+            QTest.mouseClick(window, Qt.LeftButton, pos=point)
             assert other.workspace.property("activeScope") == "ACCESSORY", (
                 "The opposite pane must remain operational", other.workspace.property("activeScope"),
                 key.mapToScene(key.boundingRect().center()), window.size(), key.isEnabled(), key.isVisible())
             assert not window.grabWindow().isNull()
             assert get_ident() not in threads, "All live status and catalog capture must happen outside Qt"
-            release.set()
             blocked.clear()
+            release.set()
+            wait_until(lambda:readers_completed() and delivery_completed.is_set(),
+                       "Blocked captures and real RESYNC dispatch must complete before status assertions")
             wait_until(lambda: admin.databaseLoading)
             assert admin.databaseStatus == "Reloading…"
             assert not admin.canRun("RESYNC", False)
             pane.workspace.setProperty("manageVisible", True)
-            QTest.qWait(30)
+            wait_for_native_target(window,lambda:pane.workspace.findChild(QObject,"managePyTrainCloseButton"))
             loading["value"] = False
             admin.refresh()
             wait_until(lambda: admin.databaseStatus == "Loaded")
@@ -347,11 +370,19 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
+            blocked.clear()
             release.set()
-            QTest.qWait(80)
-            window.close()
-            app.quit()
-    QTimer.singleShot(250, checks)
+            try:
+                wait_until(lambda:readers_completed() and delivery_completed.is_set(),
+                           "All admitted reads and delivery must leave their barrier before Qt teardown")
+            except BaseException:
+                traceback.print_exc()
+                failures.append(True)
+            finally:
+                window.close()
+                app.quit()
+    when_native_ready(app,checks,window_query=lambda:next((w for w in app.allWindows() if w.isVisible()),None),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
