@@ -38,6 +38,7 @@ jobs:
     uses: ./.github/workflows/release-checks.yml
     with:
       source_ref: refs/tags/${{ needs.select.outputs.tag }}
+      test_ref: ${{ github.sha }}
   build:
     needs: [select, verify]
     runs-on: ubuntu-latest

@@ -6,6 +6,10 @@ on:
         description: Source ref to verify; defaults to the workflow ref
         type: string
         default: ""
+      test_ref:
+        description: Optional updated regression harness; application files must match source_ref
+        type: string
+        default: ""
       full_gui:
         description: Require the complete native GUI suite
         type: boolean
@@ -52,6 +56,19 @@ jobs:
             python -m pip install dist-nogpio/*.whl
           fi
           python -m pip check
+      - name: Use updated tests only when the tagged application is unchanged
+        if: inputs.test_ref != ''
+        env:
+          TEST_REF: ${{ inputs.test_ref }}
+        run: |
+          set -eu
+          git fetch --no-tags --depth=1 origin "$TEST_REF"
+          # The wheel was built and installed from the clean source_ref above.
+          # Test fixes may advance after an immutable release tag. Reject any
+          # difference in application code, assets, metadata, or build inputs.
+          git diff --exit-code HEAD FETCH_HEAD -- src pyproject.toml scripts README.md LICENSE 'requirements*.txt'
+          git restore --source=FETCH_HEAD --worktree tests
+          python -m pip install -r tests/requirements.txt
       - run: ruff check . && ruff format --check .
       - name: Unit tests
         timeout-minutes: 5
