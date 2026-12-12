@@ -40,9 +40,6 @@ On macOS or another device without GPIO, use this package instead:
 python -m pip install pycab-qt-nogpio
 ```
 
-The first no-GPIO package release is being finalized. Until it is available,
-use the no-GPIO GitHub requirements below for a source installation.
-
 `pycab-qt` installs its `pytrain-ogr` dependency. `pycab-qt-nogpio` installs
 `pytrain-ogr-nogpio`. Do not install both PyCab variants or both PyTrain variants
 in the same environment: they provide the same modules and command names.

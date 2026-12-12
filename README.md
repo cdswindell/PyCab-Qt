@@ -17,7 +17,7 @@ Python 3.11–3.14 is supported. Choose one package per environment:
 
 PyCab installs its matching PyTrain dependency automatically. The two variants
 provide the same Python modules and commands; install only one variant and its
-matching core in an environment. The first no-GPIO package release is being finalized.
+matching core in an environment.
 
 For a Raspberry Pi, create and activate an environment, then install:
 
@@ -93,8 +93,6 @@ PyTrain when the declared dependency requires it. OS upgrade behavior is unchang
 
 ## Development and release
 
-For Qt background and the GUI architecture, see [For Developers](doc/INSTALLATION.md#for-developers).
-
 For a source installation, follow the [GitHub checkout procedure](doc/INSTALLATION.md#install-from-github).
 Install `tests/requirements.txt` in the development environment to run the checks.
 Source launches use the Python scripts in `cli/` from the checkout root; package
@@ -135,3 +133,17 @@ publication, stable GUI releases dispatch the Flatpak rebuild. Hardware acceptan
 Controller input, profiles, help labels, mappings, and their unit tests live here
 under pytrain_ui.controls and tests/controls. scripts/deckinfo.py diagnoses SDL
 controller events using the installed package. The Tk Steam Deck UI is retired.
+
+## For Developers
+
+Start with the [PyCab and PyControls architecture guide](doc/pycab-qt/QT_ARCHITECTURE.md)
+for package boundaries, entry points, Qt's event loop, threads, shared interface
+components, and testing. PyCab uses Python/PySide6 controllers and Qt Quick
+interfaces written in QML, backed by the PyTrain runtime.
+
+Qt is a framework for graphical applications across desktop and embedded
+platforms. The [official Qt introduction](https://doc.qt.io/qt-6/qt-intro.html)
+explains its concepts and tools; [Qt for Python](https://doc.qt.io/qtforpython-6/)
+describes PySide6, the Python bindings for Qt 6. The
+[installation guide's developer appendix](doc/INSTALLATION.md#for-developers)
+connects these technologies to this project.

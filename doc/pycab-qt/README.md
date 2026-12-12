@@ -28,6 +28,7 @@ The screenshots render the current Qt interface with sample records and no train
 14. [Manage PyTrain](#manage-pytrain)
 15. [LCS Device Manager](#lcs-device-manager)
 16. [Steam Deck](#steam-deck)
+17. [For Developers](#for-developers)
 
 ## Start PyCab
 
@@ -601,3 +602,17 @@ will describe its released installer when available.
 Software screenshots and native Qt tests do not verify physical touch precision,
 haptic strength, SteamOS-reserved controls, or Gamescope behavior. See the
 [controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md) for physical checks.
+
+## For Developers
+
+The [PyCab and PyControls architecture guide](QT_ARCHITECTURE.md) explains the
+GUI's package boundaries, entry points, event loop, threads, state updates,
+shared components, and tests. PyCab combines Python/PySide6 controllers with Qt
+Quick interfaces written in QML and uses PyTrain for railroad state and transport.
+
+For background, read the [official introduction to Qt](https://doc.qt.io/qt-6/qt-intro.html),
+the framework used to build the graphical interface across desktop and embedded
+platforms. [Qt for Python](https://doc.qt.io/qtforpython-6/) describes PySide6,
+the Python bindings for Qt 6. The
+[installation guide's developer appendix](../INSTALLATION.md#for-developers)
+provides the same starting references alongside the source-installation steps.
