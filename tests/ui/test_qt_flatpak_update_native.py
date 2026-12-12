@@ -17,7 +17,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.utils.flatpak_updates import FlatpakUpdate
@@ -54,7 +54,14 @@ panel = component.createWithInitialProperties({"admin": admin, "cab": cab,
 assert panel is not None, [error.toString() for error in component.errors()]
 window = QQuickWindow()
 window.resize(1280, 800)
+# The window owns its scene. Destroy it before the QML engine so native
+# scene-graph cleanup cannot visit an already deleted standalone panel.
+panel.setParent(window.contentItem())
 panel.setParentItem(window.contentItem())
+retired = []
+panel.destroyed.connect(lambda: retired.append("panel"))
+window.destroyed.connect(lambda: retired.append("window"))
+assert panel.parent() is window.contentItem()
 panel.setWidth(1280)
 panel.setHeight(800)
 painted = []
@@ -96,10 +103,12 @@ else:
 panel.setVisible(False)
 window.close()
 admin.close()
-delete(panel)
+delete(window)
+assert sorted(retired) == ["panel", "window"]
+assert not isValid(panel) and not isValid(window)
+assert isValid(component) and isValid(engine)
 delete(component)
 delete(engine)
-delete(window)
 """
 
 
