@@ -703,8 +703,8 @@ def _catalog_router(focused_gui: SimpleNamespace) -> DeckInputRouter:
 
 def _coupler_profile() -> ControlProfile:
     """L1 and R1 as the bundled profile binds them: the rear coupler on L1, the front on R1."""
-    # L1/R1 carry the couplers, as in the bundled profile. R1 doubles as the
-    # catalog-jump modifier while the catalog is open.
+    # L1/R1 carry the couplers and double as the
+    # catalog-jump modifiers while the catalog is open.
     return _profile(
         buttons={
             "4": {"action": "rear_coupler", "target": "focused"},
@@ -747,14 +747,14 @@ def test_r1_opens_no_coupler_while_the_catalog_is_open() -> None:
     assert focused_gui.command_calls == []
 
 
-def test_l1_still_opens_its_coupler_while_the_catalog_is_open() -> None:
+def test_l1_opens_no_coupler_while_the_catalog_is_open() -> None:
     focused_gui = _catalog_gui(allow_jump=False)
     router = _catalog_router(focused_gui)
 
-    # Only the modifier button changes meaning; L1 keeps its coupler throughout.
+    # Both shoulders are modifiers while browsing, so L1 must not uncouple.
     router.handle(DeckAction("rear_coupler", "focused", 1.0, "pressed", button=4))
 
-    assert focused_gui.command_calls == [PANEL_COMMANDS["rear_coupler"]]
+    assert focused_gui.command_calls == []
 
 
 def test_shoulder_buttons_open_couplers_when_catalog_closed() -> None:
@@ -822,11 +822,10 @@ def test_jump_modifier_still_boosts_when_catalog_closed() -> None:
 
 
 def test_bundled_profile_binds_the_catalog_jump_modifier() -> None:
-    # The modifier is keyed by action, so it follows whichever button carries the front
-    # coupler -- button 5 (R1) in the bundled profile.
+    # Modifiers follow both coupler actions: buttons 4 and 5 in the bundled profile.
     profile = ControlProfile.load(DEFAULT_PROFILE, fallback=False)
 
-    assert profile.catalog_jump_modifier_buttons == frozenset({5})
+    assert profile.catalog_jump_modifier_buttons == frozenset({4, 5})
     assert CATALOG_JUMP_MODIFIER in PANEL_COMMANDS
 
 
@@ -932,11 +931,12 @@ def test_paddle_commands_resolve_for_both_engine_generations() -> None:
         assert TMCC2EngineCommandEnum.by_name(command) is not None, command
 
 
-def test_provider_flags_jump_modifier_while_r1_held() -> None:
+@pytest.mark.parametrize(("button", "action"), [(4, "rear_coupler"), (5, "front_coupler")])
+def test_provider_flags_jump_modifier_while_either_shoulder_is_held(button, action) -> None:
     pygame = SimpleNamespace(JOYAXISMOTION=1, JOYBUTTONDOWN=2, JOYBUTTONUP=3, JOYHATMOTION=6, JOYDEVICEADDED=4)
     pygame.event = SimpleNamespace(
         get=lambda: [
-            SimpleNamespace(type=2, button=5),
+            SimpleNamespace(type=2, button=button),
             SimpleNamespace(type=6, value=(0, 1)),
             SimpleNamespace(type=6, value=(0, 0)),
             SimpleNamespace(type=6, value=(0, -1)),
@@ -946,21 +946,22 @@ def test_provider_flags_jump_modifier_while_r1_held() -> None:
 
     actions = provider.poll()
 
-    # Both D-pad presses made while R1 is held carry the flag; the release does not.
+    # Both D-pad presses made while either shoulder is held carry the flag; the release does not.
     assert [(a.name, a.phase, a.jump_modifier) for a in actions] == [
-        ("front_coupler", "pressed", False),
+        (action, "pressed", False),
         (DPAD_UP, "pressed", True),
         (DPAD_UP, "released", False),
         (DPAD_DOWN, "pressed", True),
     ]
 
 
-def test_provider_does_not_flag_jump_modifier_once_r1_released() -> None:
+@pytest.mark.parametrize("button", [4, 5])
+def test_provider_does_not_flag_jump_modifier_once_shoulder_is_released(button) -> None:
     pygame = SimpleNamespace(JOYAXISMOTION=1, JOYBUTTONDOWN=2, JOYBUTTONUP=3, JOYHATMOTION=6, JOYDEVICEADDED=4)
     pygame.event = SimpleNamespace(
         get=lambda: [
-            SimpleNamespace(type=2, button=5),
-            SimpleNamespace(type=3, button=5),
+            SimpleNamespace(type=2, button=button),
+            SimpleNamespace(type=3, button=button),
             SimpleNamespace(type=6, value=(0, 1)),
         ]
     )
@@ -971,7 +972,7 @@ def test_provider_does_not_flag_jump_modifier_once_r1_released() -> None:
     assert [(a.name, a.phase, a.jump_modifier) for a in actions if a.name == DPAD_UP] == [(DPAD_UP, "pressed", False)]
 
 
-def test_provider_does_not_flag_jump_modifier_for_l1() -> None:
+def test_provider_flags_jump_modifier_for_l1() -> None:
     pygame = SimpleNamespace(JOYAXISMOTION=1, JOYBUTTONDOWN=2, JOYBUTTONUP=3, JOYHATMOTION=6, JOYDEVICEADDED=4)
     pygame.event = SimpleNamespace(
         get=lambda: [
@@ -983,10 +984,10 @@ def test_provider_does_not_flag_jump_modifier_for_l1() -> None:
 
     actions = provider.poll()
 
-    # Only the front coupler's button is the modifier; L1 is not.
+    # L1 is a modifier too; its normal command is suppressed by the roster router.
     assert [(a.name, a.phase, a.jump_modifier) for a in actions] == [
         ("rear_coupler", "pressed", False),
-        (DPAD_UP, "pressed", False),
+        (DPAD_UP, "pressed", True),
     ]
 
 
@@ -1970,9 +1971,9 @@ def test_provider_holding_a_startup_button_into_a_chord_still_suppresses_it() ->
 
     assert provider.poll() == []
     events[:] = [SimpleNamespace(type=2, button=4)]
-    chorded = provider.poll()
+    chord_actions = provider.poll()
 
-    assert [(a.name, a.phase) for a in chorded] == [("halt", "pressed")], "the chord fired and nothing else"
+    assert [(a.name, a.phase) for a in chord_actions] == [("halt", "pressed")], "the chord fired and nothing else"
 
 
 def test_provider_suppresses_startup_when_halt_chord_fires() -> None:
@@ -3262,7 +3263,7 @@ def test_touch_release_stops_router_repeat() -> None:
 
 
 def test_provider_without_touchpad_support_processes_joystick_only() -> None:
-    # A pygame build lacking the CONTROLLERTOUCHPAD* constants (and thus the
+    # A pygame build lacking controller touchpad constants (and thus the
     # touchpad horn) still handles the joystick controls without error.
     pygame = SimpleNamespace(
         JOYAXISMOTION=1,
@@ -3376,6 +3377,8 @@ def test_remove_device_resets_touch_finger_state() -> None:
 # ---------------------------------------------------------------------------
 
 
+# Pad keyword names are generated from the side by native report fixtures.
+# noinspection SpellCheckingInspection
 def _deck_state_report(*, lpad: tuple[int, int] | None = None, rpad: tuple[int, int] | None = None) -> bytes:
     # Build a 64-byte Deck "state" input report with the given pad coordinates.
     # A pad with coordinates is marked touched via its bit in the touch byte.
@@ -6462,3 +6465,24 @@ def test_the_catalog_opened_over_a_panel_is_scrolled_by_the_next_press() -> None
 
     assert focused.scroll_calls == [-1]
     assert focused.momentary_calls == [True, False], "and the output was not energized again"
+
+
+@pytest.mark.parametrize("button", [4, 5])
+@pytest.mark.parametrize(("direction", "to_first"), [(1, True), (-1, False)])
+def test_either_shoulder_and_dpad_jump_without_uncoupling_or_selecting(button, direction, to_first):
+    pygame = SimpleNamespace(JOYAXISMOTION=1, JOYBUTTONDOWN=2, JOYBUTTONUP=3, JOYHATMOTION=6, JOYDEVICEADDED=4)
+    pygame.event = SimpleNamespace(
+        get=lambda: [
+            SimpleNamespace(type=2, button=button),
+            SimpleNamespace(type=6, value=(0, direction)),
+        ]
+    )
+    profile = _coupler_profile()
+    provider = SteamDeckInputProvider(profile, pygame_module=pygame)
+    gui = _catalog_gui()
+    router = DeckInputRouter(profile, left=lambda: gui, right=lambda: gui, focused=lambda: gui, global_actions={})
+    for action in provider.poll():
+        router.handle(action)
+    assert gui.scroll_end_calls == [to_first]
+    assert gui.scroll_calls == []
+    assert gui.command_calls == []

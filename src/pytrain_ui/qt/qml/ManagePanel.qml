@@ -398,7 +398,7 @@ Rectangle {
                     columnSpacing: root.buttonColumnGap
                     AdminButton { text: "Restart"; command: "RESTART" }
                     AdminButton { text: "Reboot"; command: "REBOOT" }
-                    AdminButton { text: "Update PyCab"; command: "UPDATE" }
+                    AdminButton { text: root.admin.updateLabel; command: "UPDATE" }
                     AdminButton { text: "Upgrade Pi OS"; command: "UPGRADE" }
                     AdminButton { text: "Quit"; command: "QUIT" }
                     AdminButton { text: "Shutdown"; command: "SHUTDOWN" }

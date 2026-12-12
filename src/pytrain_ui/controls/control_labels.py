@@ -435,7 +435,7 @@ FIXED_DPAD_ENTRIES: tuple[ControlEntry, ...] = (
 
 FIXED_CATALOG_ENTRIES: tuple[ControlEntry, ...] = (
     ControlEntry("Up / Down", "Scroll entries", ""),
-    ControlEntry("R1 + Up / Down", "Jump to first / last", ""),
+    ControlEntry("L1 or R1 + Up / Down", "Jump to first / last", ""),
     ControlEntry("Right or A", "Select entry", ""),
     # X as well as D-pad left: the catalog is one of the pane's popups, so the router's
     # close-popup button dismisses it too. Stated here rather than left to the popup

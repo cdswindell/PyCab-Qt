@@ -29,7 +29,7 @@ DEFAULT_UI_BINDINGS: dict[str, dict[str, tuple[str, ...]]] = {
         "next": ("dpad:down",),
         "select": ("button:0", "dpad:right"),
         "back": ("dpad:left",),
-        "jump_modifier": ("action:front_coupler",),
+        "jump_modifier": ("action:rear_coupler", "action:front_coupler"),
     },
     "switch_catalog": {
         "out": ("button:2", "dpad:left"),

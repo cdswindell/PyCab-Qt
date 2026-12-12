@@ -218,7 +218,7 @@ Use two different selected rows so misrouting is obvious.
 | --- | --- | --- |
 | R01 | D-pad Up/Down, tap | Move the focused roster highlight by one row; bright blue border follows the row and remains visible. No layout command just from navigation. |
 | R02 | Hold D-pad Up/Down, then release | After 0.5 seconds, repeat selection movement about every 0.2 seconds; stop on release. Clamp at the first/last entry. |
-| R03 | Hold R1, press D-pad Up / Down | Jump to first / last entry without confirming it. R1 does not uncouple anything in a roster. |
+| R03 | Hold L1 or R1, press D-pad Up / Down | Jump to first / last entry without confirming it. Neither shoulder uncouples anything in a roster. |
 | R04 | Left/right vertical stick | Navigate that stick's own roster, independent of focus; larger deflection scrolls faster. Horizontal/diagonal motion must not change locomotive direction. |
 | R05 | Left/right trackpad vertical stroke | Navigate that pad's own roster; no horn. Lift and repeat strokes, including reversal. |
 | R06 | A or D-pad Right | Engine/Train opens the highlighted cab. Ordinary Accessory opens its controls; BPC2/ASC2 sends On. Switch sends Thru; Route aligns. Operating roster actions leave the roster visible. |

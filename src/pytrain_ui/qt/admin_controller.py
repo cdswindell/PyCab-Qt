@@ -1,5 +1,6 @@
 """Connect the Qt management panel to the PyTrain runtime."""
 
+from functools import partial
 from ipaddress import ip_address
 from socket import AF_INET
 from threading import Thread
@@ -21,6 +22,7 @@ from pytrain.utils.update_policy import self_update_disabled
 
 
 from ..updates import check_gui_update
+from .background_tasks import BackgroundTasks
 from .network_monitor import NetworkMonitor
 from .snapshot_loader import SnapshotLoader
 from .state_change_bridge import QtStateChangeBridge
@@ -53,8 +55,11 @@ class AdminController(QObject):
         self._status = ""
         self._update_status = "This device: update not checked"
         self._next_update_check = 0.0
-        self._update_loader = SnapshotLoader(check_gui_update, self)
-        self._update_loader.ready.connect(self._apply_update_status)
+        self._update_visible = False
+        self._update_pending = False
+        self._flatpak_update_available = False
+        self._update_tasks = BackgroundTasks(self)
+        self._update_check = partial(check_flatpak_update, self._flatpak_tag) if self._flatpak_tag else check_gui_update
         self.finished.connect(self._finish)
         self.refresh()
 
@@ -65,16 +70,23 @@ class AdminController(QObject):
     @Slot(bool)
     def setNetworkVisible(self, visible: bool) -> None:
         self._network.set_active(self, visible)
-        if visible and not self._closed and monotonic() >= self._next_update_check:
-            self._next_update_check = monotonic() + 300
-            self._update_status = "This device: checking for PyCab updates…"
-            self.changed.emit()
-            self._update_loader.refresh()
+        self._update_visible = visible
+        self._check_updates()
+
+    def _check_updates(self) -> None:
+        if self._closed or not self._update_visible or self._update_pending or monotonic() < self._next_update_check:
+            return
+        self._next_update_check = monotonic() + 300
+        self._update_pending = True
+        self._flatpak_update_available = False
+        self._update_status = "This device: checking for PyCab updates…"
+        self.changed.emit()
+        self._update_tasks.submit(self._update_check, self._apply_update_status)
 
     def close(self) -> None:
         self._closed = True
         self._loader.close()
-        self._update_loader.close()
+        self._update_tasks.close()
         if self._owns_state_bridge:
             self._state_bridge.close()
         else:
@@ -91,11 +103,28 @@ class AdminController(QObject):
     def updateStatus(self) -> str:
         return self._update_status
 
-    @Slot(object)
-    def _apply_update_status(self, status: str) -> None:
-        if not self._closed:
-            self._update_status = status
-            self.changed.emit()
+    @Property(str, constant=True)
+    def updateLabel(self) -> str:
+        return "Update Available" if self._flatpak_tag else "Update PyCab"
+
+    @Slot(object, object)
+    def _apply_update_status(self, result, error) -> None:
+        if self._closed:
+            return
+        self._update_pending = False
+        if error is not None:
+            self._flatpak_update_available = False
+            self._update_status = "This device: unable to check for PyCab updates"
+            self._next_update_check = monotonic() + 30
+        elif self._flatpak_tag:
+            self._flatpak_update_available = bool(result.available)
+            if self._flatpak_update_available:
+                self._update_status = f"This device: Flatpak update available — {result.available_tag}"
+            else:
+                self._update_status = f"This device: PyCab is current ({self._flatpak_tag})"
+        else:
+            self._update_status = str(result)
+        self.changed.emit()
 
     @Property(str, constant=True)
     def version(self) -> str:
@@ -182,6 +211,7 @@ class AdminController(QObject):
     @Slot()
     def refresh(self) -> None:
         self._loader.refresh()
+        self._check_updates()
 
     @Slot(bool)
     def setLogging(self, enabled: bool) -> None:
@@ -209,7 +239,9 @@ class AdminController(QObject):
         if name == "UPGRADE":
             return not self._deck and not self._updates_disabled and (self._pi or all_nodes)
         if name == "UPDATE":
-            return bool(self._flatpak_tag) or not self._updates_disabled
+            if self._flatpak_tag:
+                return all_nodes or self._flatpak_update_available
+            return not self._updates_disabled
         return name in {"RESTART", "REBOOT", "SHUTDOWN", "QUIT"}
 
     @Slot(str, bool)

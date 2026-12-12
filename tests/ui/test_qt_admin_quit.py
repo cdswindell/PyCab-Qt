@@ -147,37 +147,31 @@ def test_availability_check_is_background_cached_and_does_not_disable_updates(mo
     monkeypatch.setattr(module, "installed_flatpak_tag", lambda: None)
     monkeypatch.setattr(module, "self_update_disabled", lambda: False)
     monkeypatch.setattr(module, "is_linux", lambda: False)
-    work = []
-    real_loader = module.SnapshotLoader
-
-    def loader(read, parent, **options):
-        return real_loader(read, parent, submit=work.append, **options)
-
+    pending = []
+    tasks = Mock()
+    tasks.submit.side_effect = lambda operation, deliver: pending.append((operation, deliver))
+    monkeypatch.setattr(module, "BackgroundTasks", Mock(return_value=tasks))
+    monkeypatch.setattr(module, "SnapshotLoader", Mock())
     check = Mock(return_value="This device: PyCab is current")
-    monkeypatch.setattr(module, "SnapshotLoader", loader)
     monkeypatch.setattr(module, "check_gui_update", check)
     controller = module.AdminController(Mock())
     try:
         controller.setNetworkVisible(True)
         assert "checking" in controller.updateStatus
         check.assert_not_called()
-        for _ in range(20):
-            if len(work) == 2:
-                break
-            QTest.qWait(10)
-        assert len(work) == 2
-        for task in work:
-            task()
+        assert len(pending) == 1
+        work, completed = pending.pop()
+        completed(work(), None)
         app.processEvents()
         assert controller.updateStatus == "This device: PyCab is current"
         assert controller.canRun("UPDATE", False) and controller.canRun("UPDATE", True)
         controller.setNetworkVisible(False)
         controller.setNetworkVisible(True)
-        QTest.qWait(50)
+        app.processEvents()
         check.assert_called_once_with()
         controller.close()
         controller.setNetworkVisible(True)
-        QTest.qWait(50)
+        app.processEvents()
         check.assert_called_once_with()
     finally:
         controller.close()

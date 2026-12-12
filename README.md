@@ -82,9 +82,16 @@ and Debugging settings.
 **Update PyCab** displays a background availability check labeled **This device**.
 The check uses the source checkout's configured upstream, the installed package
 variant on PyPI, or the Flatpak host release. Results are cached for five minutes
-and refreshed when the management panel is opened again. Offline checks report
-that availability is unknown. This local indication never disables the update
-button or claims that other nodes are current.
+and refreshed while the management panel is visible. Offline checks report that
+availability is unknown. Native source/package installations keep their update
+button available regardless of this local indication.
+
+Inside Flatpak, the button reads **Update Available**. With **Local** scope it is
+enabled only after GitHub reports a newer complete Flatpak release; checking,
+current, and unavailable states leave it disabled. **All** scope remains available
+because this device cannot determine whether other nodes need updates. Flatpak
+updates request a verified installation through the host launcher, then relaunch
+PyCab; they do not run pip inside the sandbox.
 
 Source updates pull the PyCab checkout with `--ff-only`, then install its matching
 `requirements.txt` or `requirements-nogpio.txt` using the running Python interpreter.

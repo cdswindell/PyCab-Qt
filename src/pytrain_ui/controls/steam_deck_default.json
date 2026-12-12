@@ -252,6 +252,7 @@
         "dpad:left"
       ],
       "jump_modifier": [
+        "action:rear_coupler",
         "action:front_coupler"
       ]
     },
