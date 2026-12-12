@@ -1,6 +1,8 @@
 """Sustained feedback makes progress without putting capture or waits on Qt."""
 
 from dataclasses import replace
+import json
+import sys
 from threading import Event, Thread, get_ident
 from time import perf_counter, sleep
 from types import SimpleNamespace
@@ -23,6 +25,7 @@ from tests.ui.test_qt_deck import DECK_CHILD
 from tests.ui.native_deck_support import run_native_program
 from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.test_qt_record_transactions import records as records
+from tests.ui.populated_response_scenario import POPULATED_RESPONSE_CHILD
 
 
 def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_flight(records):
@@ -232,10 +235,10 @@ def factory(argv):
                     clicked=True
                 sleep(.001)
             assert clicked and len(values)>=3, ("Feedback must advance during continuous updates",values)
-            print("Load diagnostic",timings,"max_gap",max(gaps),"largest_gap",largest_gap,flush=True)
-            assert max(gaps)<.25, ("Input event loop stalled under populated feedback",max(gaps))
+            print("Legacy composite diagnostic",timings,"max_composite_iteration",max(gaps),"largest_iteration",largest_gap,flush=True)
+            assert max(gaps)<.25, ("Legacy composite driver iteration exceeded its reference budget; this is not a freeze measurement",max(gaps))
             print("Populated Deck: speed_values=",len(values),
-                  "maximum_event_gap_ms=",round(max(gaps)*1000,2),flush=True)
+                  "legacy_composite_iteration_ms=",round(max(gaps)*1000,2),flush=True)
             assert not stop.is_set()
             window.close()
         except BaseException:
@@ -256,13 +259,40 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 @pytest.mark.qt_performance
-def test_populated_deck_keeps_feedback_input_painting_and_close_responsive():
+def test_legacy_populated_deck_composite_iteration_diagnostic():
     # Personal preferences and preceding scenarios must not change the benchmark.
     result = run_native_program(LIVE_LOAD_CHILD, timeout=25)
+    if result.stderr:
+        print("Legacy composite child stderr:\n" + result.stderr, file=sys.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to refresh GUI snapshot"):
         assert error not in result.stderr, result.stderr
     print(result.stdout.strip())
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_populated_deck_reports_qualified_input_response_and_independent_heartbeat():
+    result = run_native_program(POPULATED_RESPONSE_CHILD, timeout=25)
+    if result.stderr:
+        print("Qualified response child stderr:\n" + result.stderr, file=sys.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to refresh GUI snapshot"):
+        assert error not in result.stderr, result.stderr
+    measurements = [
+        line.removeprefix("RESPONSE_DIAGNOSTIC ")
+        for line in result.stdout.splitlines()
+        if line.startswith("RESPONSE_DIAGNOSTIC ")
+    ]
+    assert len(measurements) == 1
+    report = json.loads(measurements[0])
+    assert set(report["responses"]) == {"route", "bell_press", "bell_release"}
+    assert report["cold_route_visit"]
+    for response in report["responses"].values():
+        assert response["state_ack_ms"] is not None
+        assert response["state_ack_ms"] <= response["target_ready_ms"] <= response["qualified_frame_ms"]
+    assert report["heartbeat"]["samples"] > 0
+    print(measurements[0])
 
 
 def test_live_engine_delta_captures_only_affected_records_and_preserves_discovery(records, monkeypatch):
