@@ -1,16 +1,18 @@
 """Train Link tiles follow consist flags and completed state notifications."""
 
+import gc
 import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.components import ConsistComponent
@@ -40,8 +42,27 @@ class TrainCab(QObject):
 
 
 @pytest.fixture
-def linked_train(monkeypatch):
+def train_cab():
+    app = QCoreApplication.instance() or QCoreApplication([])
     cab = TrainCab()
+    # Failed cleanup tracebacks can form cycles. Keep their Qt graph owned by the
+    # GUI until explicit teardown, even if a retirement worker triggers Python GC.
+    cab.setParent(app)
+    destroyed_threads = []
+    gui_thread = get_ident()
+    cab.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+    try:
+        yield cab
+    finally:
+        if not destroyed_threads:
+            cab.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert destroyed_threads == [gui_thread]
+
+
+@pytest.fixture
+def linked_train(monkeypatch, train_cab):
+    cab = train_cab
     train = SimpleNamespace(
         is_deleted=False,
         consist_components=[ConsistComponent(1, 1), ConsistComponent(12, 10), ConsistComponent(3233, 11)],
@@ -59,9 +80,11 @@ def linked_train(monkeypatch):
         return states.get((scope, address))
 
     monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
-    links = TrainLinkController(cab)
-    yield cab, links, train, car, other, states
-    links.close()
+    links = TrainLinkController(cab, parent=cab)
+    try:
+        yield cab, links, train, car, other, states
+    finally:
+        links.close()
 
 
 def test_only_train_link_flags_determine_car_membership_in_consist_order(linked_train):
@@ -230,8 +253,8 @@ def test_missing_or_deleted_train_notifies_roster_once_and_recovers(linked_train
 
 
 @pytest.fixture
-def active_selection(monkeypatch):
-    cab = TrainCab()
+def active_selection(monkeypatch, train_cab):
+    cab = train_cab
     cab.scope = "ENGINE"
     cab.tmccId = 1
     cab.selectAddress = Mock(return_value=True)
@@ -255,10 +278,14 @@ def active_selection(monkeypatch):
     monkeypatch.setattr(ComponentStateStore, "get", lambda: store)
     monkeypatch.setattr(ComponentStateStore, "get_state", lambda scope, address, **_: states.get((scope, address)))
     monkeypatch.setattr("pytrain_ui.qt.selection_controller.CommandDispatcher.is_built", lambda: False)
-    monkeypatch.setattr("pytrain_ui.qt.selection_controller.StateWatcher", lambda *_: Mock())
-    selection = SelectedEngineController(cab)
-    yield cab, selection, train, states
-    selection.close()
+    monkeypatch.setattr(
+        "pytrain_ui.qt.selection_controller.StateWatcher", lambda *_: SimpleNamespace(shutdown=lambda: None)
+    )
+    selection = SelectedEngineController(cab, parent=cab)
+    try:
+        yield cab, selection, train, states
+    finally:
+        selection.close()
 
 
 def test_active_train_hides_consist_members_but_dismissal_restores_engine_tiles(active_selection):
@@ -987,3 +1014,37 @@ def test_train_scope_excludes_current_train_and_keeps_previous_trains_in_activit
     assert selection.selectTrain(20)
     assert [row["tmccId"] for row in selection.activeTrains] == [53]
     assert all(row["scope"] == "TRAIN" for row in selection.activeTrains)
+
+
+def test_train_fixture_owns_failed_cleanup_cycles_until_gui_teardown(linked_train, monkeypatch):
+    cab, links, _, _, _, _ = linked_train
+    assert isinstance(cab.parent(), QCoreApplication)
+    assert links.parent() is cab
+    destroyed_threads = []
+
+    class CarCab(QObject):
+        def __init__(self, _scope, address, parent, **_kwargs):
+            super().__init__(parent)
+            self.tmccId = address
+            self.close = Mock(side_effect=[RuntimeError("Cleanup failed"), None])
+
+    monkeypatch.setattr("pytrain_ui.qt.cab_controller.CabController", CarCab)
+    assert links.select(12)
+    selected = links.selectedCab
+    selected.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+    links.clearSelection()
+    links.close()
+    assert selected.close.call_count == 2
+    del selected
+
+    # Mock's saved exception retains the failed cleanup frame and its controller.
+    # A background allocation can collect that cycle while the GUI connects signals.
+    worker = Thread(target=gc.collect, daemon=True)
+    worker.start()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert destroyed_threads == []
+    gui_thread = get_ident()
+    cab.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert destroyed_threads == [gui_thread]
