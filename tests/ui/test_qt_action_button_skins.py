@@ -14,6 +14,18 @@ import pytest
 ACTION_SKINS_CHILD = r'''
 import json
 import sys
+import faulthandler
+from time import monotonic as diagnostic_clock
+
+diagnostic_started = diagnostic_clock()
+
+def phase(name, *details):
+    print("NATIVE_PHASE", round(diagnostic_clock() - diagnostic_started, 3), name, *details,
+          file=sys.stderr, flush=True)
+
+faulthandler.enable()
+faulthandler.dump_traceback_later(15, repeat=True)
+phase("child-enter")
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt, QUrl, Slot
@@ -23,6 +35,7 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 
+phase("qt-imports-complete")
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 app.styleHints().setMousePressAndHoldInterval(120)
@@ -98,12 +111,15 @@ ApplicationWindow {
 }
 """
 component = QQmlComponent(engine)
+phase('qml-load-enter')
 component.setData(source.encode(), QUrl.fromLocalFile(str(Path(sys.argv[1]) / "ActionSkinProbe.qml")))
 assert component.status() == QQmlComponent.Ready, [error.toString() for error in component.errors()]
+phase('root-create-enter')
 window = component.create()
 assert isinstance(window, QQuickWindow)
 window.setWidth(width)
 window.setHeight(height)
+phase('initial-paint-wait')
 QTest.qWait(80)
 device = QTest.createTouchDevice(QInputDevice.DeviceType.TouchScreen)
 
@@ -155,7 +171,9 @@ def expression_center(expression):
 
 names = ("state", "speed", "info", "dialog", "bell", "tmcc", "search")
 expected_fonts = (24, 22, 20, 24, 24, 28, 22)
+phase('button-checks-enter')
 for name, font_size in zip(names, expected_fonts):
+    phase("button", name)
     control = window.findChild(QObject, name)
     assert control is not None
     assert control.width() == 240 and control.height() == 72
@@ -222,6 +240,7 @@ assert window.property("actions") == before_actions + 1
 assert feedback.calls == before_feedback, "Keyboard activation must not request pointer feedback"
 
 # A drag that scrolls a command panel must not deliver the covered action.
+phase('scroll-checks-enter')
 scroll_control = window.findChild(QObject, "scrollAction")
 scroller = window.findChild(QObject, "scroller")
 position = center(scroll_control)
@@ -236,6 +255,7 @@ assert window.property("scrollActions") == 0
 
 # Real popup actions wait for release, deliver one request, and never fall through.
 window.setProperty("underlyingClicks", 0)
+phase('popup-checks-enter')
 for editor, opening in (
     ("stateEditor", "stateEditor.openFor('Brake',true,4,'ENGINE 31',5)"),
     ("speedEditor", "speedEditor.openFor(10,199,'ENGINE 31')"),
@@ -254,6 +274,7 @@ for editor, opening in (
     assert window.property("underlyingClicks") == 0
 
 # Backspace holds clear their text once, preserve field focus, and suppress a release edit.
+phase('hold-checks-enter')
 for editor, opening, initial in (
     ("addressEditor", "addressEditor.openFor('42')", "42"),
     ("searchEditor", "searchEditor.openWithText('Freight')", "Freight"),
@@ -277,8 +298,11 @@ for editor, opening, initial in (
         QTest.qWait(20)
 
 assert window.property("underlyingClicks") == 0
+phase('window-close-enter')
 window.close()
+phase("window-close-return")
 print("ACTION_SKINS_OK", profile)
+phase("python-tail")
 '''
 
 
@@ -289,13 +313,35 @@ print("ACTION_SKINS_OK", profile)
 def test_action_skins_preserve_native_input_and_request_feedback(profile: str) -> None:
     qml_directory = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    result = subprocess.run(
-        [sys.executable, "-c", ACTION_SKINS_CHILD, str(qml_directory), profile],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", ACTION_SKINS_CHILD, str(qml_directory), profile],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        diagnostic = error.stderr or b""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors="replace")
+        pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ACTION_SKINS_OK " + profile in result.stdout
+
+
+def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
+    def expired(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("native child", 20, output=b"last phase", stderr=b"native stack")
+
+    monkeypatch.setattr("subprocess.run", expired)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        test_action_skins_preserve_native_input_and_request_feedback("pi")
+    message = str(failure.value)
+    assert "watchdog expired after 20s" in message
+    assert "last phase" in message
+    assert "native stack" in message
