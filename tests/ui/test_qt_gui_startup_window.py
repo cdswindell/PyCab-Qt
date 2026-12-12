@@ -396,7 +396,12 @@ def factory(argv):
             phase("gui-close-return")
 
     QTimer.singleShot(400, check)
-    QTimer.singleShot(15000, app.quit)
+    def quit_timer():
+        phase("startup-quit-timer-fired")
+        app.quit()
+
+    phase("startup-timers-scheduled", 400, 15000)
+    QTimer.singleShot(15000, quit_timer)
     return app
 
 
