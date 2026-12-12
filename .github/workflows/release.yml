@@ -8,6 +8,11 @@ on:
         description: Existing release tag to verify, build, and publish
         type: string
         required: true
+      package:
+        description: Package to publish; select one for initial project creation
+        type: choice
+        options: [both, pycab-qt, pycab-qt-nogpio]
+        default: both
 permissions:
   contents: read
 jobs:
@@ -55,6 +60,7 @@ jobs:
             dist-nogpio/
   publish:
     name: Publish pycab-qt
+    if: github.event_name == 'push' || inputs.package != 'pycab-qt-nogpio'
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
@@ -70,9 +76,10 @@ jobs:
           packages-dir: artifacts/dist/
   publish-nogpio:
     name: Publish pycab-qt-nogpio
+    if: github.event_name == 'push' || inputs.package != 'pycab-qt'
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi-nogpio
+    environment: pypi
     permissions:
       id-token: write
     steps:
