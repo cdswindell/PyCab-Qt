@@ -21,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 linux-tools-common linux-tools-generic
           sudo sysctl kernel.perf_event_paranoid=-1
-          candidate=$(find /usr/lib/linux-tools -type f -name perf | head -1)
+          candidate=$(command -v perf)
           test -n "$candidate"
           echo "PERF_EXECUTABLE=$candidate" >> "$GITHUB_ENV"
           "$candidate" --version
@@ -57,7 +57,7 @@ jobs:
           echo "PROFILE_EXIT=$code" >> "$GITHUB_ENV"
           test -s native-input-profile/perf.data
       - name: Report only the GUI thread inside the measured input window
-        if: always()
+        if: always() && env.PROFILE_EXIT != ''
         run: |
           python - <<'PY'
           from pathlib import Path
