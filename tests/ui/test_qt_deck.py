@@ -572,14 +572,18 @@ def factory(argv):
             assert scope_events[-1] == ("SWITCH", False), "Deck scope switches on release without a tap-window delay"
             QTest.qWait(430)
             assert len(scope_events) == 1, "The tap timer must not repeat navigation"
-            engine_key = visual_named(left, "scopeButton-ENGINE")
+            # Establish the roster before the timed gesture. First-navigation latency
+            # has its own unchanged benchmark; it must not consume the double-tap window.
+            deck.left.evaluate('window.changeScope("ENGINE", false); window.changeScope("ENGINE", false)')
+            from tests.ui.native_deck_support import wait_for_native_target
+            engine_key, _ = wait_for_native_target(window, lambda: visual_named(left, "scopeButton-ENGINE"))
             first = engine_key.mapToScene(QPointF(10, engine_key.height() / 2)).toPoint()
             second = engine_key.mapToScene(QPointF(engine_key.width() - 10, engine_key.height() / 2)).toPoint()
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, first)
-            QTest.qWait(20)
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, second)
-            QTest.qWait(30)
-            assert scope_events[-1] == ("ENGINE", True)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, first, delay=0)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, second, delay=0)
+            assert scope_events[-2:] == [("ENGINE", False), ("ENGINE", True)]
+            wait_until(lambda: left.findChild(QObject, "engineTmccKeypad").property("visible"),
+                       "A physical double tap must open the Engine keypad in the full Deck")
             deck.left.evaluate('engineCatalog.cancelTransientPanels()')
             QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, first)
             QTest.qWait(650)
@@ -2250,12 +2254,12 @@ def factory(argv):
                         if use_touch:
                             QTest.touchEvent(window, touch).press(0, point, window).commit()
                         else:
-                            QTest.mousePress(window, Qt.LeftButton, pos=point)
+                            QTest.mousePress(window, Qt.LeftButton, pos=point, delay=0)
                     def release(point):
                         if use_touch:
                             QTest.touchEvent(window, touch).release(0, point, window).commit()
                         else:
-                            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                            QTest.mouseRelease(window, Qt.LeftButton, pos=point, delay=0)
                     for scope in ("SWITCH", "ROUTE"):
                         key = visual_named(pane.workspace, "scopeButton-" + scope)
                         point = key.mapToScene(key.boundingRect().center()).toPoint()
@@ -2269,15 +2273,21 @@ def factory(argv):
                         assert events[-1] == (scope, False)
                     QTest.qWait(430)
                     assert len(events) == 2, "The double-tap timer must not repeat a completed scope switch"
-                    key = visual_named(pane.workspace, "scopeButton-ENGINE")
+                    # Prepare the existing roster outside the timed gesture, then retain
+                    # real mouse/touch delivery through the full application's keypad consumer.
+                    pane.evaluate('window.changeScope("ENGINE", false); window.changeScope("ENGINE", false)')
+                    from tests.ui.native_deck_support import wait_for_native_target
+                    key, _ = wait_for_native_target(
+                        window, lambda: visual_named(pane.workspace, "scopeButton-ENGINE"))
                     first = key.mapToScene(QPointF(10, key.height() / 2)).toPoint()
                     second = key.mapToScene(QPointF(key.width() - 10, key.height() / 2)).toPoint()
                     press(first)
                     release(first)
-                    QTest.qWait(20)
                     press(second)
                     release(second)
                     assert events[-2:] == [("ENGINE", False), ("ENGINE", True)]
+                    wait_until(lambda: pane.workspace.findChild(QObject, "engineTmccKeypad").property("visible"),
+                               "A double tap must reach the Engine keypad consumer")
                     pane.evaluate('engineCatalog.cancelTransientPanels()')
                     press(first)
                     QTest.qWait(650)
