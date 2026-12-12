@@ -472,6 +472,6 @@ def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
     source = WINDOW_CHECK.replace("QTimer.singleShot(400, check)", "QTimer.singleShot(0, app.quit)")
     assert source != WINDOW_CHECK
     result = run_native_program(source, arguments=("cab",), timeout=20)
-    assert result.returncode != 0, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
     assert "Startup native checks did not complete" in result.stderr, result.stdout + result.stderr
     assert "STARTUP_GUI_OK" not in result.stdout
