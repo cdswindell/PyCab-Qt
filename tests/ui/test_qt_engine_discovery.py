@@ -27,6 +27,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
 from pytrain_ui.qt.state_info_controller import StateInfoController
 from tests.ui.native_pointer_trace import NativePointerTrace
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
 
 store = ComponentStateStore.build()
 mode = sys.argv[1]
@@ -90,28 +91,18 @@ def factory(argv):
                 assert not expression.hasError(), expression.error().toString()
                 return result[0]
 
-            def click(item):
+            def click(resolve_item):
+                item, point = wait_for_native_target(window, resolve_item)
                 pointer_trace.phase = "click:" + (item.objectName() or str(item.property("text")))
                 pointer_trace.record("click-begin", {
                     "selected": pointer_trace.describe_target(item),
                     "windows": pointer_trace.window_state(), "controls": pointer_trace.snapshot()})
-                wait_for(item.isVisible)
+                QTest.mouseMove(window, point)
+                # Hover can change delegates; reacquire the live target after its next layout/paint.
+                item, point = wait_for_native_target(window, resolve_item)
                 assert pointer_trace.target_window_matches(item), (
                     "Native pointer coordinates require the target item's scene window",
                     pointer_trace.describe_target(item), pointer_trace.window_state())
-                point = item.mapToScene(item.boundingRect().center()).toPoint()
-                QTest.mouseMove(window, point)
-                deadline = monotonic() + 2
-                stable_since = monotonic()
-                while monotonic() < deadline and monotonic() - stable_since < .08:
-                    QGuiApplication.processEvents()
-                    sleep(.002)
-                    current = item.mapToScene(item.boundingRect().center()).toPoint()
-                    if current != point:
-                        point = current
-                        QTest.mouseMove(window, point)
-                        stable_since = monotonic()
-                assert monotonic() - stable_since >= .08, "The discovery control did not settle"
                 clicked = QSignalSpy(item.clicked) if item.metaObject().indexOfSignal("clicked()") >= 0 else None
                 assert window.contentItem().contains(QPointF(point)), (item.objectName(), point, window.size())
                 pointer_trace.record("before-click", {
@@ -131,7 +122,7 @@ def factory(argv):
 
             def click_text(text):
                 wait_for(lambda: bool(text_buttons(text)))
-                click(text_buttons(text)[0])
+                click(lambda: next(iter(text_buttons(text)), None))
 
             def wait_for(predicate):
                 deadline = monotonic() + 2
@@ -149,11 +140,10 @@ def factory(argv):
                 "values": {key: settings.value(key) for key in settings.allKeys()}})
             BaseReq.process_sync_reqs.side_effect = pointer_trace.programming
             value('changeScope("ENGINE", true)')
-            QTest.qWait(40)
             click_text("8")
             keypad_closed = QSignalSpy(workspace.findChild(QObject, "engineTmccKeypad").closed)
-            click(next(item for item in descendants(window.contentItem())
-                       if item.isVisible() and item.objectName() == "tmccKeypadSetAddressButton"))
+            click(lambda: next((item for item in descendants(window.contentItem())
+                       if item.isVisible() and item.objectName() == "tmccKeypadSetAddressButton"), None))
             wait_for(lambda: keypad_closed.count() == 1)
             pointer_trace.record("keypad-closed", pointer_trace.window_state())
 
@@ -166,12 +156,7 @@ def factory(argv):
                 if mode == "edited":
                     assert controller.edit("name", "My Locomotive")
                 if mode == "editor_open":
-                    field=named("stateInfoIdentity-control")
-                    stable_until=monotonic()+.08
-                    while monotonic()<stable_until:
-                        QGuiApplication.processEvents()
-                        sleep(.002)
-                    click(field)
+                    click(lambda: named("stateInfoIdentity-control"))
                     wait_for(lambda: value("controllerInfo.controllerChoiceVisible"))
                 report(8, complete=False)
                 wait_for(lambda: any(field["key"] == "control" and field["value"] == 2
@@ -193,9 +178,8 @@ def factory(argv):
                     assert not BaseReq.process_sync_reqs.called, "Discovery must not program the engine before Close"
                     assert not controller.model.get("busy"), "Discovery must not program the draft engine"
                     # Info views share control names; target the active controller's view.
-                    click(next(item for item in descendants(value("controllerInfo"))
-                               if item.isVisible() and item.objectName() == "closeStateInfoButton"))
-                    QTest.qWait(20)
+                    click(lambda: next((item for item in descendants(value("controllerInfo"))
+                               if item.isVisible() and item.objectName() == "closeStateInfoButton"), None))
                     click_text("Discard")
                 elif mode == "editor_open":
                     wait_for(lambda: any(field["key"] == "number" and field["value"] == "0084"
@@ -237,8 +221,10 @@ def factory(argv):
         finally:
             app.exit(1 if failures else 0)
 
-    QTimer.singleShot(100, checks)
-    QTimer.singleShot(6000, app.quit)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((surface for surface in app.allWindows()
+                          if surface.property("workspace") is not None), None),
+                      on_failure=failures.append)
     return app
 
 
@@ -263,7 +249,7 @@ assert result == 0, result
 @pytest.mark.parametrize("mode", ["before_open", "after_open", "edited", "editor_open"])
 def test_set_address_handles_identity_discovery_without_reentrant_navigation(mode):
     # Keep saved preferences and concurrent native scenarios out of this fixture.
-    result = run_native_program(DISCOVERY_CHILD, arguments=(mode,), timeout=15)
+    result = run_native_program(DISCOVERY_CHILD, arguments=(mode,), timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ENGINE_DISCOVERY_OK" in result.stdout
     assert "RangeError" not in result.stderr, result.stderr
