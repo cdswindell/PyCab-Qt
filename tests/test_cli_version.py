@@ -60,6 +60,28 @@ def test_live_checkout_version_takes_priority_over_stale_build_metadata(monkeypa
     assert calls == [{"root": str(tmp_path), "version_scheme": "only-version", "fallback_version": "0.1.0"}]
 
 
+def test_checkout_version_is_resolved_once_per_root_until_process_restart(monkeypatch, tmp_path):
+    calls = []
+
+    def live_version(**options):
+        calls.append(options["root"])
+        return "2.17.8+g1234567"
+
+    monkeypatch.setattr("setuptools_scm.get_version", live_version)
+    for name in ("first", "second"):
+        root = tmp_path / name
+        source_file = root / "src/pytrain_ui/version.py"
+        source_file.parent.mkdir(parents=True)
+        source_file.touch()
+        (root / ".git").touch()
+        (root / "pyproject.toml").touch()
+        monkeypatch.setattr(gui_version, "__file__", str(source_file))
+        for _ in range(5):
+            assert gui_version.get_version() == "2.17.8+g1234567"
+            assert gui_version.get_display_version() == "2.17.8+"
+    assert calls == [str(tmp_path / "first"), str(tmp_path / "second")]
+
+
 def test_installed_version_uses_imported_build_without_git_or_distribution_lookup(monkeypatch, tmp_path):
     monkeypatch.setattr(gui_version, "__file__", str(tmp_path / "pytrain_ui/version.py"))
     monkeypatch.setitem(sys.modules, "pytrain_ui._version", SimpleNamespace(version="2.17.6"))
