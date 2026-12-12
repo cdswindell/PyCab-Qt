@@ -1,0 +1,171 @@
+name: Linux Qt soak
+run-name: Linux Qt soak · ${{ inputs.campaign || 'manual' }} · ${{ inputs.iterations }} iterations
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Source revision to pin once for every iteration
+        type: string
+        default: master
+      iterations:
+        description: Independent full-suite iterations (1–100)
+        type: number
+        default: 100
+      seed_start:
+        description: First Python hash seed (incremented once per iteration)
+        type: number
+        default: 1
+      campaign:
+        description: Unique campaign label for monitoring this one run
+        type: string
+        default: manual
+permissions:
+  contents: read
+concurrency:
+  group: linux-qt-soak
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      source_sha: ${{ steps.pin.outputs.source_sha }}
+      harness_sha: ${{ steps.pin.outputs.harness_sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: soak-harness
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_ref }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: source/tests/requirements.txt
+      - name: Pin source and harness revisions
+        id: pin
+        run: |
+          echo "source_sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "harness_sha=$(git -C soak-harness rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Validate inputs and plan independent iterations
+        id: plan
+        env:
+          ITERATIONS: ${{ inputs.iterations }}
+          SEED_START: ${{ inputs.seed_start }}
+        run: |
+          matrix=$(python soak-harness/tests/soak/runner.py plan --iterations "$ITERATIONS" --seed-start "$SEED_START")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install -r source/tests/requirements.txt
+      - name: Build and install exactly one source wheel
+        working-directory: source
+        run: |
+          python scripts/build_nogpio.py --wheel
+          python -m pip install dist-nogpio/*.whl
+          python -m pip check
+      - name: Freeze shared inputs
+        env:
+          SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
+          HARNESS_SHA: ${{ steps.pin.outputs.harness_sha }}
+        run: |
+          mkdir soak-inputs
+          cp source/dist-nogpio/*.whl soak-inputs/
+          python soak-harness/tests/soak/runner.py lock --output soak-inputs --wheel soak-inputs/*.whl --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: soak-inputs
+          path: soak-inputs/
+          retention-days: 7
+          if-no-files-found: error
+  iteration:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.harness_sha }}
+          path: soak-harness
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: source/tests/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+      - uses: actions/download-artifact@v7
+        with:
+          name: soak-inputs
+          path: soak-inputs
+      - name: Verify shared input provenance
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
+        run: python soak-harness/tests/soak/runner.py check-inputs --directory soak-inputs --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
+      - name: Install frozen dependencies and wheel
+        run: |
+          python -m pip install -r soak-inputs/requirements-soak.txt
+          python -m pip install --no-deps soak-inputs/*.whl
+          python -m pip check
+      - name: Run units, functional GUI, and isolated latency
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
+          ITERATION: ${{ matrix.iteration }}
+          HASH_SEED: ${{ matrix.seed }}
+        run: |
+          python soak-harness/tests/soak/runner.py run --repository source --output "soak-results/iteration-$ITERATION" --iteration "$ITERATION" --seed "$HASH_SEED" --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
+      - name: Retain reports even after failures
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: soak-iteration-${{ matrix.iteration }}
+          path: |
+            soak-results/**/iteration.json
+            soak-results/**/*.log
+            soak-results/**/*.xml
+          retention-days: 7
+          if-no-files-found: warn
+  summarize:
+    if: always() && needs.prepare.result == 'success'
+    needs: [prepare, iteration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.harness_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: soak-iteration-*
+          path: soak-reports
+      - name: Count every failure and missing iteration
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
+          ITERATIONS: ${{ inputs.iterations }}
+        run: python tests/soak/runner.py aggregate --directory soak-reports --output soak-summary --expected "$ITERATIONS" --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: soak-summary
+          path: soak-summary/
+          retention-days: 7
+          if-no-files-found: error
