@@ -48,6 +48,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
+          PYTHONPATH: .
         run: |
           set +e
           "$PERF_EXECUTABLE" record -e cpu-clock -F 999 -g --call-graph dwarf -o native-input-profile/perf.data -- python native-input-profile/scene.py > native-input-profile/scene.log 2>&1
