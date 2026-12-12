@@ -188,15 +188,15 @@ class ResponseScenario(QObject):
             if self.phase=="feedback":
                 self.phase="route"
                 self.metrics.begin(self.phase)
-                QTest.mouseClick(self.window,Qt.LeftButton,pos=self.route_point)
+                QTest.mouseClick(self.window,Qt.LeftButton,pos=self.route_point,delay=0)
             elif self.phase=="route" and self.metrics.complete("route"):
                 self.phase="bell_press"
                 self.metrics.begin(self.phase)
-                QTest.mousePress(self.window,Qt.LeftButton,pos=self.bell_point)
+                QTest.mousePress(self.window,Qt.LeftButton,pos=self.bell_point,delay=0)
             elif self.phase=="bell_press" and self.metrics.complete("bell_press"):
                 self.phase="bell_release"
                 self.metrics.begin(self.phase)
-                QTest.mouseRelease(self.window,Qt.LeftButton,pos=self.bell_point)
+                QTest.mouseRelease(self.window,Qt.LeftButton,pos=self.bell_point,delay=0)
             elif self.phase=="bell_release" and self.metrics.complete("bell_release"):
                 self.phase="complete"
                 self.maybe_finish()
