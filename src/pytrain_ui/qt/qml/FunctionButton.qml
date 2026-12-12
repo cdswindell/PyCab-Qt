@@ -672,6 +672,9 @@ Control {
         repeat: true
         running: !root.interactionCanceled && root.visible && root.enabled && root.repeatWhileHeld && !root.deferForHold && pressGuard && pressGuard.committed && root.pressed
         onTriggered: {
+            // Count from this activation, not an overdue animation-clock deadline.
+            // Otherwise a busy frame can be followed by a rapid catch-up command.
+            restart()
             root.repeatTriggered = true
             root.clicked()
         }

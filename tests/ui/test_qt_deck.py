@@ -1834,12 +1834,14 @@ def factory(argv):
 
 # Deliberately hold a server acknowledgment while exercising real touchscreen controls.
 # noinspection SpellCheckingInspection
-RESPONSIVE_CHILD = (
+RESPONSIVE_SETUP = (
     DECK_SETUP
     + r"""
 from threading import Event
 from unittest.mock import PropertyMock
-from time import monotonic
+from time import monotonic, thread_time
+import json
+from tests.ui.native_deck_support import wait_for_native_target, when_native_ready
 from pytrain_ui.qt.command_sender import QueuedCommandSender
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum, TMCC1HaltCommandEnum
@@ -1862,14 +1864,19 @@ def factory(argv):
                 "Production Deck startup must always install queued delivery"
             )
             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-            QTest.qWait(80)
-            reset = pane.workspace.findChild(QObject, "cabResetButton")
+            reset, reset_point = wait_for_native_target(
+                window, lambda: pane.workspace.findChild(QObject, "cabResetButton"))
             assert reset.findChild(QObject, "cabButtonLabel") is None, "Reset must be a direct FunctionButton"
             assert reset.findChild(QObject, "functionButtonLabel") is not None
             stop = next(item for item in pane.workspace.findChildren(QObject, "allStopButton") if item.isVisible())
             reset_point = reset.mapToScene(reset.boundingRect().center()).toPoint()
             stop_point = stop.mapToScene(stop.boundingRect().center()).toPoint()
             touch = QTest.createTouchDevice()
+
+"""
+)
+
+RESPONSIVE_BLOCKING_CHECKS = r"""
             def slow_transport(request, *args, **kwargs):
                 delivered.append(request.command)
                 if request.command == TMCC1EngineCommandEnum.RESET:
@@ -1913,9 +1920,21 @@ def factory(argv):
                 wait_until(bell.is_set, "A deliberate new command must work after Halt")
                 assert delivered == [TMCC1EngineCommandEnum.RESET, TMCC1HaltCommandEnum.HALT,
                                      TMCC1EngineCommandEnum.RING_BELL]
+"""
+
+RESET_CADENCE_CHECKS = r"""
             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
             QTest.qWait(30)
-            click_times = []
+            click_times, admission_clock, admission_cpu, delivery_clock = [], [], [], []
+            # Observe the actual queue boundary separately from GUI activation and transport.
+            # noinspection PyProtectedMember
+            queue = sender._normal
+            original_put = queue.put
+            def record_admission(item, *args, **kwargs):
+                if item is not None:
+                    admission_clock.append(monotonic())
+                    admission_cpu.append(thread_time())
+                return original_put(item, *args, **kwargs)
             reset.clicked.connect(lambda: click_times.append(monotonic()))
             assert reset.property("repeatWhileHeld") and reset.property("repeatInterval") == 100
             decorator = reset.findChild(QObject, "functionButtonGestureDecorator")
@@ -1924,18 +1943,23 @@ def factory(argv):
                        for child in decorator.children() if hasattr(child, "isVisible"))
             sent = []
             def capture_reset(request, **_kwargs):
+                delivery_clock.append(monotonic())
                 sent.append(request.command)
-            with patch.object(CommandReq, "send", capture_reset):
+            with (patch.object(CommandReq, "send", capture_reset),
+                  patch.object(queue, "put", side_effect=record_admission)):
                 for engine_commands in (TMCC1EngineCommandEnum, TMCC2EngineCommandEnum):
                     with patch("pytrain_ui.adapters.commands.PyTrainCabCommandAdapter._enum_type",
                                new_callable=PropertyMock, return_value=engine_commands):
                         for profile in ("pi", "pycab", "deck"):
                             pane.workspace.setProperty("previewProfile", profile)
                             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-                            QTest.qWait(30)
-                            reset_point = reset.mapToScene(reset.boundingRect().center()).toPoint()
+                            reset, reset_point = wait_for_native_target(
+                                window, lambda: pane.workspace.findChild(QObject, "cabResetButton"))
                             for use_touch in (False, True):
                                 click_times.clear()
+                                admission_clock.clear()
+                                admission_cpu.clear()
+                                delivery_clock.clear()
                                 sent.clear()
                                 if use_touch:
                                     QTest.touchEvent(window, touch).press(0, reset_point, window).commit()
@@ -1949,7 +1973,6 @@ def factory(argv):
                                     QTest.mouseRelease(window, Qt.LeftButton, pos=reset_point)
                                 assert 3 <= len(click_times) <= 4, (profile, use_touch, click_times)
                                 intervals = [later - earlier for earlier, later in zip(click_times, click_times[1:])]
-                                assert all(0.07 <= interval <= 0.16 for interval in intervals), intervals
                                 released_count = len(click_times)
                                 assert not reset.property("visualPressed")
                                 QTest.qWait(150)
@@ -1960,6 +1983,22 @@ def factory(argv):
                                 assert sent == [engine_commands.RESET] + [engine_commands.RESET_ONLY] * (
                                     released_count - 1
                                 ), sent
+                                assert len(admission_clock) == released_count
+                                milliseconds = lambda values: [(later-earlier)*1000
+                                    for earlier,later in zip(values,values[1:])]
+                                diagnostic = {
+                                    "profile":profile, "touch":use_touch, "commands":engine_commands.__name__,
+                                    "activation_ms":milliseconds(click_times),
+                                    "admission_ms":milliseconds(admission_clock),
+                                    "transport_ms":milliseconds(delivery_clock),
+                                    "gui_cpu_ms":milliseconds(admission_cpu),
+                                }
+                                print("RESET_CADENCE " + json.dumps(diagnostic), flush=True)
+                                assert all(0.07 <= interval <= 0.16 for interval in intervals), diagnostic
+"""
+
+RESPONSIVE_FINISH = (
+    r"""
         except BaseException:
             traceback.print_exc()
             failures.append(True)
@@ -1968,12 +2007,17 @@ def factory(argv):
             if sender is not None:
                 sender.close()
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("leftPane") is not None), None),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
 )
 
+RESPONSIVE_CHILD = RESPONSIVE_SETUP + RESPONSIVE_BLOCKING_CHECKS + RESPONSIVE_FINISH
+REPEAT_CADENCE_CHILD = RESPONSIVE_SETUP + RESET_CADENCE_CHECKS + RESPONSIVE_FINISH
 
 # Exercise actual provider button edges through routing and the real three-second guard.
 # noinspection SpellCheckingInspection
@@ -2480,3 +2524,13 @@ def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mo
     result = run_native_program(TCP_FEEDBACK_CHILD, arguments=(mode,), timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_reset_repeat_cadence_preserves_the_declared_interval():
+    result = run_native_program(REPEAT_CADENCE_CHILD, timeout=30)
+    print(result.stdout, end="")
+    assert result.returncode == 0, result.stdout + result.stderr
+    for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
+        assert error not in result.stderr, result.stderr
