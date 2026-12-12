@@ -1,8 +1,8 @@
 # PyCab Qt User Manual
 
-PyCab is the touchscreen cab for operating a Lionel layout through PyTrain. This guide covers the Engine, Train, Switch, Accessory, and Route views and their shared tools on Raspberry Pi and Steam Deck. Updated December 9, 2026.
+PyCab is the touchscreen cab for operating a Lionel layout through PyTrain. This guide covers the Engine, Train, Switch, Accessory, and Route views and their shared tools on Raspberry Pi and Steam Deck. Updated December 11, 2026.
 
-Developer references: [Qt architecture](QT_ARCHITECTURE.md), [PyControls guide](../qt-layout-controller.md), [migration handoff](MIGRATION_HANDOFF.md), and [documentation cleanup review](DOCUMENTATION_CLEANUP_REVIEW.md).
+For installation and Pi automatic startup, see the [installation and launcher guide](../INSTALLATION.md). The [PyControls guide](../qt-layout-controller.md) covers the separate layout interface.
 
 The screenshots render the current Qt interface with sample records and no train-command delivery. Pi images use the **720 × 1280** portrait layout. Deck images show the complete **1280 × 800** landscape window with two independent panes. These are software captures, so fonts and touch behavior can differ from the physical displays. See the [screenshot reference](SCREENSHOTS.md) for capture scope and validation limits.
 
@@ -31,42 +31,59 @@ The screenshots render the current Qt interface with sample records and no train
 
 ## Start PyCab
 
-From your PyLegacy checkout, activate your Python environment and install the Qt extra. Launch in client mode if PyTrain is already running on another machine.
+Install a Python package in a virtual environment (preferred), or clone
+[`cdswindell/PyCab-Qt`](https://github.com/cdswindell/PyCab-Qt) and install its
+requirements. The [installation guide](../INSTALLATION.md) gives the complete
+steps for both methods and explains `make_pycab` and Raspberry Pi desktop autostart.
+
+With the package's environment activated, run from your chosen application directory:
 
 ```sh
-python -m pip install -e '.[qt-gui]'
-pycab -qt -client
+pycab-qt -client
 ```
 
-PyCab starts fullscreen on a detected Raspberry Pi or an installation configured for Steam Deck. Use **Manage PyTrain → Quit** to exit from the touchscreen. The desktop app also supports the normal window close action. Steam Deck source/Conda installations can launch with `pycab-qt -client -deck`; use the same Python environment in which PyTrain and the Qt extra are installed.
+From the root of a source checkout with its environment activated, use:
+
+```sh
+python cli/pycab-qt.py -client
+```
+
+Both start a client and discover a PyTrain server. Use `-server IP` to specify
+that server, or `-base [IP]` to run as the server connected to a Base 3. A normal
+Qt launch does not need a `buttons.py` file. PyCab starts fullscreen on a detected
+Raspberry Pi; display dimensions are automatic. macOS uses its default window
+size. Use **Manage PyTrain → Quit** or the desktop window close action to exit.
 
 | Startup option | What it does |
 | --- | --- |
-| `-qt` | Launches the Qt version of PyCab explicitly. The launcher also defaults to Qt when PySide6 is installed. |
-| `-legacy` | Opens the older GuiZero cab. `PYTRAIN_LEGACY_GUI=1` also selects it when neither launcher flag is specified. |
-| `-h`, `--help` | Shows the Qt command-line options and exits. |
-| `tmcc_id` | Optional starting TMCC ID. The parser default is 1. PyCab can also restore the last engine or open the roster. |
-| `-train` | Requests train scope at startup. Opens Train scope. |
-| `-client` | Runs as a client and discovers a PyTrain server when no address is given. |
-| `-server SERVER` | Specifies the PyTrain server address for client mode. |
-| `-base [BASE]` | Connects to a Base 3 at the supplied IP address. Supply `-base` by itself to discover the Base 3 on the local network. |
-| `-port PORT` | Sets the serial device. The default is `/dev/ttyUSB0`. |
-| `-baudrate RATE` | Sets serial baud rate. Supported values are 9600, 19200, 38400, 57600, and 115200. The default is 9600. |
-| `-echo` | Prints received TMCC and PDI commands in the terminal. |
-| `-row-height SIZE` | Sets the initial Acc, Switch, Route, and LCS module row size to `small` or `large`. Omit it to use the saved local preference. |
-| `-deck` | Opens the two-pane Qt Steam Deck host explicitly. `PYTRAIN_PLATFORM=steamdeck` also selects this host. |
-| `-width`, `-height` | Set the Deck host dimensions; defaults are 1280 × 800. |
-| `-controller-profile` | Loads a Steam Deck controller profile JSON file. |
+| `-help` | Shows command-line options and exits. |
+| `-scope route/accessory/switch/engine/train` | Chooses the single Cab's initial scope. |
+| `-startup remember/roster/target` | Restores the chosen scope's last Engine/Train, opens the roster, or uses a specified ID. |
+| `tmcc_id` | Positional ID for a specified Engine/Train target, such as `41 -scope train -startup target`. |
+| `-client` | Discovers a PyTrain server; also the default without server-mode arguments. |
+| `-server IP` | Specifies the remote PyTrain server while remaining a client. |
+| `-base [IP]` | Runs as a server connected to Base 3; omit the IP for Base 3 discovery. |
+| `-ser2` | Connects directly to LCS SER2 in server mode. |
+| `-port PORT`, `-baudrate RATE` | Selects the serial device and rate; defaults are `/dev/ttyUSB0` and 9600. |
+| `-echo`, `-debug` | Enables received-command echo or debug logging. |
+| `-row-height small/large` | Selects roster/LCS row size; omit to use the saved preference. |
+| `-width WIDTH`, `-height HEIGHT` | Overrides automatic display sizing. |
+| `-windowed` | Keeps the interface windowed. |
+| `-deck` | Opens the two-pane Steam Deck host. |
+| `-controller-profile FILE` | Loads a controller profile JSON file. |
+
+Package examples:
 
 ```sh
-pycab -qt -client -server 192.168.1.20 -echo
-pycab -qt -base
-pycab -qt -base 192.168.1.30
-pycab -qt -client -row-height large
-pycab -qt -h
+pycab-qt -server 192.168.1.20 -echo
+pycab-qt -base
+pycab-qt -base 192.168.1.30
+pycab-qt 41 -scope train -startup target
+pycab-qt -scope engine -startup remember -row-height small
 ```
 
-If the shell reports that `pycab` was not found, activate the same environment you used to install the Qt extra.
+For source use, replace `pycab-qt` with `python cli/pycab-qt.py`. If an installed
+command is not found, activate the environment in which you installed the package.
 
 ## Navigate the Cab
 
@@ -570,10 +587,17 @@ Swipe vertically or use either joystick up/down to scroll. Either joystick left/
 
 <img src="screens/deck-help-route-picker.png" width="900" alt="Help opened from Add to Route, showing A/Right Add, Y Clear, and B Back to cancel without applying">
 
-Both Qt and the legacy Deck frontend use the same JSON profile format. Copy [steam_deck_default.json](../../src/pytrain/gui/controller/steam_deck_default.json), customize the copy, and launch with `-controller-profile /path/to/my-deck.json`. Restart to load it. Operating commands, axes, touchpads, chords, context-specific actions, and `ui` navigation roles are configurable; there is no graphical binding editor. The guide is generated from the resolved profile, including custom assignments. [BUTTON_INPUT.md](BUTTON_INPUT.md) describes the format and input behavior in more detail.
+Copy [steam_deck_default.json](../../src/pytrain_ui/controls/steam_deck_default.json), customize the copy, and launch with `-controller-profile /path/to/my-deck.json`. Restart to load it. Operating commands, axes, touchpads, chords, context-specific actions, and `ui` navigation roles are configurable; there is no graphical binding editor. The guide is generated from the resolved profile, including custom assignments. [BUTTON_INPUT.md](BUTTON_INPUT.md) describes the format and input behavior in more detail.
 
 ### Installation and device checks
 
-Use the source/Conda launch command above, or launch an installed package with `PYTRAIN_PLATFORM=steamdeck` or `-deck`. An external Flatpak must include the Qt extra/platform plugins and preserve controller/device access; this checkout does not contain its manifest. Software screenshots and native Qt tests do not verify physical touch precision, haptic strength, SteamOS-reserved controls, Gamescope behavior, or the installed package. See the [controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md) for physical checks and the [handoff](STEAM_DECK_HANDOFF.md) for implementation history.
+For direct Python use, the package command is `pycab-qt -client -deck`; from a
+source checkout, use `python cli/pycab-qt.py -client -deck`. Controller/device
+access is required. Steam Deck Flatpak installation is maintained in
+[PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak); the Qt distribution
+path is being finalized. The [installation guide](../INSTALLATION.md#steam-deck-and-flatpak)
+will describe its released installer when available.
 
-The legacy frontend remains available with `-legacy` or `PYTRAIN_LEGACY_GUI=1`.
+Software screenshots and native Qt tests do not verify physical touch precision,
+haptic strength, SteamOS-reserved controls, or Gamescope behavior. See the
+[controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md) for physical checks.

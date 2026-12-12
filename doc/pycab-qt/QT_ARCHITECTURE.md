@@ -1,6 +1,6 @@
 # Qt architecture: PyCab and PyControls
 
-Implementation reference for users and developers. Reviewed December 10, 2026, against `qt-ui-rearchitecture` at `84ea00804`. This describes the running design; repository extraction and future packaging are covered separately in [MIGRATION_HANDOFF.md](MIGRATION_HANDOFF.md).
+Implementation reference for PyCab-Qt developers. The architectural review dates from December 10, 2026; installation, entry-point, and package-boundary references were updated December 11. For end-user setup, see the [installation and launcher guide](../INSTALLATION.md).
 
 ## 1. What was redesigned
 
@@ -51,7 +51,7 @@ flowchart TB
 | PyTrain adapters | [`adapters`](../../src/pytrain_ui/adapters) | Translate live state into presentation values and semantic operations into protocol requests. |
 | Qt application and controllers | [`qt`](../../src/pytrain_ui/qt) | Application composition, QObject interfaces, asynchronous work, navigation adapters, and lifecycle ownership. |
 | Qt views and controls | [`qt/qml`](../../src/pytrain_ui/qt/qml) | Hosts, workspaces, rosters, editors, operating panels, keys, sliders, and feedback. |
-| Existing PyTrain core | [`src/pytrain`](../../src/pytrain) | Runtime startup/shutdown, component state, discovery, subscriptions, protocol encoding, communication, and Base 3 database handling. |
+| PyTrain core dependency | [`pytrain` in PyLegacy](https://github.com/cdswindell/PyLegacy/tree/master/src/pytrain) | Runtime startup/shutdown, component state, discovery, subscriptions, protocol encoding, communication, and Base 3 database handling. |
 
 PyCab-Qt owns the pytrain_ui namespace and controller input. Core registry and domain models are imported from pytrain.accessories and pytrain.controls. Shared images/fonts are resolved through pytrain.resources; no Tk application or GUI-class linkage is needed to build the Qt GUI.
 
@@ -61,11 +61,17 @@ The installed entry points are declared in [`pyproject.toml`](../../pyproject.to
 
 | Entry | Behavior |
 | --- | --- |
-| `pycab` | Uses [`launcher.py`](../../src/pytrain_ui/launcher.py) to prefer Qt when PySide6 is available; preserves explicit legacy selection. |
-| `pycab-qt` | Enters [`qt/pycab.py`](../../src/pytrain_ui/qt/pycab.py) directly. |
-| `pycab-legacy` | Enters the retained GuiZero/Tk cab. |
-| `pycontrols` / `pycontrols-qt` | Enters [`qt/pycontrols.py`](../../src/pytrain_ui/qt/pycontrols.py), which supplies layout-host defaults to the common Qt launcher. |
-| `QtCabGui` / `QtControlsGui` | Python interfaces for starting a GUI from an existing PyTrain buttons file. |
+| `pycab-qt` | Enters [`qt/pycab.py`](../../src/pytrain_ui/qt/pycab.py) for the cab. |
+| `pycontrols` | Enters [`qt/pycontrols.py`](../../src/pytrain_ui/qt/pycontrols.py) for layout controls. |
+| `pyroutes-qt` | Enters [`qt/routes.py`](../../src/pytrain_ui/qt/routes.py) for the Routes roster and Route Builder. |
+| `lcs-qt` | Enters [`qt/lcs.py`](../../src/pytrain_ui/qt/lcs.py) for LCS configuration and My Modules. |
+| `make_pycab` | Enters [`qt/configure.py`](../../src/pytrain_ui/qt/configure.py) for GUI or command-line launcher setup. |
+
+GitHub installations use the corresponding Python files in [`cli/`](../../cli)
+from the checkout root. Package installations use the installed commands above.
+The Tk `pycab`, `pyroutes`, `lcs`, and `pylcs` commands remain in PyTrain; this
+repository supplies the Qt applications. `QtCabGui` and `QtControlsGui` are Python
+interfaces for attaching one GUI to an existing PyTrain buttons-file runtime.
 
 The standalone launcher uses PyTrain's existing `CommandBase` lifecycle, waits for initial synchronization, and then starts the requested Qt host. On exit it shuts down its PyTrain runtime and, when requested, lets that runtime perform its pending Admin lifecycle action.
 
@@ -102,7 +108,7 @@ The catalog contains reusable presentation data. Each workspace owns its search,
 The state-update path separates **invalidation**, **capture**, and **presentation**:
 
 1. PyTrain decodes command/PDI traffic and updates component state.
-2. The core [`StateChangeHub`](../../src/pytrain/db/state_changes.py) publishes scoped change identifiers.
+2. The core [`StateChangeHub`](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/db/state_changes.py) publishes scoped change identifiers.
 3. [`QtStateChangeBridge`](../../src/pytrain_ui/qt/state_change_bridge.py) waits on a subscription in a background thread and queues a wakeup to Qt. It coalesces identifiers until the GUI drains them.
 4. Controllers decide whether those identifiers affect their data and schedule capture.
 5. Snapshot workers read the required records, take needed state locks, and produce detached values.
@@ -245,7 +251,7 @@ The Qt LCS configurator is implemented. A graphical editor for the configured Op
 
 ## 15. Editing, drafts, and external conflicts
 
-[`StateInfoController`](../../src/pytrain_ui/qt/state_info_controller.py) provides fixed Info models and record actions; `OpsController` owns Switch identity editing and Route Builder drafts. Shared Core helpers such as [`route_draft.py`](../../src/pytrain/gui/controller/route_draft.py) provide route-element rules, instead of encoding a second route model in QML.
+[`StateInfoController`](../../src/pytrain_ui/qt/state_info_controller.py) provides fixed Info models and record actions; `OpsController` owns Switch identity editing and Route Builder drafts. Shared Core helpers such as [`route_draft.py`](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/controls/route_draft.py) provide route-element rules, instead of encoding a second route model in QML.
 
 [`EditBaseline`](../../src/pytrain_ui/qt/edit_baseline.py) captures the expected record identity and editable values. Snapshots compare subsequent external values with that baseline. Externally modified fields turn red, and conflicting Save/Clear operations are disabled. Reload replaces the draft; Keep Editing retains it without permitting an overwrite. A deleted/replaced record requires reopening. Ordinary speed, direction, smoke, and other operating feedback are excluded from editable-field conflicts. Routes additionally compare element identity/order and turnout orientation.
 
@@ -303,15 +309,25 @@ On Linux the Qt settings file is `~/.config/PyTrain/PyTrain.conf`; the current F
 
 Each Deck pane restores its own Engine, Train, and visible scope. Bluetooth identity supports engine renumbering. Missing targets open their roster rather than recreating a removed record. Explicit startup targets override restoration. Live speed updates do not repeatedly write session preferences.
 
-Momentum is not a Qt preference. For the Legacy Momentum editor, Base 3 `0x17` stores the adjustable Medium preset and `0x18` stores current momentum. Low/High update current alone; unchanged Medium copies the exact raw preset byte; changing the Medium level uses [`EngineData.set_momentum`](../../src/pytrain/db/comp_data.py) and its [`EngineState`](../../src/pytrain/db/engine_state.py) caller to prepare one two-byte write. Conversion remains in `comp_data.py`. The current 0–7/0–127 mapping was deliberately left unchanged after discussion. Obsolete local `medium_momentum` keys are ignored.
+Momentum is not a Qt preference. For the Legacy Momentum editor, Base 3 `0x17` stores the adjustable Medium preset and `0x18` stores current momentum. Low/High update current alone; unchanged Medium copies the exact raw preset byte; changing the Medium level uses [`EngineData.set_momentum`](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/db/comp_data.py) and its [`EngineState`](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/db/engine_state.py) caller to prepare one two-byte write. Conversion remains in `comp_data.py`. The current 0–7/0–127 mapping was deliberately left unchanged after discussion. Obsolete local `medium_momentum` keys are ignored.
 
 ## 19. Administration, Update, and deployment limits
 
 [`AdminController`](../../src/pytrain_ui/qt/admin_controller.py) presents versions, network status, database synchronization, logging/debugging, reload actions, and maintenance commands. Long actions and status capture do not own the GUI thread; Close can return while synchronization continues, and state notifications report progress.
 
-Admin delegates runtime lifecycle changes to PyTrain. The native source/package Update path has documented working-directory, failure-reporting, and relaunch problems; [UPDATE_EVALUATION.md](UPDATE_EVALUATION.md) is an evaluation, not a completed repair. The external Flatpak wrapper's update/restart mechanism is a separate deployment concern. Its planned package cutover belongs to the migration handoff, not this runtime architecture.
+Admin delegates runtime lifecycle changes to PyTrain. PyCab registers its own
+restart command and installation-specific updater with that runtime. Source
+updates pull the checkout and install the selected requirements file; package
+updates upgrade the installed PyCab variant. Restart preserves initial arguments
+and the current echo/debug choices. The [README maintenance section](../../README.md#maintenance)
+describes Local/All scope and the local update-availability indication.
 
-This branch still retains Tk/GuiZero and existing launch paths. Repository separation, non-GPIO packaging, the Operating Accessory Configurator, and remaining external train-consist discovery work must not be described as already implemented merely because Qt has interfaces for related operations.
+PyCab-Qt owns the Qt GUIs, controller input, and their tests. PyTrain supplies the
+core runtime through `pytrain-ogr` or `pytrain-ogr-nogpio` and retains its Tk
+interfaces. `make_pycab` configures direct Python launches and Linux desktop
+integration. Steam Deck Flatpak installation and its host update/restart contract
+are maintained in [PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak);
+the Qt distribution path is being finalized separately.
 
 ## 20. Testing and developer workflow
 
@@ -334,7 +350,7 @@ Use the smallest affected native scenarios while developing. Before check-in, ru
 ../bin/python -m ruff format --check .
 ```
 
-At the reviewed implementation baseline, 11,714 unit tests passed with 35 skips; all 12 affected native scenarios for the session/momentum revision passed. These figures identify that revision's evidence, not a promise that every physical-device scenario or future change is validated.
+Routine local tox and GitHub checks run unit tests on Python 3.11–3.14 and the representative native GUI smoke suite. Full native verification runs before releases or on demand. The [README](../../README.md#development-and-release) describes the current commands and worker policy; software checks do not replace physical-device acceptance.
 
 ### Adding or changing a feature
 
@@ -354,5 +370,4 @@ At the reviewed implementation baseline, 11,714 unit tests passed with 35 skips;
 - [GUI_THREAD_RISKS.md](GUI_THREAD_RISKS.md): completed isolation work and explicit G10/G11 acceptances.
 - [HAPTICS.md](HAPTICS.md): output backends, gain behavior, and diagnostics.
 - [STEAM_DECK_CONTROLLER_TEST_PLAN.md](STEAM_DECK_CONTROLLER_TEST_PLAN.md): hardware acceptance and binding coverage.
-- [MIGRATION_HANDOFF.md](MIGRATION_HANDOFF.md): source integration, package extraction, and Flatpak cutover.
 - [DOCUMENTATION_CLEANUP_REVIEW.md](DOCUMENTATION_CLEANUP_REVIEW.md): obsolete-document candidates and dependencies; no files were deleted by that review.

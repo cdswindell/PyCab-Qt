@@ -2,36 +2,42 @@
 
 `pycontrols` opens the live layout panels in one Qt application connected to the
 existing PyTrain runtime. The same panels support a single 5-inch Raspberry Pi
-screen, a resizable Mac window, or multiple independent panes. The legacy GUIs
-remain available.
+screen, a resizable Mac window, or multiple independent panes. It can also run from a custom PyTrain buttons file.
 
 ## Install and launch
 
-From a checkout of `qt-ui-rearchitecture`, install the updated executable:
+Follow the [installation and launcher guide](INSTALLATION.md). A Python package
+in a virtual environment is preferred; a GitHub source checkout is also supported.
+Run package commands from your chosen application directory, and source scripts
+from the checkout root, so runtime files stay in the expected location.
+
+For a package installation, activate its environment and start a client:
 
 ```sh
-python -m pip install -e '.[qt-gui]'
+pycontrols -client
 ```
 
-Connect to your PyTrain server, replacing `SERVER_IP` with its address:
+For a GitHub installation, activate its environment and use the Python launcher:
 
 ```sh
-pycontrols -server SERVER_IP
+python cli/pycontrols.py -client
 ```
 
-The default windowed preview is 800 × 480. Raspberry Pi hardware opens fullscreen
-using the display dimensions detected by Qt at runtime; omit `-width` and
-`-height` on the Pi. This also applies to `QtControlsGui` in a buttons file. To view and operate the live panels on a Mac:
+Both discover a PyTrain server. Use `-server SERVER_IP` to specify its address.
+Use `-base [IP]` for direct Base 3/server operation, and `-help` for all options.
+The default Mac preview is 800 × 480. Raspberry Pi hardware opens fullscreen
+using dimensions detected by Qt; omit `-width` and `-height` there. Optional
+overrides can be useful on a Mac:
 
 ```sh
 pycontrols -server SERVER_IP -windowed -width 1000 -height 650 -first-screen Routes
 ```
 
-The module entry point is also available without reinstalling console scripts:
-
-```sh
-python -m pytrain_ui.qt.pycontrols -server SERVER_IP -windowed
-```
+Replace `pycontrols` with `python cli/pycontrols.py` in these examples for a
+source installation. To create a manual launcher or Pi desktop autostart, open
+`make_pycab` (package) or `python cli/make_pycab.py` (source), choose **Layout
+controls**, select the **Startup** options, and press **Install launcher** as described in the
+[setup guide](INSTALLATION.md#configure-a-launcher-with-make_pycab).
 
 The dropdown lists panels alphabetically. Panel keys and display labels are
 matched without regard to case. `-first-screen` accepts a panel key or

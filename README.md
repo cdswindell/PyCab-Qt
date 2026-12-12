@@ -1,24 +1,46 @@
 # PyCab-Qt
 
-Qt cab and layout controls extracted from cdswindell/PyLegacy at
-`497bf9f9d9395e149d3588382d55a36a1ce617d1`. See [migration ledger](doc/migration/file-dispositions.json)
-and the [GUI manual](doc/pycab-qt/README.md). Source and assets retain their LGPL
-notices and documented provenance.
+Touchscreen Qt cab and layout controls for Lionel TMCC and Legacy trains, powered
+by PyTrain. Start with the [installation and launcher guide](doc/INSTALLATION.md),
+then see the [Cab user manual](doc/pycab-qt/README.md) or
+[PyControls guide](doc/qt-layout-controller.md).
 
 ## Installation
 
-Python 3.11–3.14 is the supported target. On a Raspberry Pi with GPIO, install
-`pycab-qt`, which requires `pytrain-ogr`. On a Steam Deck or another device without
-GPIO, install `pycab-qt-nogpio`, which requires `pytrain-ogr-nogpio`. Install only
-one GUI variant and one matching core variant per environment; they supply the
-same Python namespaces and executable names.
+The preferred installation is a **PyPI package in a Python virtual environment**.
+Python 3.11–3.14 is supported. Choose one package per environment:
 
-PyTrain 2.17.0 is the minimum supported core release. The Pi GUI requires
-`pytrain-ogr>=2.17.2,<=3`; the no-GPIO GUI requires `pytrain-ogr-nogpio>=2.17.2,<=3`.
-The GUI release version remains undecided; its 0.1.0 fallback is for development
-builds, and pushing this repository does not publish a GUI release. The initial
-push follows successful builds and availability of both core 2.17.0 packages.
+| Device | Package | PyTrain dependency |
+| --- | --- | --- |
+| Raspberry Pi with GPIO | `pycab-qt` | `pytrain-ogr` |
+| macOS or another device without GPIO | `pycab-qt-nogpio` | `pytrain-ogr-nogpio` |
 
+PyCab installs its matching PyTrain dependency automatically. The two variants
+provide the same Python modules and commands; install only one variant and its
+matching core in an environment. The first no-GPIO package release is being finalized.
+
+For a Raspberry Pi, create and activate an environment, then install:
+
+```sh
+python3 -m venv "$HOME/PyCabEnv"
+. "$HOME/PyCabEnv/bin/activate"
+python -m pip install pycab-qt
+mkdir -p "$HOME/PyCab"
+cd "$HOME/PyCab"
+pycab-qt -client
+```
+
+Keep using the chosen application directory for launches and configuration so
+PyTrain's cache, logs, and history stay together. The environment can live in that
+directory or elsewhere. For development or source customization, clone
+[`cdswindell/PyCab-Qt`](https://github.com/cdswindell/PyCab-Qt) and use the Python
+scripts in `cli/` from the checkout root; installing the PyCab package is unnecessary.
+The [installation guide](doc/INSTALLATION.md) gives both complete procedures and
+explains how to start the GUI automatically on a Pi.
+
+Steam Deck Flatpak installation is managed in
+[PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak). The Qt distribution
+path is being finalized; its installation instructions will be added here when ready.
 
 ## Launch
 
@@ -42,40 +64,12 @@ In a PyTrain buttons.py file, import `QtCabGui` from `pytrain_ui.qt.gui`, or
 the existing runtime. PyTrain runs its event loop on the main thread after the
 buttons script loads. Do not call a standalone CLI launcher from buttons.py.
 
-`make_pycab` opens the connection/layout and desktop/autostart configuration tool.
-Run it from the directory that should own the cache, logs, history, and other runtime
-files. This is the repository root for source use, or your chosen application directory
-for a PyPI installation. The virtual environment may live elsewhere. The tool captures
-the current directory and defaults to the Python interpreter running it.
-
-Choose **PyTrain Client** (optional server IP) or **PyTrain Server** (optional Base 3
-IP and LCS SER2 connection). Blank IP addresses select discovery. For Cab, select an
-initial scope: Route, Accessory, Switch, Engine, or Train. For Engine/Train, choose
-a startup behavior: **Remember last selection**, **Open roster**, or
-**Open a specified ID**. Engine and Train remember their last targets separately;
-remembering uses the selected scope. A missing or deleted target opens that scope's
-roster. Other scopes always open their roster. The generated command uses `-scope NAME`,
-`-startup remember|roster|target`, and a positional ID only for specified-ID startup.
-Cab and Layout controls use automatic display sizing, with optional width/height overrides.
-macOS retains its existing default sizes. Advanced options include a custom buttons.py,
-logging, environment overrides, and a Linux DISPLAY fallback that preserves existing
-X11/Wayland session settings.
-
-Preview or test the launch before installation. **Install launcher** writes `~/launch_pycab.bash` and
-`.pycab-launch.json` in the captured working directory. The same home-directory script
-runs manually or through optional Linux desktop-login autostart. Select that option
-on the **Startup** tab before pressing **Install launcher**; the result explicitly
-reports whether desktop autostart is enabled. It invokes the selected
-Python directly, without activation, and keeps output on stdout and stderr. Generated files receive dated backups. Removal preserves
-runtime data, custom Python files, and backups. Steam Deck installation is handled by
-PyCab-Flatpak, outside this tool.
-
-On Raspberry Pi, the configuration tool opens maximized with larger text, touch-sized
-controls, and scrollable forms. Tap an editable field to open a numeric keypad, IP
-keypad, or text keyboard. Done validates and applies the entry; Cancel preserves it.
-**Remove launcher** removes generated launcher integration while preserving runtime data.
-Ctrl+C closes it, including during an environment check,
-without saving a pending launcher or leaving the diagnostic process running.
+`make_pycab` opens the launcher configuration GUI. Run it from the application
+working directory, or run `python cli/make_pycab.py` from a source checkout.
+Choose the connection and interface, enable desktop autostart on the **Startup**
+tab if desired, then press **Install launcher**. See the
+[step-by-step setup guide](doc/INSTALLATION.md#configure-a-launcher-with-make_pycab)
+for all choices, command-line configuration, generated files, and Pi boot setup.
 
 ## Maintenance
 
@@ -99,51 +93,10 @@ PyTrain when the declared dependency requires it. OS upgrade behavior is unchang
 
 ## Development and release
 
-The source launchers do not require a PyCab package installation. From the
-checkout on macOS, Steam Deck, or another system without GPIO:
-
-```sh
-../bin/python -m pip install -r requirements-nogpio.txt -r tests/requirements.txt
-../bin/python cli/pycab-qt.py -client
-../bin/python cli/pycontrols.py -client
-../bin/python cli/pyroutes-qt.py -client
-../bin/python cli/lcs-qt.py -client
-../bin/python cli/make_pycab.py
-```
-
-On a Raspberry Pi with GPIO, use `requirements.txt` instead. Each requirements
-file includes its matching core package; install only one variant per environment.
-Both include `requirements-common.txt` for the shared Qt, controller, image, and
-packaging dependencies. Each variant adds exactly one core package; including one
-variant file from the other would install both core distributions.
-
-These Python entry points follow PyTrain's `cli/pytrain.py` form and use the
-interpreter you invoke. With your environment activated, `python cli/pycab-qt.py`
-and `python cli/pycontrols.py` also work. `python cli/make_pycab.py` opens the Qt
-configuration tool available as `make_pycab` in an installed package. Run these source
-launchers from the checkout root. They import through `src.pytrain_ui` without patching
-`sys.path` or requiring a PyCab package/editable installation. Direct script invocation
-restarts the same interpreter in module mode to establish the normal checkout import
-context; application arguments and exit status are preserved. You can also use
-`python -m cli.pycab-qt`, `python -m cli.pycontrols`, or `python -m cli.make_pycab`.
-
-The launcher configuration tool also supports terminal operation, without opening
-a GUI. It always uses the invoking Python interpreter and current working directory,
-even when reusing a saved launch profile. Run without arguments for the GUI, or use:
-
-```sh
-python cli/make_pycab.py -cli                 # Preview without writing files
-python cli/make_pycab.py -install -connection client
-python cli/make_pycab.py -install -connection server -address 192.168.1.100
-python cli/make_pycab.py -remove
-python cli/make_pycab.py -help
-```
-
-On Linux, add `-autostart` when installing to enable desktop startup. Other useful
-options include `-interface controls`, `-scope train -tmcc-id 41`, and `-defaults`
-to ignore saved choices. Installed packages provide the same options through
-`make_pycab` without the source-script prefix. Preview, install, and removal share
-the GUI's validation and generated files; runtime data is preserved on removal.
+For a source installation, follow the [GitHub checkout procedure](doc/INSTALLATION.md#install-from-github).
+Install `tests/requirements.txt` in the development environment to run the checks.
+Source launches use the Python scripts in `cli/` from the checkout root; package
+installations use the commands installed by `pyproject.toml`.
 
 CI builds and installs the no-GPIO GUI wheel against the released core dependency declared in `pyproject.toml`.
 `tox -p` and routine GitHub checks run the same selection: unit tests on Python
@@ -175,8 +128,7 @@ and double-tap timing checks and takes substantially longer than the smoke suite
 
 Version tags build both GUI distributions; publishing uses the protected `pypi`
 environment and PyPI trusted publishers for both project names. After successful
-publication, stable GUI releases dispatch the Flatpak rebuild. No release is
-published as part of extracting this source. Hardware acceptance remains required.
+publication, stable GUI releases dispatch the Flatpak rebuild. Hardware acceptance remains required for supported devices.
 
 Controller input, profiles, help labels, mappings, and their unit tests live here
 under pytrain_ui.controls and tests/controls. scripts/deckinfo.py diagnoses SDL
