@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.db.component_state import ComponentStateDict
@@ -50,10 +50,22 @@ def accessory(monkeypatch):
     monkeypatch.setitem(vars(module), "occupants_of", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(CommandDispatcher, "is_built", lambda: False)
     monkeypatch.setattr(PdiDispatcher, "is_built", lambda: False)
-    controller = AccessoryCatalogController()
-    yield controller, app, states
-    controller.close()
-    app.processEvents()
+    # A completed sender callback can retain the controller until its worker exits.
+    # Keep Qt ownership on the GUI thread while the nonblocking close finishes.
+    controller = AccessoryCatalogController(parent=app)
+    destroyed_threads = []
+    gui_thread = get_ident()
+    controller.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+    try:
+        yield controller, app, states
+    finally:
+        try:
+            controller.close()
+        finally:
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+            assert destroyed_threads == [gui_thread]
 
 
 @pytest.mark.parametrize(
