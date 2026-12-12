@@ -116,12 +116,13 @@ interpreters so a missing version cannot silently skip a required check. Initial
 longer than subsequent runs.
 
 `pytest` alone runs unit tests. `tox -e qt-smoke` runs just the routine GUI checks;
-`tox -e qt-gui` runs the complete native GUI suite with twelve workers.
-Use `tox -e qt-gui -- -n 4` to choose another worker count, or `-n 0` for a
-sequential run. GitHub runs functional GUI scenarios with four workers, then
-runs the latency measurement alone so other GUI processes cannot distort its
-250 ms event-loop limit. The complete selection is the same locally and on GitHub.
-Use `tox -e qt-gui -- -m qt_performance -n 0` for that isolated measurement locally.
+`tox -e qt-gui` runs native functional scenarios with twelve workers, then runs
+latency and repeat-cadence measurements sequentially. Use `tox -e qt-gui -- -n 4`
+to choose another functional worker count, or `-n 0` for a fully sequential run.
+Timing measurements always use no workers, including when a functional worker
+count is supplied. GitHub uses the same selections with four functional workers.
+The 250 ms latency budget and 70–160 ms repeat-cadence bounds remain unchanged.
+Use `tox -e qt-gui -- -m qt_performance` for isolated timing measurements locally.
 Release checks always require the complete suite. To request it on GitHub without publishing anything, run the **Qt package
 checks** workflow manually with **full_gui** enabled, or use
 `gh workflow run test.yml -f full_gui=true`. The optional **gui_filter** input
