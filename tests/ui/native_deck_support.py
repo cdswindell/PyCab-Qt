@@ -66,14 +66,19 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
     """Schedule checks after the real window is exposed and has painted.
 
     Each probe returns to Qt instead of nesting an event loop during application
-    construction. A test must not force-show a window that production left hidden.
+    construction. The unchanged readiness budget begins when the dispatcher
+    first probes, after synchronous application construction can finish. The
+    caller's process watchdog still bounds construction itself. A replacement
+    window does not reset that budget. Never force-show a production-hidden view.
     """
     from PySide6.QtCore import QTimer
     from shiboken6 import isValid
 
     timer = QTimer(app)
     timer.setInterval(10)
-    deadline = monotonic() + timeout
+    registered_at = monotonic()
+    started_at = None
+    deadline = None
     observed = [None]
     frames = [0]
     stopped = [False]
@@ -91,7 +96,17 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
             window.frameSwapped.disconnect(painted)
         timer.deleteLater()
 
+    def report_failure(message):
+        print(message, file=sys.stderr, flush=True)
+        on_failure(message)
+        app.exit(1)
+
     def check_window():
+        nonlocal started_at, deadline
+        if deadline is None:
+            started_at = monotonic()
+            deadline = started_at + timeout
+        assert started_at is not None
         window = window_query()
         if window is not observed[0]:
             old = observed[0]
@@ -120,8 +135,11 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
                 }
             )
             stop()
-            on_failure(f"Native window did not become exposed and painted: {detail}")
-            app.exit(1)
+            report_failure(
+                "Native window did not become exposed and painted: "
+                f"{detail}; construction_elapsed_seconds={started_at - registered_at:.3f}; "
+                f"readiness_elapsed_seconds={monotonic() - started_at:.3f}"
+            )
 
     def probe():
         # Qt would otherwise print a callback exception without failing the test.
@@ -134,8 +152,7 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
             # Capture locations and primitive arguments without formatting its owner.
             stack = "".join(traceback.format_list(traceback.extract_tb(error.__traceback__)))
             arguments = tuple(arg for arg in error.args if type(arg) in (str, int, float, bool, type(None)))
-            on_failure(f"{stack}{type(error).__name__}: {arguments}")
-            app.exit(1)
+            report_failure(f"{stack}{type(error).__name__}: {arguments}")
 
     timer.timeout.connect(probe)
     timer.start()
