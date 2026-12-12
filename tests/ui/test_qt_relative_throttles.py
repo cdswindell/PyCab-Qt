@@ -99,6 +99,7 @@ RELATIVE_DELIVERY_CHILD = (
     DECK_CHILD[: DECK_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event
+from tests.ui.native_deck_support import wait_for_native_target, when_native_ready
 from PySide6.QtCore import QPoint
 from PySide6.QtQml import QQmlEngine
 from pytrain.gui.accessories.accessory_gui_catalog import AccessoryGuiCatalog
@@ -160,10 +161,14 @@ def factory(argv):
                     slider = visible_named(pane.workspace, slider_name)
                     assert slider is not None and slider.isVisible(), (profile, key, tab)
                     is_operation = slider_name.startswith("accessoryAnalog")
-                    thumb = slider.property("handle") if is_operation else visual_named(slider, "throttleThumb")
-                    center = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
-                    end = center + QPoint(75, 0) if is_operation else center - QPoint(0, 75)
+                    def resolve_thumb():
+                        current = visible_named(pane.workspace, slider_name)
+                        if current is None:
+                            return None
+                        return current.property("handle") if is_operation else visible_named(current, "throttleThumb")
                     for use_touch in (False, True):
+                        thumb, center = wait_for_native_target(window, resolve_thumb)
+                        end = center + QPoint(75, 0) if is_operation else center - QPoint(0, 75)
                         started, expired, bell, neutral, drained = (Event() for _ in range(5))
                         unblock.clear()
                         deliveries = []
@@ -226,7 +231,10 @@ def factory(argv):
         finally:
             unblock.set()
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("leftPane") is not None), None),
+                      on_failure=failures.append)
     return app
 """
     + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(
@@ -467,6 +475,8 @@ from threading import get_ident
 from types import SimpleNamespace
 from PySide6.QtCore import QMetaObject
 from pytrain_ui.controls.steam_deck_input import SteamDeckInputProvider
+from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.native_deck_support import when_native_ready
 
 for address in range(1, 99):
     state = store.get_state(CommandScope.ACC, address)
@@ -505,7 +515,12 @@ def factory(argv):
             pygame.event = SimpleNamespace(get=lambda: list(events))
             provider = SteamDeckInputProvider(deck._profile, pygame_module=pygame)
             touch = QTest.createTouchDevice()
+            # Observe accepted requests without replacing the real queue or its worker.
+            # noinspection PyProtectedMember
+            sender = pane.controllers["accessoryCatalogController"]._command_sender
+            recorder = DeliveryRecorder(sender.submit)
             with (patch.object(CommandReq, "send", send),
+                  patch.object(sender, "submit", side_effect=recorder.submit),
                   patch.object(deck._provider, "poll", side_effect=provider.poll)):
                 for tab, axis, name in (
                     ("operatingControlsTab", 3, "accessoryAnalogSlider-boom"),
@@ -535,7 +550,7 @@ def factory(argv):
                     for raw in ((-1 if axis == 3 else 1), 0, (-1 if axis == 3 else 1),
                                 0, (1 if axis == 3 else -1), (-1 if axis == 3 else 1), 0):
                         expected = round(raw * (5 if axis == 3 else -5))
-                        before = len(deliveries)
+                        before = len(recorder.admitted)
                         events[:] = [SimpleNamespace(type=1, axis=axis, value=raw)]
                         # Keep the router clock fixed while checking unchanged input reports.
                         # Real hold cadence is covered separately by the joystick scenario;
@@ -544,15 +559,24 @@ def factory(argv):
                         poll_time = deck._router._last_tick or 0.0
                         with patch.object(deck._router, "tick", side_effect=lambda _now: tick(poll_time)):
                             deck.poll()
-                            app.processEvents()
                             assert slider.property("value") == expected, (tab, raw, slider.property("value"))
-                            # An unchanged native stick report arrives every poll while held.
+                            # Check poll admission synchronously before pumping unrelated real
+                            # hold-repeat timers. The joystick scenario retains actual cadence.
                             for _ in range(20): deck.poll()
+                            stroke = recorder.admitted[before:]
                             if raw:
-                                wait_until(lambda: len(deliveries) > before)
-                                sent = [r for r, _thread in deliveries[before:] if r.scope == CommandScope.ACC]
-                                assert len(sent) == 1, "Unchanged polls must not add a second repeat stream"
+                                assert len(stroke) == 1, "Unchanged polls must not add a second repeat stream"
+                                record = stroke[0]
+                                assert record.request.scope == CommandScope.ACC and record.request.data == expected
+                                wait_until(record.completed.is_set, "This stroke's queued transport must complete")
+                                assert record.completion_count == 1
+                                assert record.error_type is None and record.callback_error_type is None
+                                sent = [r for r, _thread in deliveries if r is record.request]
+                                assert len(sent) == 1, "Each accepted request must be delivered exactly once"
                                 assert sent[0].data == expected
+                            else:
+                                assert not stroke, "Centering must not admit a neutral command"
+                            app.processEvents()
                         QTest.qWait(30)
                         assert slider.property("value") == expected
                         assert not roster_updates, "Throttle feedback must never rebuild either roster"
@@ -604,7 +628,10 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("leftPane") is not None), None),
+                      on_failure=failures.append)
     return app
 """
     + RELATIVE_DELIVERY_CHILD[RELATIVE_DELIVERY_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
