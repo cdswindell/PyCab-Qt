@@ -141,15 +141,15 @@ class AdminController(QObject):
     @Property(str, notify=changed)
     def serverVersion(self) -> str:
         if self.isServer:
-            return ""
+            return self.version
         return self._reading[0] or "PyTrain Server version unavailable"
 
     @Property(str, notify=changed)
     def versionSummary(self) -> str:
-        versions = [self.guiVersion, self.version]
+        first_line = self.guiVersion
         if not self.isServer:
-            versions.append(self.serverVersion)
-        return " · ".join(versions)
+            first_line += " · " + self.version
+        return first_line + "\n" + self.serverVersion
 
     @Property(str, notify=changed)
     def layoutName(self) -> str:

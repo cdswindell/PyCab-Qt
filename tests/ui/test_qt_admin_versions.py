@@ -60,10 +60,11 @@ def test_gui_and_local_core_versions_never_use_the_bundle_version(create_admin, 
     assert controller.guiVersion == "PyCab-Qt 2.17.8+"
     role = "Server" if server else "Client"
     assert controller.version == f"PyTrain {role} v2.17.6"
-    assert controller.serverVersion == ("" if server else "PyTrain Server v2.17.5")
-    expected = f"PyCab-Qt 2.17.8+ · PyTrain {role} v2.17.6"
+    assert controller.serverVersion == ("PyTrain Server v2.17.6" if server else "PyTrain Server v2.17.5")
+    expected = "PyCab-Qt 2.17.8+"
     if not server:
-        expected += " · PyTrain Server v2.17.5"
+        expected += " · PyTrain Client v2.17.6"
+    expected += "\n" + controller.serverVersion
     assert controller.versionSummary == expected
 
 
@@ -73,13 +74,14 @@ def test_client_keeps_remote_version_visible_when_it_is_unavailable(create_admin
     runtime.server_version = (2, 17, 9)
     controller.refresh()
     assert controller.serverVersion == "PyTrain Server v2.17.9"
-    assert controller.versionSummary.endswith(" · PyTrain Server v2.17.9")
+    assert controller.versionSummary.endswith("\nPyTrain Server v2.17.9")
     runtime.server_version = None
     controller.refresh()
     assert controller.serverVersion == "PyTrain Server version unavailable"
 
 
-def test_server_never_displays_a_second_server_version(create_admin):
+def test_server_reports_its_local_core_on_its_own_line(create_admin):
     controller, _ = create_admin(server=True, remote=(1, 2, 3))
     assert controller.version == "PyTrain Server v2.17.6"
-    assert controller.serverVersion == ""
+    assert controller.serverVersion == "PyTrain Server v2.17.6"
+    assert controller.versionSummary.splitlines() == ["PyCab-Qt 2.17.8+", "PyTrain Server v2.17.6"]

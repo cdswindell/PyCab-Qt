@@ -61,14 +61,16 @@ panel.setWidth(width)
 panel.setHeight(height)
 window.show()
 wait_until(lambda: window.isExposed(), "Management window was not exposed")
-expected_server = "" if server else "PyTrain Server v2.17.5"
+expected_server = "PyTrain Server v2.17.6" if server else "PyTrain Server v2.17.5"
 wait_until(lambda: admin.serverVersion == expected_server, "Server version was not published")
 layout = presentation == "controls"
 version_label = panel.findChild(QQuickItem, "layoutAdminVersion" if layout else "managePyTrainVersion")
-expected = "PyCab-Qt 2.17.8+ · PyTrain " + ("Server" if server else "Client") + " v2.17.6"
+expected = "PyCab-Qt 2.17.8+"
 if not server:
-    expected += " · " + expected_server
+    expected += " · PyTrain Client v2.17.6"
+expected += "\n" + expected_server
 assert version_label.property("text") == expected
+wait_until(lambda: version_label.property("lineCount") == 2, "Version header did not form two lines")
 assert version_label.isVisible()
 assert version_label.width() > 0 and version_label.height() > 0
 assert version_label.property("truncated") is False
