@@ -1,12 +1,17 @@
 """Layout panes reuse authoritative state, command routing, and the shared runtime."""
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+import threading
 from types import SimpleNamespace
+import weakref
 from unittest.mock import Mock, call
 
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from shiboken6 import isValid
 
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.db.component_state_store import ComponentStateStore
@@ -22,6 +27,45 @@ from pytrain_ui.qt import layout_controller as module
 @pytest.fixture
 def application():
     return QCoreApplication.instance() or QCoreApplication([])
+
+
+@contextmanager
+def owned_layouts(application) -> Iterator[Callable[..., LayoutController]]:
+    references, retired = [], []
+    gui_thread = threading.get_ident()
+
+    def create(bundle, panels, **options) -> LayoutController:
+        controller = LayoutController(bundle, panels, **options)
+        controller.setParent(application)
+        # Launch is a separate QObject, not a native child in the constructor.
+        controller.launch.setParent(controller)
+        controller.destroyed.connect(
+            lambda: retired.append(("layout", threading.get_ident())), Qt.ConnectionType.DirectConnection
+        )
+        controller.launch.destroyed.connect(
+            lambda: retired.append(("launch", threading.get_ident())), Qt.ConnectionType.DirectConnection
+        )
+        references.append(weakref.ref(controller))
+        return controller
+
+    try:
+        yield create
+    finally:
+        for reference in references:
+            retiring_controller = reference()
+            if retiring_controller is not None and isValid(retiring_controller):
+                try:
+                    retiring_controller.close()
+                finally:
+                    retiring_controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sorted(retired) == sorted([("layout", gui_thread), ("launch", gui_thread)] * len(references))
+
+
+@pytest.fixture
+def create_layout(application):
+    with owned_layouts(application) as create:
+        yield create
 
 
 @pytest.fixture
@@ -49,12 +93,11 @@ def layout(monkeypatch, application):
     bundle["accessoryCatalogController"].operatingView.return_value = {}
     bundle["switchOpsController"].rows = []
     bundle["routeOpsController"].rows = []
-    controller = LayoutController(
-        bundle, tuple(PANELS), request_sender=lambda request, **kwargs: request.send(**kwargs)
-    )
-    yield controller, bundle, states
-    controller.close()
-    application.processEvents()
+    with owned_layouts(application) as build_layout:
+        controller = build_layout(
+            bundle, tuple(PANELS), request_sender=lambda request, **kwargs: request.send(**kwargs)
+        )
+        yield controller, bundle, states
 
 
 def power_state(scope, address, on, *, deleted=False):
@@ -495,7 +538,7 @@ def test_layout_all_stop_uses_the_cab_background_delivery_path(layout, monkeypat
 
 
 @pytest.mark.parametrize("kind", ["accessory_power", "train_power", "tmcc"])
-def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch, kind):
+def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch, kind, create_layout):
     from threading import Event, get_ident
 
     controller, bundle, states = layout
@@ -517,7 +560,7 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
         finished.set()
 
     monkeypatch.setattr(module.CommandReq, "send", send)
-    background = LayoutController(bundle, ("accessories",) if kind == "tmcc" else ("power",))
+    background = create_layout(bundle, ("accessories",) if kind == "tmcc" else ("power",))
     try:
         background.activate(background.property("rows")[0]["key"])
         assert entered.wait(1)

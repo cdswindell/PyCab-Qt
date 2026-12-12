@@ -1,5 +1,6 @@
 """Layout power snapshots coalesce reads and never wait for live state on Qt."""
 
+from collections.abc import Callable
 import os
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum
 from pytrain_ui.qt.layout_controller import LayoutController
-from tests.ui.test_qt_layout_controller import layout as layout, power_state
+from tests.ui.test_qt_layout_controller import create_layout as create_layout, layout as layout, power_state
 from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 
 
@@ -25,7 +26,7 @@ def application():
     return QCoreApplication.instance() or QCoreApplication([])
 
 
-def wait_for(predicate):
+def wait_for(predicate: Callable[[], bool]) -> None:
     app = QCoreApplication.instance()
     assert app is not None
     deadline = monotonic() + 2
@@ -36,7 +37,9 @@ def wait_for(predicate):
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
-def test_layout_live_read_is_coalesced_and_close_ignores_blocked_reader(layout, monkeypatch, close_pending):
+def test_layout_live_read_is_coalesced_and_close_ignores_blocked_reader(
+    layout, monkeypatch, close_pending, create_layout
+):
     old, bundle, states = layout
     old.close()
     states[CommandScope.ACC, 8] = power_state(CommandScope.ACC, 8, False)
@@ -57,7 +60,7 @@ def test_layout_live_read_is_coalesced_and_close_ignores_blocked_reader(layout, 
         return result
 
     monkeypatch.setattr(LayoutController, "_read_live", staticmethod(capture))
-    controller = LayoutController(bundle, ("power", "routes"), background_refresh=True)
+    controller = create_layout(bundle, ("power", "routes"), background_refresh=True)
     changes = []
     controller.rowsChanged.connect(lambda: changes.append(True))
     try:
@@ -185,13 +188,15 @@ def test_real_layout_keeps_header_other_pane_and_close_responsive_during_state_l
         assert error not in result.stderr, result.stderr
 
 
-def test_power_delivery_preserves_requested_action_if_feedback_changes_before_delivery(layout, monkeypatch):
+def test_power_delivery_preserves_requested_action_if_feedback_changes_before_delivery(
+    layout, monkeypatch, create_layout
+):
     old, bundle, states = layout
     old.close()
     state = power_state(CommandScope.ACC, 8, False)
     states[CommandScope.ACC, 8] = state
     queued, delivered = [], []
-    controller = LayoutController(bundle, ("power",), request_sender=queued.append)
+    controller = create_layout(bundle, ("power",), request_sender=queued.append)
     monkeypatch.setattr(CommandReq, "send", lambda packet, **kwargs: delivered.append((packet, kwargs)))
     try:
         controller.activate(controller.property("rows")[0]["key"])

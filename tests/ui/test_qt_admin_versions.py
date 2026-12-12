@@ -1,13 +1,16 @@
 """Admin identifies the GUI, imported core, and connected server separately."""
 
+import threading
 from types import SimpleNamespace
+import weakref
 from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QObject, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
+from shiboken6 import isValid
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain_ui.qt import admin_controller as module
@@ -30,7 +33,8 @@ class StatusReader(QObject):
 @pytest.fixture
 def create_admin(monkeypatch):
     app = QCoreApplication.instance() or QCoreApplication([])
-    controllers = []
+    references, retired = [], []
+    gui_thread = threading.get_ident()
     monkeypatch.setattr(module, "SnapshotLoader", StatusReader)
     monkeypatch.setattr(module, "QtStateChangeBridge", Mock())
     monkeypatch.setattr(module, "BackgroundTasks", Mock())
@@ -44,13 +48,30 @@ def create_admin(monkeypatch):
         monkeypatch.setattr(module.PyTrain, "current", Mock(return_value=runtime))
         monkeypatch.setattr(module, "installed_flatpak_tag", lambda: bundle)
         controller = module.AdminController(Mock())
-        controllers.append(controller)
+        controller.setParent(app)
+        reader = controller.findChild(StatusReader)
+        assert reader is not None and reader.parent() is controller
+        controller.destroyed.connect(
+            lambda: retired.append(("admin", threading.get_ident())), Qt.ConnectionType.DirectConnection
+        )
+        reader.destroyed.connect(
+            lambda: retired.append(("reader", threading.get_ident())), Qt.ConnectionType.DirectConnection
+        )
+        references.append(weakref.ref(controller))
         return controller, runtime
 
-    yield create
-    for owned in controllers:
-        owned.close()
-    app.processEvents()
+    try:
+        yield create
+    finally:
+        for reference in references:
+            retiring_controller = reference()
+            if retiring_controller is not None and isValid(retiring_controller):
+                try:
+                    retiring_controller.close()
+                finally:
+                    retiring_controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sorted(retired) == sorted([("admin", gui_thread), ("reader", gui_thread)] * len(references))
 
 
 @pytest.mark.parametrize("server", [False, True])
