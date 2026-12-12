@@ -1,17 +1,20 @@
 """Switch and route record cleanup runs outside the GUI thread."""
 
+import gc
 import os
 from pathlib import Path
 import subprocess
 import sys
-from threading import Event, get_ident
+from threading import Event, Thread, get_ident
 from time import monotonic
 from unittest.mock import Mock
+import weakref
 
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from shiboken6 import isValid
 
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.db.component_state import ComponentStateDict
@@ -26,8 +29,33 @@ def application():
     return QCoreApplication.instance() or QCoreApplication([])
 
 
+@pytest.fixture
+def create_ops(application):
+    references, destroyed_threads = [], []
+    gui_thread = get_ident()
+
+    def create(scope, **options):
+        controller = OpsController(scope, parent=application, **options)
+        controller.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+        references.append(weakref.ref(controller))
+        return controller
+
+    try:
+        yield create
+    finally:
+        for reference in references:
+            retiring_controller = reference()
+            if retiring_controller is not None and isValid(retiring_controller):
+                try:
+                    retiring_controller.close()
+                finally:
+                    retiring_controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert destroyed_threads == [gui_thread] * len(references)
+
+
 @pytest.fixture(params=[CommandScope.SWITCH, CommandScope.ROUTE])
-def setup_clear(request, monkeypatch, application):
+def setup_clear(request, monkeypatch, application, create_ops):
     scope = request.param
     states = ComponentStateDict(scope)
     for tmcc_id in (8, 9):
@@ -39,7 +67,7 @@ def setup_clear(request, monkeypatch, application):
     monkeypatch.setattr(ComponentStateStore, "get_state", lambda _scope, address, create=False: states.get(address))
     monkeypatch.setattr(ComponentStateStore, "get", Mock(return_value=Mock(get_all=lambda _: list(states.values()))))
     jobs = []
-    controller = OpsController(scope, submit=jobs.append)
+    controller = create_ops(scope, submit=jobs.append)
     yield controller, states, jobs, application
     controller.close()
 
@@ -135,9 +163,9 @@ def test_worker_submission_failure_clears_busy_on_gui_thread(setup_clear, monkey
     completed.assert_called_once_with(8, "cannot start")
 
 
-def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypatch):
+def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypatch, create_ops):
     original, states, _, app = setup_clear
-    controller = OpsController(CommandScope[original.scope])
+    controller = create_ops(CommandScope[original.scope])
     started, release, finished = Event(), Event(), Event()
     owner = get_ident()
     completed = Mock()
@@ -166,6 +194,24 @@ def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypa
     assert finished.wait(1)
     app.processEvents()
     completed.assert_not_called()
+
+
+def test_closed_operations_stay_gui_owned_during_background_collection(setup_clear, create_ops, monkeypatch):
+    original, _, _, _ = setup_clear
+    with monkeypatch.context() as isolated:
+        isolated.setattr(CommandDispatcher, "get", Mock(return_value=Mock()))
+        controller = create_ops(CommandScope[original.scope])
+        controller.close()
+        reference = weakref.ref(controller)
+        del controller
+    # Dispatcher subscription/cancellation records form the actual fixture cycle.
+    # Restore its global mock before collection so it cannot retain the controller.
+    worker = Thread(target=gc.collect, daemon=True)
+    worker.start()
+    worker.join(2)
+    assert not worker.is_alive(), "Controlled collection must finish"
+    assert reference() is not None and isValid(reference())
+    # The owning fixture proves final C++ destruction occurs on the GUI thread.
 
 
 # Embedded Qt class identifiers retain their API spelling.
