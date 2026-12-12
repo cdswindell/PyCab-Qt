@@ -252,6 +252,7 @@ Popup {
         }
     }
     Timer {
+        objectName: "deckControlsScrollTimer"
         interval: 20
         repeat: true
         running: root.visible && Math.abs(root.stickScroll) > 0
