@@ -38,9 +38,10 @@ scripts in `cli/` from the checkout root; installing the PyCab package is unnece
 The [installation guide](doc/INSTALLATION.md) gives both complete procedures and
 explains how to start the GUI automatically on a Pi.
 
-Steam Deck Flatpak installation is managed in
-[PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak). The Qt distribution
-path is being finalized; its installation instructions will be added here when ready.
+For Steam Deck, use the released Flatpak installer rather than a Python virtual
+environment. Follow the [Steam Deck installation and update steps](doc/INSTALLATION.md#steam-deck-and-flatpak).
+Bundles and installers are published by
+[PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak/releases/latest).
 
 ## Launch
 

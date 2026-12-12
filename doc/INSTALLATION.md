@@ -301,12 +301,54 @@ updates; see [maintenance](../README.md#maintenance) for Local/All behavior.
 
 ## Steam Deck and Flatpak
 
-Steam Deck installation and host updates are managed in
+The released Flatpak includes PyCab-Qt, its matching no-GPIO PyTrain dependency,
+and the required Python and Qt libraries. You do not need a Python virtual
+environment, a GitHub checkout, or `make_pycab` on the Deck.
+
+### First installation
+
+1. Switch the Deck to **Desktop Mode** and exit Steam completely.
+2. Open the [latest stable PyCab Flatpak release](https://github.com/cdswindell/PyCab-Flatpak/releases/latest).
+3. Download **PyCab-Installer.zip** and extract it.
+4. Open a terminal in the extracted directory containing `install-bundle.sh`.
+5. Ensure the Flathub runtime source is available, then run the installer:
+
+   ```sh
+   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+   bash ./install-bundle.sh
+   ```
+
+   The installer verifies the bundle checksum, installs PyCab, and creates or
+   preserves the Steam shortcut and its artwork. Existing application data is
+   retained. If Steam was still running, follow the installer's instruction to
+   exit Steam and run the shortcut helper.
+6. Restart Steam. Under **Library → Non-Steam**, open PyCab's **Properties →
+   Controller** and select **Disable Steam Input**. PyCab reads the physical
+   controller directly.
+7. Return to **Gaming Mode** and launch **PyCab** from the library. With no
+   connection override, it discovers a PyTrain server on the local network.
+
+Keep the generated Steam shortcut: its host launcher handles Restart and
+verified Flatpak updates. Launching the Flatpak directly bypasses that host
+update/relaunch loop. The initial released Qt bundle is `v2.17.7`.
+
+### Update an existing Qt installation
+
+From PyCab's Admin screen, select **Local** to update only the Deck. Press
+**Update Available** when a newer Flatpak is detected. Older Qt installations
+label this button **Update PyCab**; it uses the same host update path.
+
+PyCab closes, the host launcher downloads the latest stable bundle and checksum,
+verifies and installs the bundle, then relaunches with the same arguments.
+Application data is preserved. A failed download or checksum check leaves the
+existing installation in place and relaunches it. No installer download is
+required for a normal in-program update. **All** scope also requests updates on
+other connected nodes; use it only when that layout-wide operation is intended.
+
+Updates are published by
 [PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak), separately from
-`make_pycab`. The Qt Flatpak distribution is being finalized. This section will
-provide the released installer and update procedure once that path is ready;
-these Python installation instructions do not describe an available stable Qt
-Flatpak release.
+`make_pycab`. If the application or host launcher cannot start, download the
+latest installer again and use the first-installation steps to repair it.
 
 ## For Developers
 
