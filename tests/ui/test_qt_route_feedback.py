@@ -168,11 +168,11 @@ def app_factory(argv):
                     yield from descendants(child)
             def named(name):
                 return next(item for item in descendants(workspace) if item.objectName()==name and item.isVisible())
-            def wait_for(predicate):
+            def wait_for(predicate, message="Route outcome did not complete"):
                 for _ in range(100):
                     if predicate(): return
                     QTest.qWait(10)
-                assert predicate()
+                assert predicate(), message
             def row_data(item):
                 value = item.property("rowData")
                 return value.toVariant() if hasattr(value,"toVariant") else value
@@ -202,10 +202,16 @@ def app_factory(argv):
                     assert not finished.is_set(), "The GUI must return while route delivery is still blocked"
                     assert controller.pendingRouteIds == [2]
                     glow = named("routePendingGlow-2")
-                    QTest.qWait(100)
-                    first = glow.opacity()
-                    QTest.qWait(120)
-                    assert abs(glow.opacity()-first) > 0.02, "The pending row must visibly pulse"
+                    # Observe every animation update, not two arbitrary phases that may coincide.
+                    opacity_samples = [glow.opacity()]
+                    def record_opacity():
+                        opacity_samples.append(glow.opacity())
+                    glow.opacityChanged.connect(record_opacity)
+                    try:
+                        wait_for(lambda: max(opacity_samples)-min(opacity_samples) > 0.02,
+                                 "The pending row must visibly pulse")
+                    finally:
+                        glow.opacityChanged.disconnect(record_opacity)
                     assert not window.grabWindow().isNull()
                     engine_key = named("scopeButton-ENGINE")
                     QTest.mouseClick(window,Qt.LeftButton,
@@ -244,16 +250,38 @@ def app_factory(argv):
 )
 
 
-@pytest.mark.qt_gui
-def test_route_pending_rows_repaint_during_blocked_transport_and_settle_on_feedback_or_timeout():
-    result = subprocess.run(
-        [sys.executable, "-c", ROUTE_FEEDBACK_CHILD],
+def run_route_feedback_child(source):
+    return subprocess.run(
+        [sys.executable, "-c", source],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
         timeout=40,
         check=False,
     )
+
+
+@pytest.mark.qt_gui
+def test_route_pending_rows_repaint_during_blocked_transport_and_settle_on_feedback_or_timeout():
+    result = run_route_feedback_child(ROUTE_FEEDBACK_CHILD)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+def test_route_pending_feedback_rejects_a_visible_but_stopped_animation():
+    # Stop the real QML animation before registering observations; visibility alone is insufficient.
+    source = ROUTE_FEEDBACK_CHILD.replace(
+        "opacity_samples = [glow.opacity()]",
+        """animations = [child for child in glow.children()
+                                  if child.metaObject().className() == "QQuickSequentialAnimation"]
+                    assert len(animations) == 1
+                    assert animations[0].setProperty("running", False)
+                    assert glow.isVisible()
+                    opacity_samples = [glow.opacity()]""",
+    )
+    assert source != ROUTE_FEEDBACK_CHILD
+    result = run_route_feedback_child(source)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "AssertionError: The pending row must visibly pulse" in result.stderr, result.stderr
