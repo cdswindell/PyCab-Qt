@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       full_gui:
-        description: Run the complete native GUI suite instead of smoke checks
+        description: Run the complete functional native GUI suite instead of smoke checks
         type: boolean
         default: true
       gui_filter:
