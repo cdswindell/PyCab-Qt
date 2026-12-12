@@ -1,10 +1,8 @@
 """Exercise Set Address discovery timing through the real cab keypad."""
 
-import os
-import subprocess
-import sys
-
 import pytest
+
+from tests.ui.native_deck_support import run_native_program
 
 
 # Embedded Qt identifiers and protocol names retain their public API spelling.
@@ -15,7 +13,7 @@ import traceback
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QObject, QPointF, QTimer, Qt
+from PySide6.QtCore import QObject, QPointF, QSettings, QTimer, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickWindow
@@ -94,8 +92,13 @@ def factory(argv):
 
             def click(item):
                 pointer_trace.phase = "click:" + (item.objectName() or str(item.property("text")))
-                pointer_trace.record("click-begin", pointer_trace.snapshot())
+                pointer_trace.record("click-begin", {
+                    "selected": pointer_trace.describe_target(item),
+                    "windows": pointer_trace.window_state(), "controls": pointer_trace.snapshot()})
                 wait_for(item.isVisible)
+                assert pointer_trace.target_window_matches(item), (
+                    "Native pointer coordinates require the target item's scene window",
+                    pointer_trace.describe_target(item), pointer_trace.window_state())
                 point = item.mapToScene(item.boundingRect().center()).toPoint()
                 QTest.mouseMove(window, point)
                 deadline = monotonic() + 2
@@ -111,7 +114,9 @@ def factory(argv):
                 assert monotonic() - stable_since >= .08, "The discovery control did not settle"
                 clicked = QSignalSpy(item.clicked) if item.metaObject().indexOfSignal("clicked()") >= 0 else None
                 assert window.contentItem().contains(QPointF(point)), (item.objectName(), point, window.size())
-                pointer_trace.record("before-click", pointer_trace.snapshot(QPointF(point)))
+                pointer_trace.record("before-click", {
+                    "point": [point.x(), point.y()], "selected": pointer_trace.describe_target(item),
+                    "windows": pointer_trace.window_state(), "controls": pointer_trace.snapshot(QPointF(point))})
                 if item.objectName() == "closeStateInfoButton":
                     assert not BaseReq.process_sync_reqs.called, "Programming preceded the final Close pointer event"
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
@@ -138,6 +143,10 @@ def factory(argv):
             pointer_trace = NativePointerTrace(window, {
                 "tmccKeypadSetAddressButton", "tmccKeypadCloseButton",
                 "closeStateInfoButton", "addEngineButton"})
+            settings = QSettings()
+            pointer_trace.record("settings", {
+                "file": settings.fileName(),
+                "values": {key: settings.value(key) for key in settings.allKeys()}})
             BaseReq.process_sync_reqs.side_effect = pointer_trace.programming
             value('changeScope("ENGINE", true)')
             QTest.qWait(40)
@@ -146,6 +155,7 @@ def factory(argv):
             click(next(item for item in descendants(window.contentItem())
                        if item.isVisible() and item.objectName() == "tmccKeypadSetAddressButton"))
             wait_for(lambda: keypad_closed.count() == 1)
+            pointer_trace.record("keypad-closed", pointer_trace.window_state())
 
             if mode != "before_open":
                 wait_for(lambda: workspace.property("stateInfoVisible"))
@@ -222,7 +232,8 @@ def factory(argv):
         except Exception:
             failures.append(traceback.format_exc())
             if pointer_trace is not None:
-                print("NATIVE_POINTER_TRACE", pointer_trace.events, flush=True)
+                for pointer_event in pointer_trace.events:
+                    print("NATIVE_POINTER_TRACE", pointer_event, flush=True)
         finally:
             app.exit(1 if failures else 0)
 
@@ -251,14 +262,8 @@ assert result == 0, result
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("mode", ["before_open", "after_open", "edited", "editor_open"])
 def test_set_address_handles_identity_discovery_without_reentrant_navigation(mode):
-    result = subprocess.run(
-        [sys.executable, "-c", DISCOVERY_CHILD, mode],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    # Keep saved preferences and concurrent native scenarios out of this fixture.
+    result = run_native_program(DISCOVERY_CHILD, arguments=(mode,), timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ENGINE_DISCOVERY_OK" in result.stdout
     assert "RangeError" not in result.stderr, result.stderr

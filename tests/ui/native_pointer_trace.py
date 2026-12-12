@@ -7,7 +7,7 @@ from time import monotonic
 from typing import Optional
 
 from PySide6.QtCore import QEvent, QObject, QPointF
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QGuiApplication, QMouseEvent, QWindow
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from shiboken6 import getCppPointer
 
@@ -42,6 +42,34 @@ class NativePointerTrace(QObject):
     def _identity(item: QQuickItem) -> int:
         return getCppPointer(item)[0]
 
+    @staticmethod
+    def _window_identity(window: Optional[QWindow]) -> Optional[dict]:
+        if window is None:
+            return None
+        return {
+            "id": getCppPointer(window)[0],
+            "type": window.metaObject().className(),
+            "geometry": [window.x(), window.y(), window.width(), window.height()],
+            "visible": window.isVisible(),
+            "exposed": window.isExposed(),
+        }
+
+    def window_state(self) -> dict:
+        grabber = self.window.mouseGrabberItem()
+        return {
+            "target": self._window_identity(self.window),
+            "focus": self._window_identity(QGuiApplication.focusWindow()),
+            "modal": self._window_identity(QGuiApplication.modalWindow()),
+            "mouse_grabber": self._identity(grabber) if grabber is not None else None,
+        }
+
+    def target_window_matches(self, item: QQuickItem) -> bool:
+        scene_window = item.window()
+        return scene_window is not None and getCppPointer(scene_window)[0] == getCppPointer(self.window)[0]
+
+    def describe_target(self, item: QQuickItem) -> dict:
+        return self._describe(item)
+
     def _describe(self, item: QQuickItem, point: Optional[QPointF] = None) -> dict:
         top = item.mapToScene(QPointF(0, 0))
         result = {
@@ -51,6 +79,7 @@ class NativePointerTrace(QObject):
             "rect": [top.x(), top.y(), item.width(), item.height()],
             "visible": item.isVisible(),
             "enabled": item.isEnabled(),
+            "scene_window": self._window_identity(item.window()),
         }
         pointer_target = item.property("pointerTarget")
         if isinstance(pointer_target, QQuickItem):
@@ -127,6 +156,7 @@ class NativePointerTrace(QObject):
                         "spontaneous": event.spontaneous(),
                         "point": [point.x(), point.y()],
                         "window": [self.window.width(), self.window.height(), self.window.devicePixelRatio()],
+                        "windows": self.window_state(),
                         "controls": self.snapshot(point),
                     },
                 )
