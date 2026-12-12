@@ -219,6 +219,79 @@ def wait_for_native_target(window, resolve_item, *, timeout=3):
             window.frameSwapped.disconnect(painted)
 
 
+def wait_for_native_layout(window, resolve_items, *, timeout=3):
+    """Reacquire positive layout items and observe their geometry over two frames.
+
+    Bounds, gaps, and expected dimensions belong to the caller's assertions. A
+    stable bad layout is returned for inspection rather than waited into passing.
+    """
+    from PySide6.QtCore import QCoreApplication
+    from shiboken6 import getCppPointer, isValid
+
+    frames = [0]
+    sampled_frame = -1
+    previous = None
+    stable_frames = 0
+    detail = "No layout resolved"
+    deadline = monotonic() + timeout
+
+    def painted():
+        frames[0] += 1
+
+    window.frameSwapped.connect(painted)
+    try:
+        while monotonic() < deadline:
+            items = resolve_items()
+            ready = window.isVisible() and window.isExposed() and window.isSceneGraphInitialized() and bool(items)
+            if ready:
+                ready = all(
+                    item is not None
+                    and isValid(item)
+                    and item.isComponentComplete()
+                    and item.isVisible()
+                    and item.width() > 0
+                    and item.height() > 0
+                    and item.window() is not None
+                    and getCppPointer(item.window())[0] == getCppPointer(window)[0]
+                    for item in items
+                )
+            if ready:
+                geometry = tuple(
+                    (getCppPointer(item)[0], item.x(), item.y(), item.width(), item.height()) for item in items
+                )
+                detail = {"geometry": geometry, "frames": frames[0]}
+                if frames[0] > 0 and frames[0] != sampled_frame:
+                    sampled_frame = frames[0]
+                    stable_frames = stable_frames + 1 if geometry == previous else 1
+                    previous = geometry
+                    if stable_frames >= 2:
+                        return tuple(items)
+            else:
+                previous, stable_frames = None, 0
+                detail = {
+                    "frames": frames[0],
+                    "items": [
+                        None
+                        if item is None or not isValid(item)
+                        else {
+                            "name": item.objectName(),
+                            "visible": item.isVisible(),
+                            "complete": item.isComponentComplete(),
+                            "size": [item.width(), item.height()],
+                            "window": item.window() is not None,
+                        }
+                        for item in items or ()
+                    ],
+                }
+            window.update()
+            QCoreApplication.processEvents()
+            sleep(0.002)
+        raise AssertionError(f"Native layout did not complete across two painted frames: {detail}")
+    finally:
+        if isValid(window):
+            window.frameSwapped.disconnect(painted)
+
+
 def run_deck_checks(checks, *, controller_profile=None):
     """Start a real two-pane app, run checks, and verify normal provider teardown.
 

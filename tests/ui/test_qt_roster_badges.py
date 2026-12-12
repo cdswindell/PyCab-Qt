@@ -17,6 +17,11 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QFontMetricsF
 from pytrain.db.component_state import ComponentState
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
+from tests.ui.native_deck_support import wait_for_native_layout, when_native_ready
+
+# Inspect every model row after it is painted, not just the buffered delegates.
+faulthandler.cancel_dump_traceback_later()
+faulthandler.dump_traceback_later(150)
 
 title = "W" * 32
 # Exercise the presentation limit independently of Base memory serialization.
@@ -98,7 +103,6 @@ def app_factory(argv):
                     assert catalogs_ready(), "Catalog capture must complete before inspecting row delegates"
                     for size,index in (("small",0),("large",2)):
                         preferences.setPreferredSize(size)
-                        QTest.qWait(60)
                         roster = next(item for item in descendants(workspace)
                                       if item.isVisible() and item.objectName()==roster_name)
                         expected_height = ((64 if profile=="deck" else 94) if scope in ("ENGINE","TRAIN")
@@ -106,24 +110,32 @@ def app_factory(argv):
                             else [62,86,112][index] if scope=="ACCESSORY" and profile in ("deck","pi")
                             else [112,140,168][index] if scope=="ACCESSORY"
                             else 156 if scope in ("SWITCH","ROUTE") and size=="large" else [76,104,132][index])
-                        def matching_rows():
-                            return [item for item in descendants(roster)
-                                    if item.isVisible() and item.objectName()==row_name]
-                        def row_ready(item):
-                            badge = next((child for child in descendants(item)
-                                          if child.objectName()==badge_name),None)
-                            return (item.height()==expected_height and badge is not None and
-                                    badge.width()>0 and badge.height()>0 and
-                                    badge.mapToItem(item,QPointF(0,0)).x()>=1 and
-                                    badge.mapToItem(item,QPointF(0,0)).y()>=1)
-                        # Background captures may replace delegates before their child layout is polished.
-                        roster.forceLayout()
-                        wait_until(lambda: bool(matching_rows()) and all(row_ready(item) for item in matching_rows()))
-                        rows = matching_rows()
-                        assert rows, (profile,scope,size)
-                        for row in rows:
+                        def rendered_row(row_index):
+                            evaluate(f"positionViewAtIndex({row_index}, ListView.Contain); forceLayout()", roster)
+                            def layout_items():
+                                row = evaluate(f"itemAtIndex({row_index})", roster)
+                                if row is None:
+                                    return None
+                                children = list(descendants(row))
+                                badge = next((item for item in children if item.isVisible() and item.objectName()==badge_name), None)
+                                name = next((item for item in children if item.isVisible() and item.objectName()==title_name), None)
+                                if badge is None or name is None:
+                                    return None
+                                items = [row, badge, name]
+                                items.extend(item for item in descendants(badge)
+                                             if item.objectName().startswith("rosterBadge"))
+                                if scope in ("SWITCH","ROUTE","ACCESSORY"):
+                                    edit = next((item for item in children if item.isVisible() and item.property("text")=="✎" and
+                                                 item.metaObject().indexOfSignal("clicked()")>=0),None)
+                                    items.append(edit)
+                                return items
+                            return wait_for_native_layout(window, layout_items)[0]
+                        count = roster.property("count")
+                        assert count > 0, (profile,scope,size)
+                        for row_index in range(count):
+                            row = rendered_row(row_index)
                             assert row.height()==expected_height, (profile,scope,size,row.height())
-                            badge = next(item for item in descendants(row) if item.objectName()==badge_name)
+                            badge = next(item for item in descendants(row) if item.isVisible() and item.objectName()==badge_name)
                             inside(badge,row)
                             labels = {item.objectName():item for item in descendants(badge)
                                       if item.objectName().startswith("rosterBadge")}
@@ -151,24 +163,24 @@ def app_factory(argv):
                             assert visible_road_text==[road], "Road number belongs only inside the ID badge"
                             if scope in ("SWITCH","ROUTE","ACCESSORY"):
                                 edit = next(item for item in descendants(row)
-                                            if item.property("text")=="✎" and
+                                            if item.isVisible() and item.property("text")=="✎" and
                                             item.metaObject().indexOfSignal("clicked()")>=0)
                                 assert edit.width()>=48 and edit.height()>=48
                                 assert edit.property("font").pixelSize()==(36 if large_badge else 24)
                                 inside(edit,row)
                                 if scope=="ROUTE":
                                     align = next(item for item in descendants(row)
-                                                 if item.property("text")=="Align" and
+                                                 if item.isVisible() and item.property("text")=="Align" and
                                                  item.metaObject().indexOfSignal("clicked()")>=0)
                                     assert abs(edit.width()-align.width())<=0.5, (
                                         profile,size,edit.width(),align.width())
                                     assert align.width()>=48 and align.height()>=48
                                     inside(align,row)
-                            name = next(item for item in descendants(row) if item.objectName()==title_name)
+                            name = next(item for item in descendants(row) if item.isVisible() and item.objectName()==title_name)
                             assert name.property("text")==title, "Keep the complete 32-character title"
                             if large_operations:
                                 align = next(item for item in descendants(row)
-                                             if item.property("text")==("Align" if scope=="ROUTE" else "Thru")
+                                             if item.isVisible() and item.property("text")==("Align" if scope=="ROUTE" else "Thru")
                                              and item.metaObject().indexOfSignal("clicked()")>=0)
                                 status = next(item for item in descendants(row)
                                               if item.objectName()=="largeOperationsAlignment")
@@ -236,24 +248,27 @@ def app_factory(argv):
                                     "A fitting title must be fully visible")
                             else:
                                 assert name.property("overflowing"), (profile,scope,size,"Long titles must scroll")
+                        # Scrolling can retire earlier delegates; reacquire the first live row.
+                        rows = [rendered_row(0)]
                         # The existing small switch layout and compact badge must match the approved Pi preview.
                         if profile=="pi" and scope=="SWITCH" and size=="small":
-                            badge = next(item for item in descendants(rows[0]) if item.objectName()==badge_name)
+                            badge = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==badge_name)
                             assert (badge.width(),badge.height())==(68,64)
-                            assert labels["rosterBadgeCategory"].property("font").pixelSize()==12
-                            assert labels["rosterBadgeId"].property("font").pixelSize()==22
-                            assert road.property("font").pixelSize()==13
+                            first_labels = {item.objectName():item for item in descendants(badge)
+                                            if item.objectName().startswith("rosterBadge")}
+                            assert first_labels["rosterBadgeCategory"].property("font").pixelSize()==12
+                            assert first_labels["rosterBadgeId"].property("font").pixelSize()==22
+                            assert first_labels["rosterBadgeRoadNumber"].property("font").pixelSize()==13
                     # Small accessory rows retain the existing title marquee.
                     if scope=="ACCESSORY":
                         preferences.setPreferredSize("small")
-                        QTest.qWait(60)
-                        rows = matching_rows()
+                        rows = [rendered_row(0)]
                     # Narrow the Pi accessory viewport to exercise scrolling even when 32 characters fit at 720.
                     if profile=="pi" and scope=="ACCESSORY":
                         workspace.setProperty("previewWidth",639)
-                        QTest.qWait(60)
+                        rows = [rendered_row(0)]
                     # Check actual marquee travel after its initial pause, not just the overflow flag.
-                    name = next(item for item in descendants(rows[0]) if item.objectName()==title_name)
+                    name = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==title_name)
                     if scope in ("SWITCH","ROUTE"):
                         flow = name.findChild(QObject,"wrappedRosterText")
                         start = flow.x()
@@ -275,7 +290,10 @@ def app_factory(argv):
             window.deleteLater()
             QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
             app.exit(1 if failures else 0)
-    QTimer.singleShot(200,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("activeScope") is not None), None),
+                      on_failure=failures.append)
     return app
 """
     + FILTER_CHILD[FILTER_CHILD.index('with (\n    patch("PySide6.QtGui.QGuiApplication"') :]
@@ -289,7 +307,7 @@ def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marqu
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=180,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
