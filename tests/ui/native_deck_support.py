@@ -62,6 +62,163 @@ def visual_named(parent, name):
     return None
 
 
+def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
+    """Schedule checks after the real window is exposed and has painted.
+
+    Each probe returns to Qt instead of nesting an event loop during application
+    construction. A test must not force-show a window that production left hidden.
+    """
+    from PySide6.QtCore import QTimer
+    from shiboken6 import isValid
+
+    timer = QTimer(app)
+    timer.setInterval(10)
+    deadline = monotonic() + timeout
+    observed = [None]
+    frames = [0]
+    stopped = [False]
+
+    def painted():
+        frames[0] += 1
+
+    def stop():
+        if stopped[0]:
+            return
+        stopped[0] = True
+        timer.stop()
+        window = observed[0]
+        if window is not None and isValid(window):
+            window.frameSwapped.disconnect(painted)
+        timer.deleteLater()
+
+    def check_window():
+        window = window_query()
+        if window is not observed[0]:
+            old = observed[0]
+            if old is not None and isValid(old):
+                old.frameSwapped.disconnect(painted)
+            observed[0], frames[0] = window, 0
+            if window is not None:
+                window.frameSwapped.connect(painted)
+        if window is not None and isValid(window):
+            ready = window.isVisible() and window.isExposed() and window.isSceneGraphInitialized()
+            if ready:
+                window.update()
+                if frames[0]:
+                    stop()
+                    checks()
+                    return
+        if monotonic() >= deadline:
+            detail = (
+                None
+                if window is None
+                else {
+                    "visible": window.isVisible(),
+                    "exposed": window.isExposed(),
+                    "scene_graph": window.isSceneGraphInitialized(),
+                    "frames": frames[0],
+                }
+            )
+            stop()
+            on_failure(f"Native window did not become exposed and painted: {detail}")
+            app.exit(1)
+
+    def probe():
+        # Qt would otherwise print a callback exception without failing the test.
+        # noinspection PyBroadException
+        try:
+            check_window()
+        except Exception as error:
+            stop()
+            # AttributeError suggestion formatting can inspect a retired Qt object.
+            # Capture locations and primitive arguments without formatting its owner.
+            stack = "".join(traceback.format_list(traceback.extract_tb(error.__traceback__)))
+            arguments = tuple(arg for arg in error.args if type(arg) in (str, int, float, bool, type(None)))
+            on_failure(f"{stack}{type(error).__name__}: {arguments}")
+            app.exit(1)
+
+    timer.timeout.connect(probe)
+    timer.start()
+    return timer
+
+
+def wait_for_native_target(window, resolve_item, *, timeout=3):
+    """Reacquire a usable pointer target after its own layout survives two frames.
+
+    Visibility alone includes unlaid-out items and items in hidden windows. The
+    predicate observes readiness, never the action or result being asserted.
+    """
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtQuick import QQuickItem
+    from shiboken6 import getCppPointer, isValid
+
+    frames = [0]
+    previous = None
+    stable_frames = 0
+    sampled_frame = -1
+    detail = "No target resolved"
+    deadline = monotonic() + timeout
+
+    def painted():
+        frames[0] += 1
+
+    window.frameSwapped.connect(painted)
+    try:
+        while monotonic() < deadline:
+            item = resolve_item()
+            usable = (
+                window.isVisible()
+                and window.isExposed()
+                and window.isSceneGraphInitialized()
+                and item is not None
+                and isValid(item)
+                and item.isVisible()
+                and item.isEnabled()
+                and item.isComponentComplete()
+                and item.width() > 0
+                and item.height() > 0
+                and item.window() is not None
+                and getCppPointer(item.window())[0] == getCppPointer(window)[0]
+            )
+            if usable:
+                point = item.mapToScene(item.boundingRect().center())
+                pointer = item.property("pointerTarget")
+                pointer = pointer if isinstance(pointer, QQuickItem) else item
+                usable = pointer.isVisible() and pointer.isEnabled() and pointer.width() > 0 and pointer.height() > 0
+                usable = usable and pointer.contains(pointer.mapFromScene(point))
+                ancestor = item
+                while usable and ancestor is not None:
+                    if ancestor.clip() and not ancestor.contains(ancestor.mapFromScene(point)):
+                        usable = False
+                    ancestor = ancestor.parentItem()
+                usable = usable and window.contentItem().contains(point)
+                geometry = (getCppPointer(item)[0], point.x(), point.y(), item.width(), item.height())
+                detail = {"target": item.objectName(), "geometry": geometry, "usable": usable, "frames": frames[0]}
+                if not usable:
+                    stable_frames, previous = 0, None
+                if usable and frames[0] > 0 and frames[0] != sampled_frame:
+                    sampled_frame = frames[0]
+                    stable_frames = stable_frames + 1 if geometry == previous else 1
+                    previous = geometry
+                    if stable_frames >= 2:
+                        return item, point.toPoint()
+            else:
+                stable_frames, previous = 0, None
+                detail = {
+                    "window_visible": window.isVisible(),
+                    "window_exposed": window.isExposed(),
+                    "target": None if item is None or not isValid(item) else item.objectName(),
+                    "size": None if item is None or not isValid(item) else [item.width(), item.height()],
+                }
+            window.update()
+            QCoreApplication.processEvents()
+            sleep(0.002)
+        raise AssertionError(f"Native pointer target did not acquire positive visible hit geometry: {detail}")
+    finally:
+        if isValid(window):
+            window.frameSwapped.disconnect(painted)
+
+
 def run_deck_checks(checks, *, controller_profile=None):
     """Start a real two-pane app, run checks, and verify normal provider teardown.
 
