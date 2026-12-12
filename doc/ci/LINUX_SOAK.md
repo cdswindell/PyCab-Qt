@@ -12,7 +12,7 @@ gh workflow run linux-soak.yml -R cdswindell/PyCab-Qt --ref master \
 The prepare job resolves the source and diagnostic harness to immutable commits, builds one no-GPIO
 wheel, and freezes its installed dependencies. Each iteration installs those same inputs on a fresh
 Ubuntu VM with Python 3.13. At most four iterations run concurrently. Each executes units, all
-functional GUI tests with four pytest workers and `--dist=loadfile`, then latency with no workers.
+functional GUI tests with four pytest workers and `--dist=loadfile`. Performance diagnostics run separately on the same pinned SHA.
 Every phase gets a fresh pytest process; native phases use the standard offscreen/software settings.
 Each VM has a fresh home directory; its XDG configuration/cache/data directories are private to the
 iteration. The runner retires each phase's private process group before starting the next phase.
@@ -20,7 +20,7 @@ iteration. The runner retires each phase's private process group before starting
 Hash seeds increment across iterations; collection order is unchanged. The source/harness revisions,
 Python and package versions, seed, phase command, duration, logs, and JUnit reports are retained.
 There are no retries. A failing or timed-out phase does not prevent later phases or other iterations.
-Unit, functional GUI, and latency phases have 5-, 30-, and 5-minute limits; each VM has a 55-minute
+Unit and functional GUI phases have 5- and 30-minute limits; each VM has a 55-minute
 job limit. Setup failures or interrupted jobs appear as missing/incomplete reports and fail the campaign.
 
 The Actions summary counts failures by test case and shows failed phases and missing iterations.
@@ -29,11 +29,11 @@ and Markdown, and `soak-inputs` retains the wheel and dependency lock. Artifacts
 days. Use paginated GitHub API calls when listing all jobs/artifacts in a 100-iteration campaign.
 
 This is a diagnostic campaign on Python 3.13; the existing 3.11–3.14 compatibility matrix remains
-separate. A two-iteration pilot can validate infrastructure before scheduling the full campaign.
+separate. A clean combined full Linux verification and a ten-iteration bounded campaign precede the next 100-iteration campaign.
 For 100 iterations with four concurrent VMs, allow roughly 3–5 hours, depending on queueing and
 native test runtime. Unexpected hangs can make it longer; each iteration remains bounded.
 
-## December 11 pilot readiness
+## Historical December 11 pilot readiness
 
 **Infrastructure validated; the midnight diagnostic campaign is ready.** The two-iteration pilot
 [48920598272](https://github.com/cdswindell/PyCab-Qt/actions/runs/48920598272) tested source and harness
@@ -59,3 +59,11 @@ for all 100 iterations. It should include later checked-in fixes rather than reu
 source revision. The known intermittent assertion is a reason to run diagnostics, and does not
 block the campaign now that failure retention and continuation have been verified. The workflow
 has no schedule; the one-time midnight dispatch is managed separately.
+
+## Functional policy and separate performance observations
+
+New campaigns run unit tests and the complete native functional GUI selection (`qt_gui and not qt_performance`). A clean campaign means every requested functional iteration passed with complete reports; it does not claim performance diagnostics passed. Each report records the versioned phase policy, pinned source/harness revisions, seed, logs, and JUnit results. Invalid, duplicate, missing, or failed functional reports keep the aggregate failed.
+
+Run **Qt responsiveness diagnostics** (`qt-performance.yml`) separately with `source_ref` set to the same pinned source SHA. Preserve its outcome and artifact alongside the functional campaign. A failed diagnostic remains a failed diagnostic; it does not become a functional failure or silently become passed. The historical composite 250 ms reference remains separate from release and functional soak decisions.
+
+The earlier three-phase campaign and its 72/28 aggregate remain historical evidence under their original policy; these changes do not reinterpret or overwrite those reports.

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from typing import Any, Sequence
-import xml.etree.ElementTree as ET
+from xml.etree import ElementTree
 
 
 class Phase:
@@ -26,6 +26,12 @@ class Phase:
         self.timeout_seconds = timeout_seconds
         self.native = native
 
+
+PHASE_POLICY = "units-and-functional-v1"
+DIAGNOSTIC_WORKFLOW = "qt-performance.yml"
+# Preserve the subprocess API field in retained JSON artifacts.
+# noinspection SpellCheckingInspection
+RETURN_CODE = "returncode"
 
 PHASES = (
     Phase("units", ("-vv", "-o", "faulthandler_timeout=60"), 300),
@@ -45,24 +51,6 @@ PHASES = (
             "faulthandler_timeout=120",
         ),
         1800,
-        True,
-    ),
-    Phase(
-        "latency",
-        (
-            "-o",
-            "addopts=",
-            "-m",
-            "qt_performance",
-            "-n",
-            "0",
-            "-vv",
-            "-s",
-            "--tb=short",
-            "-o",
-            "faulthandler_timeout=120",
-        ),
-        300,
         True,
     ),
 )
@@ -146,7 +134,7 @@ def execute(
         except OSError as error:
             output.write(f"\nUnable to start phase: {error}\n")
             return {
-                "returncode": 127,
+                RETURN_CODE: 127,
                 "timed_out": False,
                 "elapsed_seconds": time.monotonic() - started,
                 "error": str(error),
@@ -156,7 +144,7 @@ def execute(
                 cleanup_needed = cleanup_process_group(process)
                 process.wait()
     return {
-        "returncode": process.returncode,
+        RETURN_CODE: process.returncode,
         "timed_out": timed_out,
         "elapsed_seconds": time.monotonic() - started,
         "cleanup_needed": cleanup_needed,
@@ -167,8 +155,8 @@ def execute(
 def junit_result(path: Path) -> dict:
     result: dict[str, Any] = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "failed_test_cases": []}
     try:
-        tree = ET.parse(path)
-    except (OSError, ET.ParseError) as error:
+        tree = ElementTree.parse(path)
+    except (OSError, ElementTree.ParseError) as error:
         return dict(result, report_error=str(error))
     for case in tree.iter("testcase"):
         result["tests"] += 1
@@ -206,7 +194,7 @@ def run_iteration(
         directory = profile / name
         directory.mkdir(parents=True, exist_ok=True)
         environment[variable] = str(directory)
-    result = {
+    result: dict[str, Any] = {
         "iteration": iteration,
         "seed": seed,
         "source_sha": source_sha,
@@ -217,6 +205,8 @@ def run_iteration(
         "runner_image": os.environ.get("ImageVersion", "unknown"),
         "packages": package_versions(),
         "ordering": "Default pytest collection order; four-worker loadfile scheduling for functional GUI tests",
+        "phase_policy": PHASE_POLICY,
+        "diagnostics": {"status": "not_run", "workflow": DIAGNOSTIC_WORKFLOW},
         "phases": [],
         "status": "running",
     }
@@ -231,7 +221,7 @@ def run_iteration(
         print(f"Iteration {iteration}, seed {seed}: starting {phase.name}", flush=True)
         execution = execute(command, repository, phase_environment, output / f"{phase.name}.log", phase.timeout_seconds)
         report = junit_result(junit)
-        passed = execution["returncode"] == 0 and not execution["timed_out"] and not report.get("report_error")
+        passed = execution[RETURN_CODE] == 0 and not execution["timed_out"] and not report.get("report_error")
         passed = passed and not report["failures"] and not report["errors"]
         phase_result = dict(vars(phase), **execution, **report, status="passed" if passed else "failed")
         result["phases"].append(phase_result)
@@ -261,11 +251,14 @@ def aggregate_reports(directory: Path, expected: int, source_sha: str, harness_s
                 raise ValueError(f"Source/harness mismatch in iteration {index}")
             if report.get("status") not in {"passed", "failed", "running"}:
                 raise ValueError(f"Invalid status in iteration {index}")
+            if report.get("phase_policy") != PHASE_POLICY:
+                raise ValueError(f"Unexpected phase policy in iteration {index}")
             phases = report.get("phases")
             if not isinstance(phases, list):
                 raise ValueError(f"Invalid phase reports in iteration {index}")
             if report["status"] == "passed" and (
-                {phase.get("name") for phase in phases} != {phase.name for phase in PHASES}
+                len(phases) != len(PHASES)
+                or {phase.get("name") for phase in phases} != {phase.name for phase in PHASES}
                 or any(phase.get("status") != "passed" for phase in phases)
             ):
                 raise ValueError(f"Incomplete passing report in iteration {index}")
@@ -294,7 +287,7 @@ def aggregate_reports(directory: Path, expected: int, source_sha: str, harness_s
                         "iteration": index,
                         "phase": phase["name"],
                         "seed": report.get("seed"),
-                        "returncode": phase.get("returncode"),
+                        RETURN_CODE: phase.get(RETURN_CODE),
                         "timed_out": phase.get("timed_out", False),
                         "report_error": phase.get("report_error"),
                     }
@@ -303,6 +296,8 @@ def aggregate_reports(directory: Path, expected: int, source_sha: str, harness_s
     return {
         "source_sha": source_sha,
         "harness_sha": harness_sha,
+        "phase_policy": PHASE_POLICY,
+        "diagnostics": {"status": "not_included", "workflow": DIAGNOSTIC_WORKFLOW, "source_sha": source_sha},
         "expected_iterations": expected,
         "reported_iterations": len(reports),
         "passed_iterations": sorted(passed),
@@ -327,11 +322,13 @@ def markdown_summary(result: dict) -> str:
         f"Iterations: **{len(result['passed_iterations'])} passed**, **{len(result['failed_iterations'])} failed**, "
         f"**{len(result['missing_iterations'])} missing** / {result['expected_iterations']} requested.",
         "",
+        "Functional policy: units plus native GUI tests excluding `qt_performance`.",
+        "Performance diagnostics are not included or claimed passed; run `qt-performance.yml` separately on the same source SHA.",
         "Every iteration retains its seed, package versions, phase logs, and JUnit reports in its artifact.",
         "",
     ]
     if result["timings"]:
-        durations = [item["seconds"] for item in result["timings"]]
+        durations = [float(item["seconds"]) for item in result["timings"]]
         lines += [
             f"Phase runtime per iteration: {min(durations):.1f}–{max(durations):.1f} seconds; {sum(durations):.1f} total runner seconds.",
             "",
@@ -350,7 +347,7 @@ def markdown_summary(result: dict) -> str:
             "| ---: | ---: | --- | ---: | --- |",
         ]
         lines += [
-            f"| {phase['iteration']} | {phase['seed']} | {phase['phase']} | {phase['returncode']} | {phase['timed_out']} |"
+            f"| {phase['iteration']} | {phase['seed']} | {phase['phase']} | {phase[RETURN_CODE]} | {phase['timed_out']} |"
             for phase in result["phase_failures"]
         ]
     if result["missing_iterations"]:

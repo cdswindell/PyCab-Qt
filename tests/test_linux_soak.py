@@ -1,4 +1,4 @@
-"""Exercise diagnostic execution without hiding failures or losing later phases."""
+"""Exercise functional soak execution without hiding failures or claiming diagnostics passed."""
 
 import json
 import os
@@ -22,30 +22,36 @@ def test_invalid_campaign_is_rejected(count, seed):
         runner.plan(count, seed)
 
 
-def test_failure_retains_reports_and_does_not_prevent_later_phases(tmp_path):
+@pytest.mark.parametrize("failed_phase", ["units", "functional"])
+def test_failure_retains_reports_and_does_not_prevent_later_phases(tmp_path, failed_phase):
     phases = []
-    for name in ("units", "functional", "latency"):
+    for name in ("units", "functional"):
         source = tmp_path / f"test_{name}.py"
         # The environment variable name is a Python-defined constant.
         # noinspection SpellCheckingInspection
         assertion = (
-            "assert False, 'retained failure'" if name == "units" else "assert os.environ['PYTHONHASHSEED'] == '73'"
+            "assert False, 'retained failure'"
+            if name == failed_phase
+            else "assert os.environ['PYTHONHASHSEED'] == '73'"
         )
         source.write_text(f"import os\n\ndef test_{name}():\n    {assertion}\n", encoding="utf-8")
         phases.append(runner.Phase(name, ("-q", "-o", "addopts=", str(source)), 30))
     destination = tmp_path / "results"
     report = runner.run_iteration(tmp_path, destination, 1, 73, "source", "harness", phases)
     assert report["status"] == "failed"
-    assert [phase["status"] for phase in report["phases"]] == ["failed", "passed", "passed"]
-    for name in ("units", "functional", "latency"):
+    assert [phase["status"] for phase in report["phases"]] == [
+        "failed" if name == failed_phase else "passed" for name in ("units", "functional")
+    ]
+    assert report["diagnostics"] == {"status": "not_run", "workflow": "qt-performance.yml"}
+    for name in ("units", "functional"):
         assert (destination / f"{name}.xml").is_file()
         assert (destination / f"{name}.log").is_file()
     summary = runner.aggregate_reports(destination, 1, "source", "harness")
     assert summary["status"] == "failed"
-    assert summary["test_totals"]["tests"] == 3
-    assert summary["failed_test_counts"] == {"test_units::test_units": 1}
+    assert summary["test_totals"]["tests"] == 2
+    assert summary["failed_test_counts"] == {f"test_{failed_phase}::test_{failed_phase}": 1}
     assert summary["failed_iterations"] == [1]
-    assert "retained failure" in (destination / "units.log").read_text(encoding="utf-8")
+    assert "retained failure" in (destination / f"{failed_phase}.log").read_text(encoding="utf-8")
 
 
 def test_timeout_retains_partial_output_and_reaps_process(tmp_path):
@@ -58,7 +64,7 @@ def test_timeout_retains_partial_output_and_reaps_process(tmp_path):
         1,
     )
     assert result["timed_out"]
-    assert result["returncode"] != 0
+    assert result[runner.RETURN_CODE] != 0
     assert "before sleep" in log.read_text(encoding="utf-8")
     assert "SOAK TIMEOUT" in log.read_text(encoding="utf-8")
     with pytest.raises(ProcessLookupError):
@@ -77,7 +83,7 @@ def _report(directory: Path, iteration: int, status: str = "failed"):
             "failed_test_cases": [{"id": "same::failure"}] if status == "failed" else [],
             "elapsed_seconds": 2,
         }
-        for name in ("units", "functional", "latency")
+        for name in ("units", "functional")
     ]
     runner.write_json(
         directory / "iteration.json",
@@ -87,6 +93,7 @@ def _report(directory: Path, iteration: int, status: str = "failed"):
             "source_sha": "source",
             "harness_sha": "harness",
             "status": status,
+            "phase_policy": runner.PHASE_POLICY,
             "phases": phases,
         },
     )
@@ -101,7 +108,7 @@ def test_aggregation_retains_each_failed_iteration_and_detects_missing_reports(t
     assert summary["missing_iterations"] == [3]
     # Repeated failures of the same case count once per iteration; phase details remain separate.
     assert summary["failed_test_counts"] == {"same::failure": 2}
-    assert len(summary["phase_failures"]) == 6
+    assert len(summary["phase_failures"]) == 4
 
 
 @pytest.mark.parametrize("corruption", ["duplicate", "malformed", "revision", "empty"])
@@ -122,3 +129,42 @@ def test_aggregation_never_treats_invalid_reports_as_success(tmp_path, corruptio
     summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
     assert summary["status"] == "failed"
     assert summary["problems"]
+
+
+def test_default_campaign_excludes_performance_instead_of_claiming_it_passed():
+    assert [phase.name for phase in runner.PHASES] == ["units", "functional"]
+    functional = runner.PHASES[1]
+    assert functional.arguments[functional.arguments.index("-m") + 1] == "qt_gui and not qt_performance"
+
+
+def test_clean_functional_summary_explicitly_leaves_diagnostics_unreported(tmp_path):
+    _report(tmp_path / "one", 1, "passed")
+    summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
+    assert summary["status"] == "passed"
+    assert summary["diagnostics"] == {
+        "status": "not_included",
+        "workflow": "qt-performance.yml",
+        "source_sha": "source",
+    }
+    markdown = runner.markdown_summary(summary)
+    assert "Performance diagnostics are not included or claimed passed" in markdown
+    assert "same source SHA" in markdown
+
+
+@pytest.mark.parametrize("corruption", ["legacy_policy", "extra_diagnostic", "duplicate_phase", "missing_functional"])
+def test_passing_aggregate_requires_exact_functional_policy(tmp_path, corruption):
+    _report(tmp_path / "one", 1, "passed")
+    path = tmp_path / "one" / "iteration.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if corruption == "legacy_policy":
+        del report["phase_policy"]
+    elif corruption == "extra_diagnostic":
+        report["phases"].append(dict(report["phases"][0], name="latency", status="failed"))
+    elif corruption == "duplicate_phase":
+        report["phases"].append(dict(report["phases"][0]))
+    else:
+        report["phases"] = report["phases"][:1]
+    runner.write_json(path, report)
+    summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
+    assert summary["status"] == "failed" and summary["problems"]
+    assert summary["passed_iterations"] == []
