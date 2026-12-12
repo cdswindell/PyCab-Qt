@@ -27,7 +27,7 @@ jobs:
           "$candidate" --version
       - run: python -m pip install -r tests/requirements.txt
       - run: python scripts/build_nogpio.py
-      - run: python -m pip install dist-nogpio/*.whl
+      - run: python -m pip install dist-nogpio/*.whl "PySide6==6.11.3"
       - name: Generate the original cold scene with input-window markers
         run: |
           mkdir -p native-input-profile
@@ -49,6 +49,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
           PYTHONPATH: .
+          QV4_PROFILE_WRITE_PERF_MAP: 1
         run: |
           set +e
           "$PERF_EXECUTABLE" record -e cpu-clock -F 999 -g --call-graph dwarf -o native-input-profile/perf.data -- "$pythonLocation/bin/python" native-input-profile/scene.py > native-input-profile/scene.log 2>&1
