@@ -116,6 +116,11 @@ def factory(argv):
             assert hint.property("text") == "↑ More Above"
             scroll.setProperty("contentY", 0)
             assert hint.property("text") == "↓ More Below"
+            # Observe actual timer admissions and cancellation, not fixed-duration scroll samples.
+            from PySide6.QtTest import QSignalSpy
+            scroll_timer = guide.findChild(QObject, "deckControlsScrollTimer")
+            assert scroll_timer is not None
+            scroll_ticks = QSignalSpy(getattr(scroll_timer, "triggered"))
             # Both sticks scroll while held, stop at center, and change tabs once per horizontal deflection.
             with (patch.object(deck.left, "on_engine_command") as left_command,
                   patch.object(deck.right, "on_engine_command") as right_command):
@@ -124,17 +129,26 @@ def factory(argv):
                     assert guide.property("appliedScrollResetRevision") == guide.property("scrollResetRevision")
                     scroll.setProperty("contentY", maximum / 2)
                     before = scroll.property("contentY")
+                    previous_ticks = scroll_ticks.count()
                     deck._router.handle(DeckAction("throttle", side, -1, "changed"))
-                    QTest.qWait(100)
+                    assert guide.property("stickScroll") == -1 and scroll_timer.property("running"), side
+                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2
+                               and scroll.property("contentY") > before + 10)
                     assert scroll.property("contentY") > before + 10, side
                     deck._router.handle(DeckAction("throttle", side, 0, "changed"))
+                    assert guide.property("stickScroll") == 0 and not scroll_timer.property("running")
                     before = scroll.property("contentY")
-                    QTest.qWait(80)
+                    previous_ticks = scroll_ticks.count()
+                    app.processEvents()
+                    assert scroll_ticks.count() == previous_ticks, "Center must cancel the repeat source"
                     assert abs(scroll.property("contentY") - before) <= .5, "Center must stop scrolling"
                     deck._router.handle(DeckAction("throttle", side, 1, "changed"))
-                    QTest.qWait(100)
+                    assert guide.property("stickScroll") == 1 and scroll_timer.property("running"), side
+                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2
+                               and scroll.property("contentY") < before - 10)
                     assert scroll.property("contentY") < before - 10, side
                     deck._router.handle(DeckAction("throttle", side, 0, "changed"))
+                    assert guide.property("stickScroll") == 0 and not scroll_timer.property("running")
                     deck._router.handle(DeckAction("direction", side, 1, "changed"))
                     assert guide.property("sectionId") == "rosters", side
                     deck._router.handle(DeckAction("direction", side, 1, "changed"))
@@ -148,9 +162,13 @@ def factory(argv):
                 deck._router.handle(DeckAction("dpad_left", "focused", 1, "pressed"))
                 assert guide.property("sectionId") == "engine"
                 deck._router.handle(DeckAction("throttle", "left", -1, "changed"))
+                assert guide.property("stickScroll") == -1 and scroll_timer.property("running")
                 deck.release()
+                assert guide.property("stickScroll") == 0 and not scroll_timer.property("running")
                 before = scroll.property("contentY")
-                QTest.qWait(80)
+                previous_ticks = scroll_ticks.count()
+                app.processEvents()
+                assert scroll_ticks.count() == previous_ticks, "Release must cancel the repeat source"
                 assert abs(scroll.property("contentY") - before) <= .5, "Disconnect/release must stop Help scrolling"
                 left_command.assert_not_called()
                 right_command.assert_not_called()
