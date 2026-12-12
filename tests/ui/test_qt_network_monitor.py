@@ -9,15 +9,18 @@ import sys
 from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
+import weakref
 
 import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
+from shiboken6 import isValid
 
 from pytrain.utils.wifi_info import WiFiSnapshot
 from pytrain_ui.qt import network_monitor as module
+from pytrain_ui.qt import admin_controller as admin_module
 from pytrain_ui.qt.admin_controller import AdminController
 from pytrain_ui.qt.network_monitor import NetworkMonitor, NetworkReading
 
@@ -25,6 +28,31 @@ from pytrain_ui.qt.network_monitor import NetworkMonitor, NetworkReading
 @pytest.fixture
 def app():
     return QCoreApplication.instance() or QCoreApplication([])
+
+
+@pytest.fixture
+def create_monitor(app):
+    references, destroyed_threads = [], []
+    gui_thread = get_ident()
+
+    def create(**options):
+        monitor = NetworkMonitor(parent=app, **options)
+        monitor.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+        references.append(weakref.ref(monitor))
+        return monitor
+
+    try:
+        yield create
+    finally:
+        for reference in references:
+            retiring_monitor = reference()
+            if retiring_monitor is not None and isValid(retiring_monitor):
+                try:
+                    retiring_monitor.close()
+                finally:
+                    retiring_monitor.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert destroyed_threads == [gui_thread] * len(references)
 
 
 class PendingQueries:
@@ -152,10 +180,10 @@ def test_macos_wireless_port_is_not_reported_as_wired(monkeypatch):
     assert module.macos_wired_port("en0") is None
 
 
-def test_visible_panels_share_one_query_and_stop_refreshing_when_hidden(app):
+def test_visible_panels_share_one_query_and_stop_refreshing_when_hidden(app, create_monitor):
     pending = PendingQueries()
     query = Mock(return_value=wifi_reading())
-    monitor = NetworkMonitor(query=query, submit=pending.submit)
+    monitor = create_monitor(query=query, submit=pending.submit)
     left, right = object(), object()
     timer = monitor.findChild(QTimer)
     assert timer is not None
@@ -186,10 +214,10 @@ def test_visible_panels_share_one_query_and_stop_refreshing_when_hidden(app):
         monitor.close()
 
 
-def test_stale_completion_cannot_replace_reopened_panel_reading(app):
+def test_stale_completion_cannot_replace_reopened_panel_reading(app, create_monitor):
     pending = PendingQueries()
     query = Mock(side_effect=[wifi_reading(20), wifi_reading(100)])
-    monitor = NetworkMonitor(query=query, submit=pending.submit)
+    monitor = create_monitor(query=query, submit=pending.submit)
     owner = object()
     try:
         monitor.set_active(owner, True)
@@ -204,10 +232,10 @@ def test_stale_completion_cannot_replace_reopened_panel_reading(app):
         monitor.close()
 
 
-def test_query_failure_clears_previous_reading_and_refresh_can_recover(app):
+def test_query_failure_clears_previous_reading_and_refresh_can_recover(app, create_monitor):
     pending = PendingQueries()
     query = Mock(side_effect=[wifi_reading(), OSError("No permission"), wifi_reading(40)])
-    monitor = NetworkMonitor(query=query, submit=pending.submit)
+    monitor = create_monitor(query=query, submit=pending.submit)
     try:
         monitor.set_active(object(), True)
         pending.finish(app)
@@ -222,7 +250,7 @@ def test_query_failure_clears_previous_reading_and_refresh_can_recover(app):
         monitor.close()
 
 
-def test_background_results_are_applied_only_on_the_qt_owner_thread(app):
+def test_background_results_are_applied_only_on_the_qt_owner_thread(app, create_monitor):
     completed = Event()
     owner_thread = get_ident()
     query_threads = []
@@ -232,7 +260,7 @@ def test_background_results_are_applied_only_on_the_qt_owner_thread(app):
         query_threads.append(get_ident())
         return wifi_reading()
 
-    monitor = NetworkMonitor(query=query)
+    monitor = create_monitor(query=query)
     monitor.sampleReady.connect(lambda *_: completed.set(), Qt.ConnectionType.DirectConnection)
     monitor.changed.connect(lambda: changed_threads.append(get_ident()))
     try:
@@ -247,7 +275,7 @@ def test_background_results_are_applied_only_on_the_qt_owner_thread(app):
         monitor.close()
 
 
-def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app):
+def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app, create_monitor):
     started, release, finished = Event(), Event(), Event()
 
     def query() -> NetworkReading:
@@ -258,7 +286,7 @@ def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app)
         finally:
             finished.set()
 
-    monitor = NetworkMonitor(query=query)
+    monitor = create_monitor(query=query)
     changes = Mock()
     monitor.changed.connect(changes)
     try:
@@ -277,14 +305,32 @@ def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app)
         monitor.close()
 
 
-def test_admin_panels_share_network_monitor_and_release_visibility_on_close(app):
+def test_admin_panels_share_network_monitor_and_release_visibility_on_close(app, create_monitor, monkeypatch):
     pending = PendingQueries()
-    monitor = NetworkMonitor(query=wifi_reading, submit=pending.submit)
+    monitor = create_monitor(query=wifi_reading, submit=pending.submit)
+    update_calls, retired = [], []
+    both_checked = Event()
+    owner_thread = get_ident()
+
+    def check_update():
+        update_calls.append(get_ident())
+        if len(update_calls) == 2:
+            both_checked.set()
+        return "This device: deterministic unit-test update status"
+
+    # Keep real task workers, but this network-card test must never launch Git or HTTP.
+    monkeypatch.setattr(admin_module, "check_gui_update", check_update)
+    monkeypatch.setattr(admin_module, "installed_flatpak_tag", lambda: None)
     left, right = AdminController(monitor), AdminController(monitor)
+    for controller in (left, right):
+        controller.setParent(app)
+        controller.destroyed.connect(lambda: retired.append(get_ident()), Qt.ConnectionType.DirectConnection)
     try:
         assert left.network is right.network
         left.setNetworkVisible(True)
         right.setNetworkVisible(True)
+        assert both_checked.wait(2), "Both real update workers must run the injected checker"
+        assert all(thread != owner_thread for thread in update_calls)
         assert len(pending.jobs) == 1
         left.close()
         pending.finish(app)
@@ -296,6 +342,10 @@ def test_admin_panels_share_network_monitor_and_release_visibility_on_close(app)
         left.close()
         right.close()
         monitor.close()
+        left.deleteLater()
+        right.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert retired == [owner_thread, owner_thread]
 
 
 @pytest.mark.qt_gui
