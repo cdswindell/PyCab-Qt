@@ -3,88 +3,162 @@
 import os
 import subprocess
 import sys
-from threading import Event, Thread
+from collections import deque
+from threading import Event, Thread, current_thread
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QCoreApplication, QEvent, QObject
 
 from pytrain.gui.accessories import bootstrap_accessories
 from pytrain.accessories.accessory_registry import AccessoryRegistry
+from pytrain_ui.qt import snapshot_loader as snapshot_module
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
+from tests.ui.manual_timer import ManualTimer
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP
 
 
-def wait_for(predicate):
-    for _ in range(100):
-        if predicate():
-            return
-        QTest.qWait(10)
-    assert predicate()
+@pytest.fixture
+def snapshot_sequence(monkeypatch):
+    application = QCoreApplication.instance() or QCoreApplication([])
+    owner = QObject(application)
+    events, timers, values, loaders = [], [], [], []
+    jobs = deque()
+
+    def timer_factory(parent):
+        timer = ManualTimer(parent, events)
+        timers.append(timer)
+        return timer
+
+    def submit(job):
+        events.append(("submit",))
+        jobs.append(job)
+
+    def publish(value):
+        events.append(("publish", value))
+        values.append(value)
+
+    def create(read, **options):
+        def capture():
+            result = read()
+            events.append(("capture", result))
+            return result
+
+        loader = SnapshotLoader(capture, owner, submit=submit, **options)
+        loader.ready.connect(publish)
+        loaders.append(loader)
+        return loader
+
+    # Patch the existing Qt constructor seam, retaining its public API spelling.
+    # noinspection SpellCheckingInspection
+    monkeypatch.setattr(snapshot_module, "QTimer", timer_factory)
+    yield SimpleNamespace(app=application, create=create, events=events, timers=timers, jobs=jobs, values=values)
+    for owned_loader in loaders:
+        owned_loader.close()
+    jobs.clear()
+    owner.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_snapshot_bursts_keep_one_reader_and_one_follow_up():
-    app = QCoreApplication.instance() or QCoreApplication([])
-    work, results = [], []
+def test_snapshot_bursts_keep_one_reader_and_one_follow_up(snapshot_sequence):
+    sequence = snapshot_sequence
     read = Mock(side_effect=["first", "latest"])
-    loader = SnapshotLoader(read, submit=work.append)
-    loader.ready.connect(results.append)
-    try:
-        for _ in range(1000):
-            loader.refresh()
-        wait_for(lambda: len(work) == 1)
-        for _ in range(1000):
-            loader.refresh()
-        QTest.qWait(50)
-        assert len(work) == 1 and not results
-        work.pop()()
-        app.processEvents()
-        assert results == [], "An invalidated snapshot must not replace the current model"
-        wait_for(lambda: len(work) == 1)
-        work.pop()()
-        app.processEvents()
-        assert results == ["latest"]
-        QTest.qWait(50)
-        assert not work and read.call_count == 2
-    finally:
-        loader.close()
+    loader = sequence.create(read)
+    timer = sequence.timers[0]
+    for _ in range(1000):
+        loader.refresh()
+    assert sequence.events == [("schedule",)]
+    assert not sequence.jobs
+    read.assert_not_called()
+    timer.fire()
+    assert len(sequence.jobs) == 1 and not timer.isActive()
+    for _ in range(1000):
+        loader.refresh()
+    assert len(sequence.jobs) == 1 and not timer.isActive() and not sequence.values
+    sequence.jobs.popleft()()
+    assert not sequence.values, "Capture must not publish before queued Qt completion"
+    sequence.app.processEvents()
+    assert not sequence.values, "An invalidated capture must not replace the current model"
+    assert timer.isActive() and not sequence.jobs
+    timer.fire()
+    sequence.jobs.popleft()()
+    assert not sequence.values
+    sequence.app.processEvents()
+    assert sequence.values == ["latest"]
+    assert not sequence.jobs and not timer.isActive() and read.call_count == 2
+    assert sequence.events == [
+        ("schedule",),
+        ("deadline",),
+        ("submit",),
+        ("capture", "first"),
+        ("schedule",),
+        ("deadline",),
+        ("submit",),
+        ("capture", "latest"),
+        ("publish", "latest"),
+    ]
 
 
-def test_snapshot_read_failure_retains_previous_value_and_allows_refresh(caplog):
-    app = QCoreApplication.instance() or QCoreApplication([])
-    work, results = [], []
-    loader = SnapshotLoader(Mock(side_effect=["good", OSError("unavailable"), "recovered"]), submit=work.append)
-    loader.ready.connect(results.append)
-    try:
-        for count in (1, 1, 2):
-            loader.refresh()
-            wait_for(lambda: len(work) == 1)
-            work.pop()()
-            app.processEvents()
-            assert len(results) == count
-        assert results == ["good", "recovered"]
-        assert "unavailable" in caplog.text
-    finally:
-        loader.close()
+def test_snapshot_read_failure_retains_previous_value_and_allows_refresh(snapshot_sequence, caplog):
+    sequence = snapshot_sequence
+    loader = sequence.create(Mock(side_effect=["good", OSError("unavailable"), "recovered"]))
+    timer = sequence.timers[0]
+    for expected in (["good"], ["good"], ["good", "recovered"]):
+        previous = list(sequence.values)
+        loader.refresh()
+        timer.fire()
+        assert len(sequence.jobs) == 1
+        sequence.jobs.popleft()()
+        assert sequence.values == previous
+        sequence.app.processEvents()
+        assert sequence.values == expected
+        assert not sequence.jobs and not timer.isActive()
+    assert "unavailable" in caplog.text
+    assert [event for event in sequence.events if event[0] == "publish"] == [
+        ("publish", "good"),
+        ("publish", "recovered"),
+    ]
 
 
-def test_snapshot_close_discards_in_flight_and_queued_results():
-    app = QCoreApplication.instance() or QCoreApplication([])
-    work, results = [], []
+@pytest.mark.parametrize("completion", ["before_close", "after_close"])
+def test_snapshot_close_discards_in_flight_and_queued_results(snapshot_sequence, completion):
+    sequence = snapshot_sequence
     read = Mock(return_value="late")
-    loader = SnapshotLoader(read, submit=work.append)
-    loader.ready.connect(results.append)
+    loader = sequence.create(read)
+    timer = sequence.timers[0]
     loader.refresh()
-    wait_for(lambda: len(work) == 1)
-    work.pop()()
+    timer.fire()
+    assert len(sequence.jobs) == 1
+    if completion == "before_close":
+        sequence.jobs.popleft()()
     loader.close()
-    app.processEvents()
+    assert sequence.events[-1] == ("cancel",) and not timer.isActive()
+    if completion == "after_close":
+        sequence.jobs.popleft()()
+    sequence.app.processEvents()
+    assert not sequence.values and not sequence.jobs
+    events = list(sequence.events)
     loader.refresh()
-    QTest.qWait(50)
-    assert not results and not work
+    sequence.app.processEvents()
+    assert sequence.events == events and not timer.isActive()
+    read.assert_called_once_with()
+
+
+def test_snapshot_close_cancels_an_unstarted_deadline(snapshot_sequence):
+    sequence = snapshot_sequence
+    read = Mock(return_value="unreachable")
+    loader = sequence.create(read)
+    loader.refresh()
+    loader.close()
+    assert sequence.events == [("schedule",), ("cancel",)]
+    assert not sequence.timers[0].isActive() and not sequence.jobs
+    loader.refresh()
+    sequence.app.processEvents()
+    read.assert_not_called()
+    assert not sequence.jobs and not sequence.values
 
 
 def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
@@ -92,11 +166,32 @@ def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
     registry = object.__new__(AccessoryRegistry)
     AccessoryRegistry.__init__(registry)
     entered, release, second_started, second_done = Event(), Event(), Event(), Event()
-    errors = []
+    errors, order = [], []
+    requested, acquired = Event(), Event()
+    # Observe the real lock boundary instead of inferring blocking from 50 ms.
+    # noinspection PyProtectedMember
+    bootstrap_lock = registry._bootstrap_lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if current_thread() is second:
+                order.append("second requested")
+                requested.set()
+            bootstrap_lock.acquire()
+            if current_thread() is second:
+                order.append("second acquired")
+                acquired.set()
+            return self
+
+        def __exit__(self, *_):
+            bootstrap_lock.release()
+
+    monkeypatch.setattr(registry, "_bootstrap_lock", ObservedLock())
 
     def register(_registry):
         entered.set()
         assert release.wait(2)
+        order.append("registration completed")
 
     registration = Mock(side_effect=register)
     monkeypatch.setattr(bootstrap_accessories, "register_all_accessory_types", registration)
@@ -119,7 +214,8 @@ def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
         assert entered.wait(1)
         second.start()
         assert second_started.wait(1)
-        assert not second_done.wait(0.05)
+        assert requested.wait(1)
+        assert not acquired.is_set() and not second_done.is_set()
         assert registration.call_count == 1
     finally:
         release.set()
@@ -128,6 +224,7 @@ def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
             second.join(1)
     assert not errors and not first.is_alive() and not second.is_alive()
     assert registry.is_bootstrapped and registration.call_count == 1
+    assert order == ["second requested", "registration completed", "second acquired"]
 
 
 # Exercise real pane navigation while production snapshot workers are blocked.
