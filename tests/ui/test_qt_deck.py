@@ -428,13 +428,54 @@ def factory(argv):
             QTest.qWait(30)
             target_list = left.findChild(QObject, "deckTargetList")
             assert target_list.property("overflow"), "Long target lists must remain scrollable"
-            for target in target_list.property("contentItem").childItems():
-                if not target.objectName().startswith("deckTarget-"):
-                    continue
+            from PySide6.QtQml import QQmlExpression
+            original_content_y = target_list.property("contentY")
+
+            def list_expression(source):
+                expression = QQmlExpression(QQmlEngine.contextForObject(target_list), target_list, source)
+                value = expression.evaluate()
+                assert not expression.hasError(), expression.error().toString()
+                return value[0] if isinstance(value, tuple) else value
+
+            for target_index in range(target_list.property("count")):
+                # Cached offscreen delegates can be mid-incubation and are not painted.
+                # Inspect every model row after it enters the actual viewport instead.
+                frame_checkpoint = [len(painted_frames), None, 0]
+
+                def rendered_target_ready():
+                    if frame_checkpoint[2] >= 2:
+                        return True
+                    list_expression(f"positionViewAtIndex({target_index}, ListView.Contain)")
+                    candidate = list_expression(f"itemAtIndex({target_index})")
+                    window.update()
+                    if candidate is None or not candidate.isComponentComplete():
+                        return False
+                    candidate_name = visual_named(candidate, "activeTargetName")
+                    candidate_state = visual_named(candidate, "activeTargetState")
+                    if candidate_name is None or candidate_state is None:
+                        return False
+                    layout = candidate_name.parentItem()
+                    if not layout.isComponentComplete() or layout.width() <= 0 or layout.height() <= 0:
+                        return False
+                    top = candidate.y() - target_list.property("contentY")
+                    if top < -.5 or top + candidate.height() > target_list.height() + .5:
+                        return False
+                    if len(painted_frames) <= frame_checkpoint[0]:
+                        return False
+                    geometry = tuple((item.x(), item.y(), item.width(), item.height())
+                                     for item in (candidate, layout, candidate_name, candidate_state))
+                    frame_checkpoint[0] = len(painted_frames)
+                    frame_checkpoint[2] = frame_checkpoint[2] + 1 if geometry == frame_checkpoint[1] else 1
+                    frame_checkpoint[1] = geometry
+                    return frame_checkpoint[2] >= 2
+
+                wait_until(rendered_target_ready,
+                           "Every Active card must complete layout and paint inside the viewport")
+                target = list_expression(f"itemAtIndex({target_index})")
                 name = visual_named(target, "activeTargetName")
                 state = visual_named(target, "activeTargetState")
                 gap = state.y() - name.y() - name.height()
-                assert 0 <= gap <= 3, {
+                gap_diagnostic = {
                     "gap": gap, "target": target.objectName(),
                     "target_size": [target.width(), target.height()],
                     "name_geometry": [name.x(), name.y(), name.width(), name.height()],
@@ -449,11 +490,45 @@ def factory(argv):
                     "frame_after_targets_ready": any(frame >= targets_ready_at for frame in painted_frames),
                     "exposed": window.isExposed(), "scene_graph_ready": window.isSceneGraphInitialized(),
                 }
+                if not 0 <= gap <= 3:
+                    # Observe recovery only after the original failure is captured. This must
+                    # still fail even if an asynchronously incubated delegate later settles.
+                    def snapshot():
+                        layout = name.parentItem()
+                        return {
+                            "at": monotonic(), "gap": state.y() - name.y() - name.height(),
+                            "target_y": target.y(), "viewport_height": target_list.height(),
+                            "content_y": target_list.property("contentY"),
+                            "target_visible": target.isVisible(),
+                            "target_component_complete": target.isComponentComplete(),
+                            "layout_component_complete": layout.isComponentComplete(),
+                            "layout_size": [layout.width(), layout.height()],
+                            "name_geometry": [name.x(), name.y(), name.width(), name.height()],
+                            "state_geometry": [state.x(), state.y(), state.width(), state.height()],
+                            "frame_count": len(painted_frames),
+                            "last_frame_at": painted_frames[-1] if painted_frames else None,
+                        }
+                    try:
+                        gap_diagnostic["initial_delegate"] = snapshot()
+                        window.requestUpdate()
+                        QTest.qWait(60)
+                        gap_diagnostic["after_next_frame_request"] = snapshot()
+                        maximum_y = max(0, target_list.property("contentHeight") - target_list.height())
+                        target_list.setProperty("contentY", min(maximum_y, max(0, target.y())))
+                        window.requestUpdate()
+                        QTest.qWait(60)
+                        gap_diagnostic["after_scroll_into_view"] = snapshot()
+                    except Exception as diagnostic_error:
+                        gap_diagnostic["observation_error"] = repr(diagnostic_error)
+                assert 0 <= gap <= 3, gap_diagnostic
                 assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
                 dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
                 wait_until(lambda: dismiss.width() == dismiss.height() == 44,
                            "Deck dismiss key geometry must finish after the profile change")
                 assert dismiss.width() == dismiss.height() == 44
+            target_list.setProperty("contentY", original_content_y)
+            window.requestUpdate()
+            QTest.qWait(20)
             assert target_list.height() >= 4 * 106, "At least four complete target tiles should fit"
             target_list.setProperty("contentY", max(0, target_list.property("contentHeight") - target_list.height()))
             assert target_list.property("contentY") > 0
