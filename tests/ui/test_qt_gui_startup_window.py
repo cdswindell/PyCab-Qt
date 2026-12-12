@@ -64,6 +64,7 @@ runtime = SimpleNamespace(
     is_synchronized=lambda: True,
 )
 failures = []
+completed_checks = []
 deck = sys.argv[1] == "deck"
 seen = []
 
@@ -388,6 +389,7 @@ def factory(argv):
                         "Preview controls must remain usable while a modal panel is open"
                     )
             assert seen, "The startup handle must notify subscribers"
+            completed_checks.append(sys.argv[1])
         except Exception:
             failures.append(traceback.format_exc())
         finally:
@@ -425,6 +427,7 @@ with (
     assert gui.run() == 0
     phase("gui-run-return")
 assert not failures, "\n".join(failures)
+assert completed_checks == [sys.argv[1]], "Startup native checks did not complete"
 print("STARTUP_GUI_OK")
 phase("python-tail")
 """
@@ -461,3 +464,14 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
     assert "watchdog expired after 20s" in message
     assert "last phase" in message
     assert "native stack" in message
+
+
+@pytest.mark.qt_gui
+def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
+    pytest.importorskip("PySide6")
+    source = WINDOW_CHECK.replace("QTimer.singleShot(400, check)", "QTimer.singleShot(0, app.quit)")
+    assert source != WINDOW_CHECK
+    result = run_native_program(source, arguments=("cab",), timeout=20)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Startup native checks did not complete" in result.stderr, result.stdout + result.stderr
+    assert "STARTUP_GUI_OK" not in result.stdout
