@@ -39,6 +39,8 @@ def factory(argv):
             windows = [window for window in app.allWindows() if window.isVisible()]
             assert len(windows) == 1, "Steam Deck must use one native window"
             window = windows[0]
+            painted_frames = []
+            window.frameSwapped.connect(lambda: painted_frames.append(monotonic()))
             assert (window.width(), window.height()) == (1280, 800)
             left = window.property("leftPane")
             right = window.property("rightPane")
@@ -222,7 +224,9 @@ def factory(argv):
                     # The scope change schedules layout polish; wait for its geometry,
                     # keeping the same one-pixel requirement under parallel CI load.
                     wait_until(
-                        lambda: abs(title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x() - workspace.width() / 2) <= 1,
+                        lambda: abs(
+                            title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x() - workspace.width() / 2
+                        ) <= 1,
                         message=scope + " title layout did not center",
                     )
                     title_center = title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x()
@@ -405,6 +409,7 @@ def factory(argv):
                 if not expected_deck:
                     assert left.findChild(QObject, "cabPageTabs").height() == 56
                     assert not left.findChild(QObject, "variableCabControl").property("fullWidthThumb")
+            profile_changed_at = monotonic()
             left.setProperty("previewProfile", "")
             left.setProperty("deckPane", True)
             selection = deck.left.controllers["selectedEngineController"]
@@ -419,6 +424,7 @@ def factory(argv):
             for address in range(2, 9):
                 selection.selectEngine(address)
             wait_until(lambda: selection.count >= 10, "Newly discovered selections must enter the working set")
+            targets_ready_at = monotonic()
             QTest.qWait(30)
             target_list = left.findChild(QObject, "deckTargetList")
             assert target_list.property("overflow"), "Long target lists must remain scrollable"
@@ -427,7 +433,22 @@ def factory(argv):
                     continue
                 name = visual_named(target, "activeTargetName")
                 state = visual_named(target, "activeTargetState")
-                assert 0 <= state.y() - name.y() - name.height() <= 3
+                gap = state.y() - name.y() - name.height()
+                assert 0 <= gap <= 3, {
+                    "gap": gap, "target": target.objectName(),
+                    "target_size": [target.width(), target.height()],
+                    "name_geometry": [name.x(), name.y(), name.width(), name.height()],
+                    "state_geometry": [state.x(), state.y(), state.width(), state.height()],
+                    "name_implicit_height": name.implicitHeight(), "state_implicit_height": state.implicitHeight(),
+                    "same_parent": name.parentItem() is state.parentItem(),
+                    "parent_size": [name.parentItem().width(), name.parentItem().height()],
+                    "deck_layout": left.property("steamDeckLayout"),
+                    "profile_changed_at": profile_changed_at, "targets_ready_at": targets_ready_at,
+                    "frame_count": len(painted_frames),
+                    "last_frame_at": painted_frames[-1] if painted_frames else None,
+                    "frame_after_targets_ready": any(frame >= targets_ready_at for frame in painted_frames),
+                    "exposed": window.isExposed(), "scene_graph_ready": window.isSceneGraphInitialized(),
+                }
                 assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
                 dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
                 wait_until(lambda: dismiss.width() == dismiss.height() == 44,
