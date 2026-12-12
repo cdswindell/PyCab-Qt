@@ -1,5 +1,7 @@
 """Real-window coverage of buttons-file startup and committed GUI selections."""
 
+import subprocess
+
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -8,6 +10,18 @@ from tests.ui.native_deck_support import run_native_program
 # The embedded child program uses valid Qt API class names.
 # noinspection SpellCheckingInspection
 WINDOW_CHECK = r"""import sys
+import faulthandler
+from time import monotonic as diagnostic_clock
+
+diagnostic_started = diagnostic_clock()
+
+def phase(name, *details):
+    print("NATIVE_PHASE", round(diagnostic_clock() - diagnostic_started, 3), name, *details,
+          file=sys.stderr, flush=True)
+
+faulthandler.enable()
+faulthandler.dump_traceback_later(15, repeat=True)
+phase("child-enter")
 import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -22,6 +36,7 @@ from pytrain.db.components import ConsistComponent
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import QtCabGui
 
+phase("qt-imports-complete")
 store = ComponentStateStore.build()
 for scope, address in (
     (CommandScope.ENGINE, 37),
@@ -87,6 +102,7 @@ def check_all_stop(button):
 
 
 def check_cab_keys(workspace):
+    phase("cab-keys-enter")
     workspace.setProperty("engineCatalogVisible", False)
     QTest.qWait(80)
     view = named("operatingCabView", workspace)
@@ -168,9 +184,12 @@ def check_cab_keys(workspace):
 
 
 def factory(argv):
+    phase("application-factory-enter")
     app = QGuiApplication(argv)
+    app.aboutToQuit.connect(lambda: phase("application-about-to-quit"))
 
     def check():
+        phase("checks-enter")
         try:
             window = next(window for window in app.allWindows() if window.property("activeTarget") is not None)
             context = QQmlEngine.contextForObject(window)
@@ -372,7 +391,9 @@ def factory(argv):
         except Exception:
             failures.append(traceback.format_exc())
         finally:
+            phase("gui-close-enter")
             gui.close()
+            phase("gui-close-return")
 
     QTimer.singleShot(400, check)
     QTimer.singleShot(15000, app.quit)
@@ -395,9 +416,12 @@ with (
         full_screen=False,
     )
     gui.subscribe(seen.append)
+    phase("gui-run-enter")
     assert gui.run() == 0
+    phase("gui-run-return")
 assert not failures, "\n".join(failures)
 print("STARTUP_GUI_OK")
+phase("python-tail")
 """
 
 
@@ -406,7 +430,29 @@ print("STARTUP_GUI_OK")
 @pytest.mark.parametrize("mode", ["cab", "deck"])
 def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode):
     pytest.importorskip("PySide6")
-    result = run_native_program(WINDOW_CHECK, arguments=(mode,), timeout=20)
+    try:
+        result = run_native_program(WINDOW_CHECK, arguments=(mode,), timeout=20)
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        diagnostic = error.stderr or b""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors="replace")
+        pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STARTUP_GUI_OK" in result.stdout
     assert "Error:" not in result.stderr, result.stderr
+
+
+def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
+    def expired(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("native child", 20, output=b"last phase", stderr=b"native stack")
+
+    monkeypatch.setitem(globals(), "run_native_program", expired)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        test_startup_window_preserves_runtime_selection_and_cab_key_geometry("cab")
+    message = str(failure.value)
+    assert "watchdog expired after 20s" in message
+    assert "last phase" in message
+    assert "native stack" in message

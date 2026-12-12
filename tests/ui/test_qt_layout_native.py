@@ -10,6 +10,18 @@ import pytest
 # Embedded Qt identifiers and protocol names retain their public API spelling.
 # noinspection SpellCheckingInspection
 LAYOUT_CHILD = r"""import sys, traceback
+import faulthandler
+from time import monotonic as diagnostic_clock
+
+diagnostic_started = diagnostic_clock()
+
+def phase(name, *details):
+    print("NATIVE_PHASE", round(diagnostic_clock() - diagnostic_started, 3), name, *details,
+          file=sys.stderr, flush=True)
+
+faulthandler.enable()
+faulthandler.dump_traceback_later(15, repeat=True)
+phase("child-enter")
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -135,9 +147,12 @@ def capture(request, **kwargs):
 
 
 def app_factory(argv):
+    phase("application-factory-enter")
     app = QGuiApplication(argv)
+    app.aboutToQuit.connect(lambda: phase("application-about-to-quit"))
 
     def checks():
+        phase("checks-enter")
         try:
             window = next(w for w in app.allWindows() if w.title().startswith("PyTrain"))
             if len(sys.argv) > 2:
@@ -831,6 +846,7 @@ def app_factory(argv):
                 request.command.name == "START_UP_IMMEDIATE" for request in sent if isinstance(request, CommandReq)
             )
             for panel in PANELS:
+                phase("layout-panel", panel)
                 controller.selectPanel(panel)
                 pump_events(30)
                 assert evaluate("String(border.color)", pane) == PANELS[panel][1]
@@ -975,6 +991,7 @@ def app_factory(argv):
             traceback.print_exc()
             failures.append(error)
         finally:
+            phase("application-exit-request", bool(failures))
             app.exit(1 if failures else 0)
 
     QTimer.singleShot(120, checks)
@@ -1009,6 +1026,7 @@ with (
     patch.object(CommandReq, "send", capture),
     patch.object(PdiReq, "send", capture),
 ):
+    phase("run-layout-enter")
     code = run_layout(
         panes,
         width=800 * len(panes),
@@ -1016,6 +1034,7 @@ with (
         full_screen=len(sys.argv) > 2,
         columns=3 if len(sys.argv) > 2 else None,
     )
+phase("run-layout-return")
 assert not failures, failures
 assert code == 0, code
 """
@@ -1025,13 +1044,35 @@ assert code == 0, code
 @pytest.mark.qt_smoke
 @pytest.mark.parametrize("panes,fullscreen", [(1, False), (2, False), (1, True)])
 def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(panes, fullscreen):
-    result = subprocess.run(
-        [sys.executable, "-c", LAYOUT_CHILD, str(panes), *(["fullscreen"] if fullscreen else [])],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=35,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", LAYOUT_CHILD, str(panes), *(["fullscreen"] if fullscreen else [])],
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+            capture_output=True,
+            text=True,
+            timeout=35,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        diagnostic = error.stderr or b""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors="replace")
+        pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "LAYOUT_NATIVE_OK" in result.stdout
+
+
+def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
+    def expired(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("native child", 20, output=b"last phase", stderr=b"native stack")
+
+    monkeypatch.setattr("subprocess.run", expired)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(1, False)
+    message = str(failure.value)
+    assert "watchdog expired after 20s" in message
+    assert "last phase" in message
+    assert "native stack" in message
