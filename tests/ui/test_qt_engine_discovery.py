@@ -28,6 +28,7 @@ from pytrain.pdi.pdi_req import PdiReq
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
 from pytrain_ui.qt.state_info_controller import StateInfoController
+from tests.ui.native_pointer_trace import NativePointerTrace
 
 store = ComponentStateStore.build()
 mode = sys.argv[1]
@@ -64,6 +65,7 @@ def factory(argv):
     app = QGuiApplication(argv)
 
     def checks():
+        pointer_trace = None
         try:
             window = next(surface for surface in app.allWindows() if surface.property("workspace") is not None)
             assert isinstance(window, QQuickWindow)
@@ -91,6 +93,8 @@ def factory(argv):
                 return result[0]
 
             def click(item):
+                pointer_trace.phase = "click:" + (item.objectName() or str(item.property("text")))
+                pointer_trace.record("click-begin", pointer_trace.snapshot())
                 wait_for(item.isVisible)
                 point = item.mapToScene(item.boundingRect().center()).toPoint()
                 QTest.mouseMove(window, point)
@@ -107,7 +111,11 @@ def factory(argv):
                 assert monotonic() - stable_since >= .08, "The discovery control did not settle"
                 clicked = QSignalSpy(item.clicked) if item.metaObject().indexOfSignal("clicked()") >= 0 else None
                 assert window.contentItem().contains(QPointF(point)), (item.objectName(), point, window.size())
+                pointer_trace.record("before-click", pointer_trace.snapshot(QPointF(point)))
+                if item.objectName() == "closeStateInfoButton":
+                    assert not BaseReq.process_sync_reqs.called, "Programming preceded the final Close pointer event"
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
+                pointer_trace.record("after-click", pointer_trace.snapshot(QPointF(point)))
                 if clicked is not None:
                     wait_for(lambda: clicked.count() == 1)
 
@@ -127,6 +135,10 @@ def factory(argv):
                     sleep(.002)
                 assert predicate(), (mode, controller.model, ready)
 
+            pointer_trace = NativePointerTrace(window, {
+                "tmccKeypadSetAddressButton", "tmccKeypadCloseButton",
+                "closeStateInfoButton", "addEngineButton"})
+            BaseReq.process_sync_reqs.side_effect = pointer_trace.programming
             value('changeScope("ENGINE", true)')
             QTest.qWait(40)
             click_text("8")
@@ -166,6 +178,9 @@ def factory(argv):
                     assert workspace.property("stateInfoVisible") and controller.model["creating"]
                     assert controller.model["identity"][0]["value"] == "My Locomotive"
                     assert not ready
+                    pointer_trace.phase = "before-final-Close"
+                    pointer_trace.record("programming-count", BaseReq.process_sync_reqs.call_count)
+                    assert not BaseReq.process_sync_reqs.called, "Discovery must not program the engine before Close"
                     assert not controller.model.get("busy"), "Discovery must not program the draft engine"
                     # Info views share control names; target the active controller's view.
                     click(next(item for item in descendants(value("controllerInfo"))
@@ -206,6 +221,8 @@ def factory(argv):
             print("ENGINE_DISCOVERY_OK")
         except Exception:
             failures.append(traceback.format_exc())
+            if pointer_trace is not None:
+                print("NATIVE_POINTER_TRACE", pointer_trace.events, flush=True)
         finally:
             app.exit(1 if failures else 0)
 
