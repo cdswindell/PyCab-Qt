@@ -1,3 +1,3 @@
 # Raspberry Pi / GPIO variant. Install only one requirements variant.
 -r requirements-common.txt
-pytrain-ogr>=2.17.2,<=3
+pytrain-ogr>=2.17.6,<=3

@@ -1,0 +1,85 @@
+"""Admin identifies the GUI, imported core, and connected server separately."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+from pytrain.db.component_state_store import ComponentStateStore
+from pytrain_ui.qt import admin_controller as module
+
+
+class StatusReader(QObject):
+    ready = Signal(object)
+
+    def __init__(self, read, parent, **_options):
+        super().__init__(parent)
+        self.read = read
+
+    def refresh(self):
+        self.ready.emit(self.read())
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def create_admin(monkeypatch):
+    app = QCoreApplication.instance() or QCoreApplication([])
+    controllers = []
+    monkeypatch.setattr(module, "SnapshotLoader", StatusReader)
+    monkeypatch.setattr(module, "QtStateChangeBridge", Mock())
+    monkeypatch.setattr(module, "BackgroundTasks", Mock())
+    monkeypatch.setattr(module, "is_linux", lambda: False)
+    monkeypatch.setattr(module, "get_display_version", lambda: "2.17.8+")
+    monkeypatch.setattr(module, "get_pytrain_version", lambda: "v2.17.6")
+    monkeypatch.setattr(ComponentStateStore, "get_state", Mock(return_value=None))
+
+    def create(*, server=False, bundle=None, remote=(2, 17, 5)):
+        runtime = SimpleNamespace(is_server=server, server_version=remote, is_synchronized=lambda: False)
+        monkeypatch.setattr(module.PyTrain, "current", Mock(return_value=runtime))
+        monkeypatch.setattr(module, "installed_flatpak_tag", lambda: bundle)
+        controller = module.AdminController(Mock())
+        controllers.append(controller)
+        return controller, runtime
+
+    yield create
+    for owned in controllers:
+        owned.close()
+    app.processEvents()
+
+
+@pytest.mark.parametrize("server", [False, True])
+@pytest.mark.parametrize("bundle", [None, "v9.8.7"])
+def test_gui_and_local_core_versions_never_use_the_bundle_version(create_admin, server, bundle):
+    controller, _ = create_admin(server=server, bundle=bundle)
+    assert controller.guiVersion == "PyCab-Qt 2.17.8+"
+    role = "Server" if server else "Client"
+    assert controller.version == f"PyTrain {role} v2.17.6"
+    assert controller.serverVersion == ("" if server else "PyTrain Server v2.17.5")
+    expected = f"PyCab-Qt 2.17.8+ · PyTrain {role} v2.17.6"
+    if not server:
+        expected += " · PyTrain Server v2.17.5"
+    assert controller.versionSummary == expected
+
+
+def test_client_keeps_remote_version_visible_when_it_is_unavailable(create_admin):
+    controller, runtime = create_admin(remote=None)
+    assert controller.serverVersion == "PyTrain Server version unavailable"
+    runtime.server_version = (2, 17, 9)
+    controller.refresh()
+    assert controller.serverVersion == "PyTrain Server v2.17.9"
+    assert controller.versionSummary.endswith(" · PyTrain Server v2.17.9")
+    runtime.server_version = None
+    controller.refresh()
+    assert controller.serverVersion == "PyTrain Server version unavailable"
+
+
+def test_server_never_displays_a_second_server_version(create_admin):
+    controller, _ = create_admin(server=True, remote=(1, 2, 3))
+    assert controller.version == "PyTrain Server v2.17.6"
+    assert controller.serverVersion == ""

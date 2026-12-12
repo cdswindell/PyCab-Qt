@@ -182,19 +182,10 @@ Rectangle {
                 Label {
                     objectName: root.layoutMode ? "layoutAdminVersion" : "managePyTrainVersion"
                     Layout.fillWidth: true
-                    text: root.admin.version
+                    text: root.admin.versionSummary
                     color: "#bad4ea"
                     font.pixelSize: (root.layoutMode ? 24 : 16) * root.controlScale
-                    elide: Text.ElideRight
-                }
-                Label {
-                    objectName: "managePyTrainServerVersion"
-                    visible: text.length > 0
-                    Layout.fillWidth: true
-                    text: root.admin.serverVersion
-                    color: "#bad4ea"
-                    font.pixelSize: (root.layoutMode ? 24 : 16) * root.controlScale
-                    elide: Text.ElideRight
+                    wrapMode: Text.WordWrap
                 }
             }
             AllStopButton {

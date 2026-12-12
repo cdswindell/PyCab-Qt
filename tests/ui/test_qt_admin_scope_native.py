@@ -23,6 +23,8 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from shiboken6 import delete
 
+from tests.ui.native_deck_support import wait_until
+
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain_ui.qt import admin_controller as module
 from pytrain_ui.qt.qml_runtime import configure_qml_memory
@@ -32,9 +34,14 @@ QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 store = ComponentStateStore.build()
 server = sys.argv[1] == "server"
-runtime = SimpleNamespace(is_server=server, server_version=None, echo=False, debug=False,
+presentation = sys.argv[2]
+runtime = SimpleNamespace(is_server=server, server_version=(2, 17, 5), echo=False, debug=False,
                           is_synchronized=lambda: False)
-with patch.object(module.PyTrain, "current", return_value=runtime):
+with patch.object(module.PyTrain, "current", return_value=runtime), \
+     patch.object(module, "check_flatpak_update", return_value=SimpleNamespace(available=False)), \
+     patch.object(module, "get_pytrain_version", return_value="v2.17.6"), \
+     patch.object(module, "get_display_version", return_value="2.17.8+"), \
+     patch.object(module, "installed_flatpak_tag", return_value="v9.8.7" if presentation == "deck" else None):
     with patch.object(module, "check_gui_update", return_value="This device: PyCab is current"):
         admin = module.AdminController()
 
@@ -43,21 +50,36 @@ path = Path(module.__file__).parent / "qml" / "ManagePanel.qml"
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(path)))
 assert not component.isError(), [error.toString() for error in component.errors()]
 cab = module.QObject()
-panel = component.createWithInitialProperties({"admin": admin, "cab": cab})
+panel = component.createWithInitialProperties({"admin": admin, "cab": cab,
+    "layoutMode": presentation == "controls", "deckLayout": presentation == "deck"})
 assert panel is not None, [error.toString() for error in component.errors()]
 window = QQuickWindow()
-window.resize(800, 1280)
+width, height = (1280, 800) if presentation == "deck" else (800, 1280)
+window.resize(width, height)
 panel.setParentItem(window.contentItem())
-panel.setWidth(800)
-panel.setHeight(1280)
+panel.setWidth(width)
+panel.setHeight(height)
 window.show()
-QTest.qWait(100)
+wait_until(lambda: window.isExposed(), "Management window was not exposed")
+expected_server = "" if server else "PyTrain Server v2.17.5"
+wait_until(lambda: admin.serverVersion == expected_server, "Server version was not published")
+layout = presentation == "controls"
+version_label = panel.findChild(QQuickItem, "layoutAdminVersion" if layout else "managePyTrainVersion")
+expected = "PyCab-Qt 2.17.8+ · PyTrain " + ("Server" if server else "Client") + " v2.17.6"
+if not server:
+    expected += " · " + expected_server
+assert version_label.property("text") == expected
+assert version_label.isVisible()
+assert version_label.width() > 0 and version_label.height() > 0
+assert version_label.property("truncated") is False
+assert version_label.y() >= 0 and version_label.y() + version_label.height() <= panel.height()
 
 local_scope = panel.findChild(QQuickItem, "managePyTrainScopeLocal")
 all_scope = panel.findChild(QQuickItem, "managePyTrainScopeAll")
-update = panel.findChild(QQuickItem, "adminCommand-UPDATE")
-assert update.property("text") == "Update PyCab"
-assert update.isEnabled(), "Update must remain available without an availability check"
+update = panel.findChild(QQuickItem, "layoutAdminUPDATE" if layout else "adminCommand-UPDATE")
+assert update.property("text") == ("Update Available" if presentation == "deck" else "Update PyCab")
+if presentation != "deck" or server:
+    assert update.isEnabled(), "Source updates and fleet updates must remain available"
 assert local_scope.isEnabled() is (not server)
 assert all_scope.isEnabled() is (not server)
 assert all_scope.property("selected") is server
@@ -89,9 +111,10 @@ delete(window)
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
 @pytest.mark.parametrize("role", ["server", "client"])
-def test_management_scope_matches_runtime_role_and_update_stays_available(role):
+@pytest.mark.parametrize("presentation", ["pi", "deck", "controls"])
+def test_management_versions_and_scope_match_runtime_role(role, presentation):
     result = subprocess.run(
-        [sys.executable, "-c", SCOPE_CHILD, role],
+        [sys.executable, "-c", SCOPE_CHILD, role, presentation],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,

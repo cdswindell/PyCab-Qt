@@ -10,7 +10,7 @@ import psutil
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
-from pytrain import get_version
+from pytrain import get_version as get_pytrain_version
 from pytrain.cli.pytrain import PyTrain
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.command_req import CommandReq
@@ -22,6 +22,7 @@ from pytrain.utils.update_policy import self_update_disabled
 
 
 from ..updates import check_gui_update
+from ..version import get_display_version
 from .background_tasks import BackgroundTasks
 from .network_monitor import NetworkMonitor
 from .snapshot_loader import SnapshotLoader
@@ -41,6 +42,8 @@ class AdminController(QObject):
         self._owns_network = network is None
         self._runtime = PyTrain.current(raise_exception=False)
         self._flatpak_tag = installed_flatpak_tag()
+        self._gui_version = f"PyCab-Qt {get_display_version()}"
+        self._core_version = get_pytrain_version()
         self._deck = is_steam_deck()
         self._pi = is_linux() and HostInfo().is_pi
         self._updates_disabled = self_update_disabled()
@@ -127,14 +130,26 @@ class AdminController(QObject):
         self.changed.emit()
 
     @Property(str, constant=True)
+    def guiVersion(self) -> str:
+        return self._gui_version
+
+    @Property(str, constant=True)
     def version(self) -> str:
-        role = "Server" if self._runtime and self._runtime.is_server else "Client"
-        version = self._flatpak_tag or get_version()
-        return f"PyTrain {role} {version}"
+        role = "Server" if self.isServer else "Client"
+        return f"PyTrain {role} {self._core_version}"
 
     @Property(str, notify=changed)
     def serverVersion(self) -> str:
-        return self._reading[0]
+        if self.isServer:
+            return ""
+        return self._reading[0] or "PyTrain Server version unavailable"
+
+    @Property(str, notify=changed)
+    def versionSummary(self) -> str:
+        versions = [self.guiVersion, self.version]
+        if not self.isServer:
+            versions.append(self.serverVersion)
+        return " · ".join(versions)
 
     @Property(str, notify=changed)
     def layoutName(self) -> str:

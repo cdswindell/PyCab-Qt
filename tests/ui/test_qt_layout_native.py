@@ -870,7 +870,7 @@ def app_factory(argv):
                     assert database_status.property("text") == controller.admin.databaseStatus
                     assert local_scope.property("selected") and not all_scope.property("selected")
                     assert not any(item.objectName() == "layoutAllNodes" for item in descendants(pane))
-                    assert named("managePyTrainServerVersion", pane).property("text") == controller.admin.serverVersion
+                    assert named("layoutAdminVersion", pane).property("text") == controller.admin.versionSummary
                     captions = {item.property("text") for item in descendants(pane) if item.isVisible()}
                     assert {
                         "Reload Accessories",
