@@ -15,7 +15,7 @@ from threading import Event
 from time import monotonic, thread_time
 import json
 import sys
-from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem
@@ -37,6 +37,10 @@ component.setData(
 assert component.status() == QQmlComponent.Status.Ready, [error.toString() for error in component.errors()]
 window = component.create()
 key, point = wait_for_native_target(window, lambda: window.findChild(QQuickItem, "key"))
+repeat_timers=[child for child in key.findChildren(QObject)
+               if child.property("interval")==100 and child.property("repeat") is True]
+assert len(repeat_timers)==1, "Observe the actual held-repeat timer, not the hold-progress timer"
+repeat_timer=repeat_timers[0]
 clicks, blocked, returned = [], [], []
 key.clicked.connect(lambda: clicks.append(monotonic()))
 
@@ -57,10 +61,16 @@ if mode == "hide":
     key.setVisible(False)
 elif mode == "disable":
     key.setEnabled(False)
+if mode in ("hide","disable"):
+    # No physical release has been sent: hide/disable must cancel on their own.
+    assert key.property("interactionCanceled")
+    assert not key.property("commandPressed")
+    assert not repeat_timer.property("running"), "Cancellation must stop the actual repeat source"
+    count=len(clicks)
+    app.processEvents()
+    assert len(clicks)==count
 QTest.mouseRelease(window, Qt.LeftButton, pos=point, delay=0)
-count = len(clicks)
-QTest.qWait(150)
-assert len(clicks) == count, "Release, hiding, or disabling must stop every repeat"
+assert not repeat_timer.property("running"), "Late release must leave repetition stopped"
 following = [at for at in clicks if at >= returned[0][0]]
 assert len(following) >= 3, "Observe recovery over multiple actual timer callbacks"
 intervals = [later-earlier for earlier,later in zip(following,following[1:])]
@@ -72,6 +82,14 @@ diagnostic = {
 }
 print("REPEAT_RECOVERY " + json.dumps(diagnostic), flush=True)
 assert all(.07 <= interval <= .16 for interval in intervals), diagnostic
+key.setVisible(True)
+key.setEnabled(True)
+key,point=wait_for_native_target(window,lambda:window.findChild(QQuickItem,"key"))
+count=len(clicks)
+QTest.mousePress(window,Qt.LeftButton,pos=point,delay=0)
+assert len(clicks)==count+1 and repeat_timer.property("running"), "A fresh gesture must rearm exactly once"
+QTest.mouseRelease(window,Qt.LeftButton,pos=point,delay=0)
+assert not repeat_timer.property("running")
 window.close()
 window.deleteLater()
 engine.deleteLater()
