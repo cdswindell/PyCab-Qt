@@ -13,7 +13,7 @@ from pytrain.utils.argument_parser import PyTrainArgumentParser
 from pytrain.utils.ip_tools import find_base_address
 
 from ..updates import register_runtime_updates
-from ..version import get_version
+from ..version import get_display_version
 
 from .app import run_cab
 
@@ -309,7 +309,7 @@ class QtCabCli(CliBase):
             "-v",
             "-version",
             action="version",
-            version=f"PyCab-Qt {get_version()}",
+            version=f"PyCab-Qt {get_display_version()}",
             help="Show PyCab-Qt version and exit",
         )
         parser.add_argument("-help", action="help", help="Show this help message and exit")

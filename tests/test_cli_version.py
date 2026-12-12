@@ -13,9 +13,25 @@ from pytrain_ui import version as gui_version
 from pytrain_ui.qt.pycab import QtCabCli
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("2.17.6", "2.17.6"),
+        ("2.17.6+g71e924334.d20261212", "2.17.6+"),
+        ("2.17.6+", "2.17.6+"),
+        ("3.0.0rc1", "3.0.0rc1"),
+        ("3.0.0rc1+g1234567", "3.0.0rc1+"),
+    ],
+)
+def test_display_version_marks_local_builds_without_hash_or_date(monkeypatch, raw, expected):
+    monkeypatch.setattr(gui_version, "get_version", lambda: raw)
+    assert gui_version.get_display_version() == expected
+    assert gui_version.get_version() == raw
+
+
 @pytest.mark.parametrize("flag", ["-v", "-version"])
 def test_version_parser_exits_before_starting_a_runtime(monkeypatch, capsys, flag):
-    monkeypatch.setattr("pytrain_ui.qt.pycab.get_version", lambda: "7.8.9")
+    monkeypatch.setattr("pytrain_ui.qt.pycab.get_display_version", lambda: "7.8.9")
     with pytest.raises(SystemExit) as stopped:
         QtCabCli.command_parser().parse_args([flag])
     assert stopped.value.code == 0
@@ -61,7 +77,7 @@ def test_version_command_needs_no_display_or_server(tmp_path, command, module, f
     if installation == "source":
         arguments = [sys.executable, str(root / "cli" / f"{command}.py"), flag]
         working_directory = root
-        expected = gui_version.get_version()
+        expected = gui_version.get_display_version()
     else:
         # Reproduce a wheel's import layout and generated version without an installation
         # into the developer's environment or reliance on unrelated distribution metadata.

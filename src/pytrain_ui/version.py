@@ -14,3 +14,9 @@ def get_version() -> str:
     from ._version import version
 
     return version
+
+
+def get_display_version() -> str:
+    """Mark development builds with a plus, keeping the full version internally."""
+    release, separator, _ = get_version().partition("+")
+    return release + separator
