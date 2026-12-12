@@ -8,7 +8,7 @@ on:
         type: string
         default: master
       iterations:
-        description: Independent full-suite iterations (1–100)
+        description: Independent units plus functional GUI iterations (1–100)
         type: number
         default: 100
       seed_start:
@@ -123,7 +123,7 @@ jobs:
           python -m pip install -r soak-inputs/requirements-soak.txt
           python -m pip install --no-deps soak-inputs/*.whl
           python -m pip check
-      - name: Run units, functional GUI, and isolated latency
+      - name: Run units and functional GUI; performance is a separate diagnostic
         env:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
