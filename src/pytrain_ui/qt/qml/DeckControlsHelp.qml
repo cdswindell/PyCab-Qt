@@ -13,6 +13,9 @@ Popup {
     readonly property string sectionId: section ? section.id : ""
     readonly property bool overflowing: helpScroll.contentHeight > helpScroll.height + 1
     property real lastScrollY: 0
+    property int scrollResetRevision: 0
+    property int appliedScrollResetRevision: 0
+    readonly property bool scrollResetPending: appliedScrollResetRevision !== scrollResetRevision
     property int scrollDirection: 1
     property var stickScrolls: ({})
     readonly property real stickScroll: Object.values(stickScrolls).reduce(
@@ -50,14 +53,17 @@ Popup {
     }
 
     function resetScroll() {
+        const revision = ++scrollResetRevision
         helpScroll.cancelFlick()
         helpScroll.contentY = 0
         lastScrollY = 0
         scrollDirection = 1
         Qt.callLater(function() {
+            if (revision !== scrollResetRevision) return
             helpScroll.contentY = 0
             lastScrollY = 0
             scrollDirection = 1
+            appliedScrollResetRevision = revision
         })
     }
     function selectSection(index) {

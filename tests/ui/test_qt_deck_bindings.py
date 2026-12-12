@@ -120,7 +120,8 @@ def factory(argv):
             with (patch.object(deck.left, "on_engine_command") as left_command,
                   patch.object(deck.right, "on_engine_command") as right_command):
                 for side in ("left", "right"):
-                    QTest.qWait(30)  # Finish the previous tab's deferred layout/reset before positioning its scroll.
+                    wait_until(lambda: not guide.property("scrollResetPending"))
+                    assert guide.property("appliedScrollResetRevision") == guide.property("scrollResetRevision")
                     scroll.setProperty("contentY", maximum / 2)
                     before = scroll.property("contentY")
                     deck._router.handle(DeckAction("throttle", side, -1, "changed"))
