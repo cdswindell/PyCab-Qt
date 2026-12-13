@@ -51,7 +51,7 @@ Item {
             duration: Math.max(1200, root.cycleDistance * 18)
             easing.type: Easing.Linear
         }
-        ScriptAction { script: names.x = 0 }
+        PropertyAction { target: names; property: "x"; value: 0 }
         onStopped: names.x = 0
     }
 }
