@@ -74,7 +74,7 @@ layout = presentation == "controls"
 version_label = panel.findChild(QQuickItem, "layoutAdminVersion" if layout else "managePyTrainVersion")
 expected = "PyCab-Qt 2.17.8+"
 if not server:
-    expected += " · PyTrain Client v2.17.6"
+    expected = "PyTrain Client v2.17.6 · " + expected
 expected += "\n" + expected_server
 assert version_label.property("text") == expected
 wait_until(lambda: version_label.property("lineCount") == 2, "Version header did not form two lines")

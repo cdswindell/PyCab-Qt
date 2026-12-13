@@ -84,7 +84,7 @@ def test_gui_and_local_core_versions_never_use_the_bundle_version(create_admin, 
     assert controller.serverVersion == ("PyTrain Server v2.17.6" if server else "PyTrain Server v2.17.5")
     expected = "PyCab-Qt 2.17.8+"
     if not server:
-        expected += " · PyTrain Client v2.17.6"
+        expected = "PyTrain Client v2.17.6 · " + expected
     expected += "\n" + controller.serverVersion
     assert controller.versionSummary == expected
 

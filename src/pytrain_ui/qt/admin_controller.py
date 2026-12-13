@@ -148,7 +148,7 @@ class AdminController(QObject):
     def versionSummary(self) -> str:
         first_line = self.guiVersion
         if not self.isServer:
-            first_line += " · " + self.version
+            first_line = self.version + " · " + first_line
         return first_line + "\n" + self.serverVersion
 
     @Property(str, notify=changed)
