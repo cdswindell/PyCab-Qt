@@ -195,7 +195,9 @@ import faulthandler
 faulthandler.enable()
 faulthandler.dump_traceback_later(5, repeat=True)
 from tests.ui.native_deck_support import when_native_ready
-from threading import Event,Thread
+from threading import Event,Thread,get_ident
+from PySide6.QtCore import QCoreApplication,QEvent
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from time import monotonic,sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain_ui.qt import accessory_snapshot as reads_module
@@ -211,7 +213,7 @@ def wait_until(predicate):
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
-    held,release,entered,finished=Event(),Event(),Event(),Event()
+    held,release=Event(),Event()
     def checks():
         print("ACCESSORY_CHECKS_STARTED", flush=True)
         window=None
@@ -232,21 +234,40 @@ def factory(argv):
             pane.evaluate('accessoryCatalog.accessoryRequested("'+key+'")')
             on=visual_named(pane.workspace,"amc2On1")
             assert on.isVisible()
+            operating_loader=catalog._operating_loader
+            relevant_loaders=(catalog._loader,operating_loader)
+            wait_until(lambda: all(not loader._pending and not loader._timer.isActive()
+                                   and not loader._dirty for loader in relevant_loaders))
+            receipts=SnapshotReadReceipts(operating_loader._read,operating_loader._submit,
+                                          operating_loader._closed)
+            operating_loader._read,operating_loader._submit=receipts.read,receipts.submit
+            gui_thread=get_ident()
+            publication_threads=[]
+            def published(snapshot):
+                publication_threads.append(get_ident())
+                receipts.published(snapshot)
+            operating_loader.ready.connect(published)
             def hold():
                 with state.synchronizer:
                     held.set()
                     assert release.wait(8)
             def capture(value):
-                if value is state: entered.set()
+                request=receipts.current
+                if value is state and request is not None: request.component_entered.set()
                 result=original(value)
-                if value is state: finished.set()
+                if value is state and request is not None: request.component_finished.set()
                 return result
             with patch.object(reads_module,"detached_state",capture):
                 holder=Thread(target=hold,daemon=True)
                 holder.start()
                 assert held.wait(1)
+                checkpoint=len(receipts.requests)
                 catalog._refresh_operating()
-                wait_until(entered.is_set)
+                wait_until(lambda: len(receipts.requests)>checkpoint
+                           and receipts.requests[checkpoint].component_entered.is_set())
+                selected=receipts.requests[checkpoint]
+                assert not selected.component_finished.is_set()
+                assert not receipts.worker_complete(selected)
                 print("ACCESSORY_CAPTURE_ENTERED", flush=True)
                 view=catalog.operatingView(key)
                 assert len(view["motors"])==2
@@ -261,13 +282,27 @@ def factory(argv):
                 other=visual_named(deck.right.workspace,"scopeButton-ROUTE")
                 QTest.mouseClick(window,Qt.LeftButton,pos=other.mapToScene(other.boundingRect().center()).toPoint())
                 assert deck.right.workspace.property("activeScope")=="ROUTE"
-                assert not finished.is_set()
+                assert not receipts.worker_complete(selected)
                 assert not window.grabWindow().isNull()
                 window.close()
-                assert not window.isVisible() and not finished.is_set()
+                assert not window.isVisible() and not receipts.worker_complete(selected)
+                closed_before_release=operating_loader._closed.is_set()
                 print("ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED", flush=True)
                 release.set()
-                wait_until(finished.is_set)
+                wait_until(lambda: receipts.worker_complete(selected))
+                # The selected worker returned after posting any completion;
+                # drain only this loader's already-queued calls before checking
+                # publication versus its legitimate closed-owner discard path.
+                QCoreApplication.sendPostedEvents(operating_loader,QEvent.MetaCall)
+                wait_until(lambda: receipts.delivered(selected) or operating_loader._closed.is_set())
+                QCoreApplication.sendPostedEvents(operating_loader,QEvent.MetaCall)
+                if operating_loader._closed.is_set():
+                    receipts.assert_discarded(selected)
+                    if closed_before_release:
+                        assert not receipts.delivered(selected)
+                else:
+                    assert receipts.delivered(selected)
+                assert all(thread==gui_thread for thread in publication_threads)
             completed.append(True)
             print("ACCESSORY_CHECKS_COMPLETED", flush=True)
         except BaseException:
