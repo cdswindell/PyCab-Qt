@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
+from tests.ui.roster_accepted_state_diagnostic import instrument_layout_source
 
 
 # Reuse the real hardware-free cab scene; Qt identifiers keep their API spelling.
@@ -300,16 +301,30 @@ def app_factory(argv):
 )
 
 
+ORIGINAL_BADGE_CHILD = BADGE_CHILD
+BADGE_CHILD = instrument_layout_source(BADGE_CHILD)
+
+
 @pytest.mark.qt_gui
 def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees():
-    result = subprocess.run(
-        [sys.executable, "-c", BADGE_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", BADGE_CHILD],
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        output, diagnostic = error.stdout or b"", error.stderr or b""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors="replace")
+        pytest.fail(f"Roster diagnostic watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
+    print(result.stdout, end="")
+    print(result.stderr, end="", file=sys.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr
