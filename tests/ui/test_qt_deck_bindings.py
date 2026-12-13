@@ -67,8 +67,33 @@ def factory(argv):
             deck.focusPane("right")
             deck.right.evaluate('window.engineCatalogVisible = false')
             deck.showControls()
-            QTest.qWait(90)
             guide = window.findChild(QObject, "deckControlsHelp")
+            from tests.ui.native_deck_support import wait_for_native_layout
+            from tests.ui.paint_receipts import PaintReceipts
+            help_scope = next(item for item in guide.findChildren(QObject)
+                              if item.metaObject().className().startswith("PanePopupScope"))
+            wait_until(lambda: guide.property("opened") and help_scope.property("geometryActive"),
+                       "The current Help popup must finish its own pane-scope capture")
+            def help_layout_items():
+                current = window.findChild(QObject, "deckControlsHelp")
+                if current is not guide or not guide.property("opened") or not help_scope.property("geometryActive"):
+                    return None
+                stops = [next((item for item in other.workspace.findChildren(QObject, "allStopButton")
+                               if item.isVisible()), None) for other in (deck.left, deck.right)]
+                return [guide.property("contentItem"), *stops]
+            measured_help_items = wait_for_native_layout(window, help_layout_items)
+            help_paints = PaintReceipts()
+            window.afterSynchronizing.connect(help_paints.synchronized, Qt.ConnectionType.DirectConnection)
+            window.frameSwapped.connect(help_paints.swapped, Qt.ConnectionType.DirectConnection)
+            try:
+                help_generation = help_paints.commit()
+                window.update()
+                wait_until(lambda: help_paints.complete(help_generation),
+                           "The measured Help content must synchronize and paint")
+                assert tuple(help_layout_items() or ()) == measured_help_items, "The current Help layout was replaced"
+            finally:
+                window.afterSynchronizing.disconnect(help_paints.synchronized)
+                window.frameSwapped.disconnect(help_paints.swapped)
             scroll = window.findChild(QObject, "deckControlsScroll")
             divider = window.findChild(QObject, "deckControlsDivider")
             left_column = visual_named(guide.property("contentItem"), "deckControlsColumn0")
