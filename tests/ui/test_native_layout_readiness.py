@@ -97,6 +97,11 @@ def moving():
     painted_positions.append(position)
 if mode in ("unstable", "ancestor-unstable", "ancestor-settles"):
     window.frameSwapped.connect(moving)
+if mode == "ancestor-unstable":
+    # Advance the helper deadline only after actual GUI-frame mutations. Missing
+    # exposure cannot pass as motion rejection; the outer subprocess watchdog bounds it.
+    import tests.ui.native_deck_support as support
+    support.monotonic = lambda: len(painted_positions) * .05
 if mode == "ancestor-bad-stable":
     layout.setX(400)
 if mode != "hidden":
@@ -107,6 +112,9 @@ try:
             wait_for_native_layout(window, resolve, timeout=.15)
         except AssertionError as error:
             assert "two painted frames" in str(error)
+            if mode == "ancestor-unstable":
+                assert len(painted_positions) >= 3, "A deadline requires actual painted-frame mutations"
+                assert len(set(painted_positions)) >= 3, "The unsampled ancestor must actually move"
         else:
             raise AssertionError("Missing, hidden, or changing layout must not be ready")
     else:
