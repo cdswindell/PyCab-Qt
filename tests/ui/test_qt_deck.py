@@ -1577,6 +1577,7 @@ from pytrain.db.comp_data import encode_tmcc_speed
 from pytrain.protocol.constants import LEGACY_CONTROL_TYPE
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReq
+from tests.ui.ramp_observations import RampObservations
 real_ramp_send = RampSpeedReq.send
 for address, legacy in ((1, False), (2, True)):
     state = store.get_state(CommandScope.ENGINE, address)
@@ -1606,11 +1607,11 @@ def factory(argv):
             peer = RampPeer("127.0.0.1", publisher=lambda request: None)
             release_claim = peer._release_claim
             allow_release = Event()
-            finished = Event()
+            observations = RampObservations()
             queue = []
             def delayed_release(session):
                 if allow_release.is_set(): release_claim(session)
-                else: finished.set()
+                else: observations.released(session.ramp)
             def sender(command, address, data, scope):
                 request = CommandReq.build(command, address, data, scope)
                 packets.append(request)
@@ -1621,7 +1622,9 @@ def factory(argv):
                     startup_blocked.set()
                     assert allow_startup.wait(5), "The native probe must release stalled ramp startup"
                 targets.append((state.tmcc_id, speed))
-                return start_ramp(state, speed, sender=sender, peer=peer, delay_scale=.01)
+                ramp = start_ramp(state, speed, sender=sender, peer=peer, delay_scale=.01)
+                observations.admitted(state.tmcc_id, ramp)
+                return ramp
             def poll_for(milliseconds):
                 end = time.monotonic() + milliseconds / 1000
                 while time.monotonic() < end:
@@ -1661,7 +1664,7 @@ def factory(argv):
                     deck.release()
                     state = store.get_state(CommandScope.ENGINE,address)
                     allow_release.clear()
-                    finished.clear()
+                    checkpoint = observations.checkpoint(address)
                     stall_startup = True
                     startup_blocked.clear()
                     allow_startup.clear()
@@ -1693,8 +1696,9 @@ def factory(argv):
                     poll_for(200)
                     stall_startup = False
                     allow_startup.set()
-                    poll_for(1100)
-                    assert finished.is_set(), "Force a completed local ramp whose release is still pending"
+                    poll_until(lambda: observations.completed_after(address, checkpoint) is not None)
+                    assert observations.completed_after(address, checkpoint) is not None, (
+                        "Observe this admitted local ramp completing with its release still pending")
                     assert state.is_remote_ramping, "The unchanged core guard must remain locked until release"
                     assert not pane.throttle_remote_owner
                     assert pane._pending_speed is not None and target not in deck._router._blocked_throttles
@@ -1733,17 +1737,33 @@ def factory(argv):
                     stick(target, 1.)
                     poll_for(100)
                     assert target in deck._router._blocked_throttles and len(targets) == before
-                    state.update(foreign.request(release=True))
-                    stick(target, .9)
-                    poll_for(100)
-                    assert len(targets) == before
+                    # Hold the selected cab's actual foreign snapshot while Core and
+                    # its cache observe release. A neutral/new gesture must remain
+                    # blocked until the presentation has admitted that release too.
+                    cache = pane.cab.presentation_cache
+                    cache.changed.disconnect(pane.cab._apply_cab_cache)
+                    try:
+                        state.update(foreign.request(release=True))
+                        stick(target, .9)
+                        poll_until(lambda: cache.get(state.scope, address).state.ramp_claim is None)
+                        assert not state.is_remote_ramping and pane.throttle_remote_owner
+                        assert len(targets) == before
+                        stick(target, 0.)
+                        stick(target, 1.)
+                        assert target in deck._router._blocked_throttles
+                        assert len(targets) == before, "A stale foreign snapshot must not admit a new ramp"
+                    finally:
+                        cache.changed.connect(pane.cab._apply_cab_cache)
+                        pane.cab._apply_cab_cache()
+                    poll_until(lambda: not pane.throttle_remote_owner)
                     stick(target, 0.)
                     # Explicit context exit still drops pending throttle delivery.
                     allow_release.clear()
-                    finished.clear()
+                    checkpoint = observations.checkpoint(address)
                     stick(target, 1.)
-                    poll_for(800)
-                    assert finished.is_set()
+                    poll_until(lambda: observations.completed_after(address, checkpoint) is not None)
+                    assert observations.completed_after(address, checkpoint) is not None, (
+                        "A prior ramp's repeated release must not acknowledge this new admission")
                     stick(target, 0.)
                     pane.release()
                     before = len(targets)
