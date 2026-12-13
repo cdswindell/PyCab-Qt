@@ -32,6 +32,8 @@ faulthandler.dump_traceback_later(15, repeat=True)
 phase("child-enter")
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from weakref import ref
+from tests.ui.paint_receipts import PaintReceipts
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
 from PySide6.QtCore import QTimer, QPointF, Qt, QSettings, qInstallMessageHandler
@@ -162,6 +164,7 @@ def app_factory(argv):
 
     def checks():
         phase("checks-enter")
+        paints = None
         try:
             window = native_window(app, "layout")
             if len(sys.argv) > 2:
@@ -204,6 +207,65 @@ def app_factory(argv):
                         return None
                     return items
                 wait_for_native_layout(window, current_items, timeout=2)
+
+            paints = PaintReceipts()
+            # Direct render callbacks perform primitive locked bookkeeping only.
+            window.afterSynchronizing.connect(paints.synchronized, Qt.ConnectionType.DirectConnection)
+            window.frameSwapped.connect(paints.swapped, Qt.ConnectionType.DirectConnection)
+            def committed_paint():
+                generation = paints.commit()
+                window.update()
+                wait_until(lambda: paints.complete(generation))
+
+            def open_accessory_detail(key):
+                # This existing caller transitions from the catalog's empty detail.
+                # A prior model or Ready view cannot acknowledge its new publication.
+                before_revision = controller.detailsRevision
+                receipts = []
+                owner_ref = ref(controller)
+                def published():
+                    owner = owner_ref()
+                    if owner is not None:
+                        receipts.append((owner.detailsRevision, owner.detail.get("key")))
+                controller.detailChanged.connect(published)
+                try:
+                    controller.openAccessory(key)
+                    def current_view():
+                        detail = controller.detail
+                        revision = controller.detailsRevision
+                        if (detail.get("key") != key or not any(actual_revision > before_revision
+                                and actual_revision == revision and actual_key == key
+                                for actual_revision, actual_key in receipts)
+                                or pane.property("loadedAccessoryKey") != key):
+                            return None
+                        try:
+                            header = named("layoutAccessoryHeader", pane)
+                        except StopIteration:
+                            return None
+                        root = header.parentItem()
+                        loader = root.parentItem()
+                        if not evaluate("status === Loader.Ready && item !== null", loader):
+                            return None
+                        if loader.property("item") is not root or root.property("controller") is not controller:
+                            return None
+                        accessory = root.property("accessory")
+                        if hasattr(accessory, "toVariant"):
+                            accessory = accessory.toVariant()
+                        return root if accessory == detail else None
+                    wait_until(lambda: current_view() is not None)
+                    def current_geometry():
+                        current = current_view()
+                        if current is None:
+                            raise StopIteration
+                        return [current]
+                    settle_geometry(current_geometry)
+                    view = current_view()
+                    committed_paint()
+                    if view is None or current_view() is not view:
+                        raise AssertionError("The current accessory view changed during committed paint")
+                    return view
+                finally:
+                    controller.detailChanged.disconnect(published)
 
             def motor_geometry():
                 boards = named("layoutMotorBoards", pane)
@@ -687,8 +749,7 @@ def app_factory(argv):
             assert header.property("contentItem").property("truncated") is False, "The title must fit a narrow pane"
             window.setWidth(800 * len(panes))
             settle_geometry("layoutTileGrid", "layoutPanelChooser")
-            controller.openAccessory("configured:loader")
-            pump_events(100)
+            open_accessory_detail("configured:loader")
             assert controller.detail["operations"][-1]["imageSource"].endswith("smoke-fluid.png")
             fixed_controls = named("layoutOperatingControls", pane)
             assert fixed_controls.property("controlsOnly")
@@ -1069,6 +1130,9 @@ def app_factory(argv):
             traceback.print_exc()
             failures.append(error)
         finally:
+            if paints is not None:
+                window.afterSynchronizing.disconnect(paints.synchronized)
+                window.frameSwapped.disconnect(paints.swapped)
             phase("application-exit-request", bool(failures))
             app.exit(1 if failures else 0)
 
@@ -1118,6 +1182,91 @@ phase("run-layout-return")
 assert not failures, failures
 assert code == 0, code
 """
+
+
+# Only this separate control delays the production callback in copied QML.
+# The ordinary Layout scenario loads unchanged QML and remains automatic.
+# noinspection SpellCheckingInspection
+LAYOUT_DETAIL_HELD_CHILD = (
+    LAYOUT_CHILD.replace(
+        "from tempfile import TemporaryDirectory",
+        r"""from tempfile import TemporaryDirectory
+from pathlib import Path
+import shutil
+import pytrain_ui.qt.app as qt_app
+qml_directory = TemporaryDirectory(prefix="layout-detail-control-")
+diagnostic_qml = Path(qml_directory.name) / "qml"
+shutil.copytree(Path(qt_app.__file__).parent / "qml", diagnostic_qml)
+pane_qml = diagnostic_qml / "LayoutPane.qml"
+qml = pane_qml.read_text().replace('    property string loadedAccessoryKey: ""',
+    '    property string loadedAccessoryKey: ""\n'
+    '    property bool diagnosticHoldAccessoryLoad: false\n'
+    '    property bool diagnosticAccessoryLoadPending: false\n'
+    '    onDiagnosticHoldAccessoryLoadChanged: {\n'
+    '        if (!diagnosticHoldAccessoryLoad && diagnosticAccessoryLoadPending) Qt.callLater(root.loadAccessory)\n'
+    '    }')
+qml = qml.replace('    function loadAccessory() {',
+    '    function loadAccessory() {\n'
+    '        if (diagnosticHoldAccessoryLoad) { diagnosticAccessoryLoadPending = true; return }\n'
+    '        diagnosticAccessoryLoadPending = false')
+qml = qml.replace('                id: detailLoader',
+    '                id: detailLoader\n                objectName: "diagnosticDetailLoader"')
+pane_qml.write_text(qml)""",
+        1,
+    )
+    .replace(
+        '    patch.object(type(base_state), "base_name", layout_name_value),',
+        '    patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml),\n'
+        '    patch.object(type(base_state), "base_name", layout_name_value),',
+        1,
+    )
+    .replace(
+        "                    controller.openAccessory(key)",
+        r"""                    pane.setProperty("diagnosticHoldAccessoryLoad", True)
+                    controller.openAccessory(key)
+                    wait_until(lambda: any(actual_revision > before_revision and actual_key == key
+                                           for actual_revision, actual_key in receipts))
+                    # Retain the old 100 ms sample only as a separate negative control.
+                    pump_events(100)
+                    loader = named("diagnosticDetailLoader", pane)
+                    assert pane.property("diagnosticAccessoryLoadPending")
+                    assert pane.property("loadedAccessoryKey") != key
+                    assert not evaluate("status === Loader.Ready", loader) and loader.property("item") is None
+                    print("DETAIL_PUBLISHED_WITHOUT_VIEW", key, flush=True)
+                    pane.setProperty("diagnosticHoldAccessoryLoad", False)""",
+        1,
+    )
+    .replace(
+        '            open_accessory_detail("configured:loader")',
+        '            diagnostic_view = open_accessory_detail("configured:loader")\n'
+        '            loader = named("diagnosticDetailLoader", pane)\n'
+        '            assert pane.property("loadedAccessoryKey") == "configured:loader"\n'
+        '            assert evaluate("status === Loader.Ready", loader)\n'
+        '            assert loader.property("item") is diagnostic_view\n'
+        '            bound = diagnostic_view.property("accessory")\n'
+        '            bound = bound.toVariant() if hasattr(bound, "toVariant") else bound\n'
+        "            assert bound == controller.detail\n"
+        '            print("CURRENT_DETAIL_VIEW_READY", flush=True)\n'
+        '            print("LAYOUT_NATIVE_OK")\n'
+        "            return",
+        1,
+    )
+)
+
+
+@pytest.mark.qt_gui
+def test_layout_detail_publication_cannot_acknowledge_a_deferred_accessory_view():
+    result = subprocess.run(
+        [sys.executable, "-c", LAYOUT_DETAIL_HELD_CHILD, "1"],
+        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+        capture_output=True,
+        text=True,
+        timeout=NATIVE_PROCESS_WATCHDOG_SECONDS,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DETAIL_PUBLISHED_WITHOUT_VIEW configured:loader" in result.stdout
+    assert "CURRENT_DETAIL_VIEW_READY" in result.stdout
 
 
 @pytest.mark.qt_gui
@@ -1209,3 +1358,167 @@ def test_geometry_boundary_preserves_unrelated_context_errors():
     with pytest.raises(AttributeError) as caught:
         boundary("required")
     assert caught.value is error
+
+
+def accessory_detail_boundary(namespace: dict[str, Any]) -> Callable[[str], Any]:
+    definition = next(
+        node
+        for node in ast.walk(ast.parse(LAYOUT_CHILD))
+        if isinstance(node, ast.FunctionDef) and node.name == "open_accessory_detail"
+    )
+    # Exercise the exact child orchestration with plain graphics observations.
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<accessory detail sequence>", "exec"), namespace)
+    return namespace["open_accessory_detail"]
+
+
+class DetailControllerDouble:
+    def __init__(self):
+        self.detailsRevision = 1
+        self.detail = {"key": "previous"}
+        self.detailChanged = Mock()
+        self.openAccessory = Mock()
+
+
+@pytest.mark.parametrize("lose_view_after_paint", [False, True])
+def test_accessory_detail_boundary_reacquires_current_view_through_layout_and_paint(lose_view_after_paint):
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    pane, header, root, loader = Mock(), Mock(), Mock(), Mock()
+    header.parentItem.return_value = root
+    root.parentItem.return_value = loader
+    current = {"key": "configured:loader", "name": "Current"}
+    prior = {"key": "previous"}
+    loaded, ready, binding = ["previous"], [False], [prior]
+    item: list[object | None] = [None]
+    calls = []
+    pane.property.side_effect = lambda _name: loaded[0]
+    loader.property.side_effect = lambda _name: item[0]
+    root.property.side_effect = lambda name: controller if name == "controller" else binding[0]
+    controller.detailChanged.connect.side_effect = lambda _callback: calls.append("connect")
+
+    def opened(key):
+        calls.append("open")
+        assert key == "configured:loader"
+        controller.detailsRevision = 2
+        controller.detail = current
+        controller.detailChanged.connect.call_args.args[0]()
+        calls.append("publication")
+
+    controller.openAccessory.side_effect = opened
+    named = Mock(return_value=header)
+
+    def wait(predicate):
+        assert calls == ["connect", "open", "publication"]
+        assert not predicate(), "The previous loaded key must not acknowledge the new detail"
+        loaded[0] = "configured:loader"
+        named.side_effect = StopIteration
+        assert not predicate(), "Publication must not imply the deferred view exists"
+        named.side_effect = None
+        assert not predicate(), "An unready Loader must not acknowledge its item"
+        ready[0] = True
+        item[0] = object()
+        assert not predicate(), "A different item must not acknowledge the current root"
+        item[0] = root
+        assert not predicate(), "The current item must bind the current accessory model"
+        binding[0] = current
+        assert predicate()
+        calls.append("view ready")
+
+    replacement = Mock()
+    replacement.parentItem.return_value = loader
+    replacement.property.side_effect = root.property.side_effect
+
+    def settled(resolve):
+        assert resolve() == [root]
+        assert calls[-1] == "view ready"
+        named.side_effect = StopIteration
+        with pytest.raises(StopIteration):
+            resolve()
+        named.side_effect = None
+        header.parentItem.return_value = replacement
+        item[0] = replacement
+        assert resolve() == [replacement], "Geometry must reacquire a replaced current view"
+        calls.append("layout")
+
+    def paint():
+        calls.append("paint")
+        if lose_view_after_paint:
+            named.side_effect = StopIteration
+
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": pane,
+            "ref": ref,
+            "named": named,
+            "evaluate": lambda _expression, actual: ready[0] if actual is loader else False,
+            "wait_until": wait,
+            "settle_geometry": settled,
+            "committed_paint": paint,
+        }
+    )
+    if lose_view_after_paint:
+        with pytest.raises(AssertionError, match="current accessory view changed during committed paint"):
+            boundary("configured:loader")
+    else:
+        assert boundary("configured:loader") is replacement
+    assert calls == ["connect", "open", "publication", "view ready", "layout", "paint"]
+    controller.detailChanged.disconnect.assert_called_once_with(controller.detailChanged.connect.call_args.args[0])
+
+
+def test_accessory_detail_boundary_rejects_a_cached_prior_revision_without_a_current_publication():
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    controller.detail = {"key": "configured:loader"}
+    layout, paint = Mock(), Mock()
+
+    def wait(predicate):
+        assert not predicate()
+        raise AssertionError("No current detail publication")
+
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": Mock(),
+            "ref": ref,
+            "wait_until": wait,
+            "settle_geometry": layout,
+            "committed_paint": paint,
+        }
+    )
+    with pytest.raises(AssertionError, match="No current detail publication"):
+        boundary("configured:loader")
+    layout.assert_not_called()
+    paint.assert_not_called()
+    controller.detailChanged.disconnect.assert_called_once()
+
+
+def test_accessory_detail_boundary_preserves_loader_context_errors_and_disconnects_observation():
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    pane = Mock()
+    pane.property.return_value = "configured:loader"
+    error = RuntimeError("Retired Loader context")
+
+    def opened(_key):
+        controller.detailsRevision = 2
+        controller.detail = {"key": "configured:loader"}
+        controller.detailChanged.connect.call_args.args[0]()
+
+    controller.openAccessory.side_effect = opened
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": pane,
+            "ref": ref,
+            "named": Mock(side_effect=error),
+            "wait_until": lambda predicate: predicate(),
+        }
+    )
+    with pytest.raises(RuntimeError) as caught:
+        boundary("configured:loader")
+    assert caught.value is error
+    controller.detailChanged.disconnect.assert_called_once()
