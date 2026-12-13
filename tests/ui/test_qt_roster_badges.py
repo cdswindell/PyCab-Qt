@@ -18,6 +18,7 @@ from PySide6.QtGui import QFontMetricsF
 from pytrain.db.component_state import ComponentState
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
 from tests.ui.native_deck_support import wait_for_native_layout, when_native_ready
+from tests.ui.native_row_size_steps import row_size_step
 
 # Inspect every model row after it is painted, not just the buffered delegates.
 faulthandler.cancel_dump_traceback_later()
@@ -102,7 +103,7 @@ def app_factory(argv):
                     wait_until(catalogs_ready)
                     assert catalogs_ready(), "Catalog capture must complete before inspecting row delegates"
                     for size,index in (("small",0),("large",2)):
-                        preferences.setPreferredSize(size)
+                        yield row_size_step(preferences, size)
                         roster = next(item for item in descendants(workspace)
                                       if item.isVisible() and item.objectName()==roster_name)
                         expected_height = ((64 if profile=="deck" else 94) if scope in ("ENGINE","TRAIN")
@@ -117,15 +118,18 @@ def app_factory(argv):
                                 if row is None:
                                     return None
                                 children = list(descendants(row))
-                                badge = next((item for item in children if item.isVisible() and item.objectName()==badge_name), None)
-                                name = next((item for item in children if item.isVisible() and item.objectName()==title_name), None)
+                                badge = next((item for item in children
+                                             if item.isVisible() and item.objectName()==badge_name), None)
+                                name = next((item for item in children
+                                             if item.isVisible() and item.objectName()==title_name), None)
                                 if badge is None or name is None:
                                     return None
                                 items = [row, badge, name]
                                 items.extend(item for item in descendants(badge)
                                              if item.objectName().startswith("rosterBadge"))
                                 if scope in ("SWITCH","ROUTE","ACCESSORY"):
-                                    edit = next((item for item in children if item.isVisible() and item.property("text")=="✎" and
+                                    edit = next((item for item in children
+                                                 if item.isVisible() and item.property("text")=="✎" and
                                                  item.metaObject().indexOfSignal("clicked()")>=0),None)
                                     items.append(edit)
                                 return items
@@ -135,7 +139,8 @@ def app_factory(argv):
                         for row_index in range(count):
                             row = rendered_row(row_index)
                             assert row.height()==expected_height, (profile,scope,size,row.height())
-                            badge = next(item for item in descendants(row) if item.isVisible() and item.objectName()==badge_name)
+                            badge = next(item for item in descendants(row)
+                                         if item.isVisible() and item.objectName()==badge_name)
                             inside(badge,row)
                             labels = {item.objectName():item for item in descendants(badge)
                                       if item.objectName().startswith("rosterBadge")}
@@ -176,11 +181,14 @@ def app_factory(argv):
                                         profile,size,edit.width(),align.width())
                                     assert align.width()>=48 and align.height()>=48
                                     inside(align,row)
-                            name = next(item for item in descendants(row) if item.isVisible() and item.objectName()==title_name)
+                            name = next(item for item in descendants(row)
+                                         if item.isVisible() and item.objectName()==title_name)
                             assert name.property("text")==title, "Keep the complete 32-character title"
                             if large_operations:
                                 align = next(item for item in descendants(row)
-                                             if item.isVisible() and item.property("text")==("Align" if scope=="ROUTE" else "Thru")
+
+                                             if item.isVisible()
+                                             and item.property("text")==("Align" if scope=="ROUTE" else "Thru")
                                              and item.metaObject().indexOfSignal("clicked()")>=0)
                                 status = next(item for item in descendants(row)
                                               if item.objectName()=="largeOperationsAlignment")
@@ -252,7 +260,8 @@ def app_factory(argv):
                         rows = [rendered_row(0)]
                         # The existing small switch layout and compact badge must match the approved Pi preview.
                         if profile=="pi" and scope=="SWITCH" and size=="small":
-                            badge = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==badge_name)
+                            badge = next(item for item in descendants(rows[0])
+                                         if item.isVisible() and item.objectName()==badge_name)
                             assert (badge.width(),badge.height())==(68,64)
                             first_labels = {item.objectName():item for item in descendants(badge)
                                             if item.objectName().startswith("rosterBadge")}
@@ -261,14 +270,15 @@ def app_factory(argv):
                             assert first_labels["rosterBadgeRoadNumber"].property("font").pixelSize()==13
                     # Small accessory rows retain the existing title marquee.
                     if scope=="ACCESSORY":
-                        preferences.setPreferredSize("small")
+                        yield row_size_step(preferences, "small")
                         rows = [rendered_row(0)]
                     # Narrow the Pi accessory viewport to exercise scrolling even when 32 characters fit at 720.
                     if profile=="pi" and scope=="ACCESSORY":
                         workspace.setProperty("previewWidth",639)
                         rows = [rendered_row(0)]
                     # Check actual marquee travel after its initial pause, not just the overflow flag.
-                    name = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==title_name)
+                    name = next(item for item in descendants(rows[0])
+                                 if item.isVisible() and item.objectName()==title_name)
                     if scope in ("SWITCH","ROUTE"):
                         flow = name.findChild(QObject,"wrappedRosterText")
                         start = flow.x()

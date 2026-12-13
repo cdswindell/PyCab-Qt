@@ -712,12 +712,14 @@ from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
+from tests.ui.native_row_size_steps import finish_component_row_size
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
-engine = QQmlEngine()
 settings_directory = TemporaryDirectory(prefix="pycab-accessory-row-height-")
-preferences = RowHeightPreferences(QSettings(settings_directory.name + "/rows.ini", QSettings.Format.IniFormat))
+preferences = RowHeightPreferences(QSettings(settings_directory.name + "/rows.ini", QSettings.Format.IniFormat), app)
+preferences.prepare_runtime(app)
+engine = QQmlEngine()
 engine.rootContext().setContextProperty("rowHeightPreferences", preferences)
 component = QQmlComponent(engine)
 component.setData(b'''
@@ -864,6 +866,7 @@ ApplicationWindow {
 assert component.isReady(), [error.toString() for error in component.errors()]
 window = component.create()
 assert isinstance(window, QQuickWindow)
+preferences.start_runtime([window])
 window.requestActivate()
 QTest.qWait(100)
 button = window.findChild(QQuickItem, "momentary")
@@ -1037,6 +1040,7 @@ for label, regular_height, relay_height in (("Small", 112, 146), ("Large", 156, 
     assert option is not None
     QTest.mouseClick(window, Qt.LeftButton, pos=option.mapToScene(option.boundingRect().center()).toPoint())
     QTest.qWait(40)
+    finish_component_row_size(preferences)
     assert preferences.preferredSize == label.lower()
     assert options_tab.property("optionsOpen"), "Changing row height must preserve the live preview"
     assert window.property("calls") == "", "Changing accessory row height must not send commands"
@@ -1069,6 +1073,7 @@ for label, regular_height, relay_height in (("Small", 112, 146), ("Large", 156, 
                     if caption.property("text") == action_button.property("text"):
                         assert not caption.property("truncated"), "Accessory action captions must remain complete"
 preferences.setPreferredSize("small")
+finish_component_row_size(preferences)
 window.resize(639, 800)
 QTest.qWait(40)
 close_options = window.findChild(QQuickItem, "accessoryOptionsCloseButton")
@@ -1081,6 +1086,7 @@ window.setProperty("sensorSummary", "R → L: Journey Begin · L → R: Journey 
 window.resize(480, 800)
 for size in ("small", "large"):
     preferences.setPreferredSize(size)
+    finish_component_row_size(preferences)
     QTest.qWait(60)
     sensor_row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-SENSOR")
     summary_name = "accessoryAssociations" if size == "large" else "accessoryStateSummary"
@@ -1093,6 +1099,7 @@ for size in ("small", "large"):
     assert bottom.y() <= sensor_row.height() + 1, "A wrapped Sensor Track summary must fit its tile"
     assert summary.property("contentHeight") <= summary.height() + 1
 preferences.setPreferredSize("small")
+finish_component_row_size(preferences)
 window.setProperty("sensorSummary", "")
 window.resize(639, 800)
 
@@ -1236,6 +1243,7 @@ target = next(item for item in descendants(viewport) if item.objectName() == "ac
 assert abs(target.mapToItem(viewport, 0, 0).y()) <= 1, "Recall must top-align the last row"
 assert window.property("selectedFilter") == "ALL", "Recall must reveal a row excluded by the current filter"
 
+preferences.close()
 window.close()
 """
 

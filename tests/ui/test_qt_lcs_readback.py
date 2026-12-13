@@ -145,6 +145,7 @@ from pytrain.controls.lcs_device_registry import ASC2, BPC2
 from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain_ui.qt import lcs_controller as module
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
+from tests.ui.native_row_size_steps import finish_component_row_size
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -171,9 +172,10 @@ with (
     patch("pytrain.pdi.pdi_req.PdiReq.send") as pdi_send,
 ):
     controller = module.LcsConfigController()
+    preferences = RowHeightPreferences(QSettings(str(Path(settings_directory) / "rows.ini"), QSettings.IniFormat), app)
+    preferences.prepare_runtime(app)
     engine = QQmlEngine()
     engine.rootContext().setContextProperty("lcsController", controller)
-    preferences = RowHeightPreferences(QSettings(str(Path(settings_directory) / "rows.ini"), QSettings.IniFormat))
     engine.rootContext().setContextProperty("rowHeightPreferences", preferences)
     component = QQmlComponent(engine)
     component.setData(b'''
@@ -189,6 +191,7 @@ ApplicationWindow {
 ''', QUrl.fromLocalFile(str(Path(sys.argv[1]) / "LiveLcsAddress.qml")))
     window = component.create()
     assert window is not None, component.errorString()
+    preferences.start_runtime([window])
     panel = window.findChild(QObject, "lcsDeviceManager")
     assert panel is not None
     assert QMetaObject.invokeMethod(panel, "open", Qt.DirectConnection)
@@ -252,6 +255,7 @@ ApplicationWindow {
             choice = next(item for item in descendants(window.contentItem())
                           if item.objectName() == "lcsModulesRowHeightOption" + size and item.isVisible())
             click(choice)
+            finish_component_row_size(preferences)
             assert preferences.preferredSize == size.lower()
             assert panel.property("showingModules"), "Changing row height must keep My LCS Modules open"
             right = picker.mapToItem(header, QPointF(picker.width(), 0)).x()
@@ -275,6 +279,7 @@ ApplicationWindow {
             assert max(button.width() for button in buttons) - min(button.width() for button in buttons) <= 1
     assert not command_send.called and not pdi_send.called, "Display settings must not send hardware commands"
     preferences.setPreferredSize("small")
+    finish_component_row_size(preferences)
     panel.setProperty("showingModules", False)
 
     for device, address in (("bpc2", 1), ("asc2", 20)):
@@ -329,6 +334,7 @@ ApplicationWindow {
             assert all(button.height() >= button_height for button in buttons)
     assert QMetaObject.invokeMethod(panel, "close", Qt.DirectConnection)
     controller.clearConfigureStatus()
+    preferences.close()
     window.close()
 """
 
