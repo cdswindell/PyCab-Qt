@@ -3,8 +3,12 @@
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
+from time import monotonic
 
 import pytest
+
+from tests.ui.native_liveness_support import NATIVE_PROCESS_WATCHDOG_SECONDS, record_native_elapsed
 
 
 # Embedded Qt identifiers and protocol names retain their public API spelling.
@@ -1046,14 +1050,15 @@ assert code == 0, code
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
 @pytest.mark.parametrize("panes,fullscreen", [(1, False), (2, False), (1, True)])
-def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(panes, fullscreen):
+def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(panes, fullscreen, request):
+    started_at = monotonic()
     try:
         result = subprocess.run(
             [sys.executable, "-c", LAYOUT_CHILD, str(panes), *(["fullscreen"] if fullscreen else [])],
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
             capture_output=True,
             text=True,
-            timeout=35,
+            timeout=NATIVE_PROCESS_WATCHDOG_SECONDS,
             check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -1064,6 +1069,8 @@ def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(p
         if isinstance(diagnostic, bytes):
             diagnostic = diagnostic.decode(errors="replace")
         pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
+    finally:
+        record_native_elapsed(request.node.user_properties, started_at, reference_seconds=35)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "LAYOUT_NATIVE_OK" in result.stdout
 
@@ -1074,7 +1081,9 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
 
     monkeypatch.setattr("subprocess.run", expired)
     with pytest.raises(pytest.fail.Exception) as failure:
-        test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(1, False)
+        test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(
+            1, False, SimpleNamespace(node=SimpleNamespace(user_properties=[]))
+        )
     message = str(failure.value)
     assert "watchdog expired after 20s" in message
     assert "last phase" in message
