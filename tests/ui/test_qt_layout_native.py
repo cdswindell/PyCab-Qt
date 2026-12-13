@@ -30,7 +30,7 @@ from PySide6.QtCore import QTimer, QPointF, Qt, QSettings, qInstallMessageHandle
 from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtTest import QTest
-from tests.ui.native_deck_support import native_window, when_native_ready
+from tests.ui.native_deck_support import native_window, wait_for_native_layout, when_native_ready
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.state_changes import StateChange
 from pytrain.db.comp_data import RouteData, SwitchData
@@ -180,6 +180,55 @@ def app_factory(argv):
                 assert not expression.hasError(), expression.error().toString()
                 return result[0] if isinstance(result, tuple) else result
 
+            def settle_geometry(*targets):
+                # Observe current measured items and their explicit layout owners,
+                # never expected dimensions. A deliberately collapsed viewport
+                # is not a required positive target when only its header is tested.
+                def current_items():
+                    items = [window.contentItem(), pane]
+                    for target in targets:
+                        current = named(target, pane) if isinstance(target, str) else target()
+                        items.extend(current if isinstance(current, (list, tuple)) else [current])
+                    return items
+                wait_for_native_layout(window, current_items, timeout=2)
+
+            def motor_geometry():
+                boards = named("layoutMotorBoards", pane)
+                controls = [item for item in descendants(boards)
+                            if item.isVisible() and item.objectName().startswith(
+                                ("layoutMotorSlider", "layoutMotorOn", "layoutMotorOff"))]
+                return [boards, named("layoutMotorTabs", pane), named("layoutMotorBoardTitle", pane), *controls]
+
+            def operating_geometry():
+                controls = named("layoutOperatingControls", pane)
+                return [controls, named("accessoryOperationFrame", controls),
+                        *[item for item in descendants(controls)
+                          if item.isVisible() and item.objectName().startswith("accessoryOperation-")]]
+
+            def accessory_keypad_geometry():
+                page = named("layoutOperatingAcc", pane)
+                return [page, *[named(name, page) for name in (
+                    "accessoryKeypadViewport", "accessoryCabKey_AUX2_OPT_ONE", "accessoryCabKey_1",
+                    "tmccAccessoryThrottle")]]
+
+            def launch_geometry():
+                toolbar = named("layoutLaunchToolbar", pane)
+                keys = [item for item in descendants(toolbar)
+                        if item.isVisible() and item.objectName().startswith("layoutLaunchArtwork")]
+                return [toolbar, named("layoutLaunchViewport", pane), named("layoutLaunchStatus", pane),
+                        named("layoutLaunchButton", pane), named("layoutAbortButton", pane),
+                        named("layoutLaunchPower", pane), *keys,
+                        *[named("launchArtworkImage", key) for key in keys]]
+
+            def admin_geometry():
+                actions = named("layoutAdminActions", pane)
+                buttons = [item for item in descendants(actions)
+                           if item.isVisible() and item.metaObject().indexOfSignal("held()") >= 0]
+                return [actions, named("managePyTrainBody", pane), named("managePyTrainScroll", pane),
+                        named("managePyTrainScopeLocal", pane), named("managePyTrainScopeAll", pane),
+                        named("managePyTrainHoldHint", pane), named("layoutAdminVersion", pane), *buttons,
+                        *[named("functionButtonLabel", button) for button in buttons]]
+
             def click(item, wait=60, x=0.5):
                 point = item.mapToScene(QPointF(item.width() * x, item.height() / 2)).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
@@ -212,7 +261,7 @@ def app_factory(argv):
             controller = pane.property("controller")
             assert controller.tileView.preferredColumns == 1
             controller.tileView.setPreferredColumns(2)
-            pump_events(40)
+            settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", "layoutShowUnnamed")
             grid = named("layoutTileGrid", pane)
             assert grid.property("columns") == 2
             initial_cell_height = grid.property("cellHeight")
@@ -238,17 +287,17 @@ def app_factory(argv):
             assert filter_bar.mapToScene(QPointF(0, 0)).y() - unnamed_bottom >= 16
             context = QQmlEngine.contextForObject(grid).engine().rootContext()
             context.setContextProperty("layoutScaleBy", 1.25)
-            pump_events(30)
+            settle_geometry("layoutTile:ACC:1", "layoutFilterBar")
             assert grid.property("cellHeight") >= 132.5
             assert grid.property("columns") <= 2
             for factor in [1.0, 1.5]:
                 context.setContextProperty("layoutScaleBy", factor)
-                pump_events(30)
+                settle_geometry("layoutFilterAll")
                 filter_tab = named("layoutFilterAll", pane)
                 assert filter_tab.height() == 60 * factor
                 assert evaluate("font.pixelSize", filter_tab.property("contentItem")) == 22 * factor
             context.setContextProperty("layoutScaleBy", 1.0)
-            pump_events(30)
+            settle_geometry("layoutTileGrid", "layoutFilterBar")
             assert grid.property("count") == 18
             unnamed = store.get_state(CommandScope.ACC, 19)
             unnamed.initialize(CommandScope.ACC, 19)
@@ -305,30 +354,30 @@ def app_factory(argv):
             controller.selectPanel("power")
             pump_events(40)
             window.setWidth(1920 * len(panes))
-            pump_events(60)
+            settle_geometry("layoutTileGrid", "layoutColumnPicker")
             assert column_picker.property("count") == 4
             choose_columns(4)
             assert grid.property("columns") == 4
             window.setWidth(720 * len(panes))
-            pump_events(60)
+            settle_geometry("layoutTileGrid", "layoutColumnPicker")
             assert grid.property("columns") <= 2
             assert controller.tileView.preferredColumns == 4
             window.setWidth(1920 * len(panes))
-            pump_events(60)
+            settle_geometry("layoutTileGrid", "layoutColumnPicker")
             assert grid.property("columns") == 4
             window.setWidth(800 * len(panes))
-            pump_events(60)
+            settle_geometry("layoutTileGrid", "layoutColumnPicker")
             choose_columns(2)
             scroll_bar = named("layoutTileScrollBar", pane)
             assert scroll_bar.isVisible()
             window.setHeight(1800)
-            pump_events(60)
+            settle_geometry("layoutTileGrid")
             wait_until(lambda: not scroll_bar.isVisible() and evaluate("gutterWidth", scroll_bar) == 0)
             assert not scroll_bar.isVisible()
             assert evaluate("gutterWidth", scroll_bar) == 0
             assert abs(grid.property("cellWidth") * 2 - grid.width()) <= 1
             window.setHeight(480)
-            pump_events(60)
+            settle_geometry("layoutTileGrid")
             assert scroll_bar.isVisible()
             header = named("layoutPanelChooser", pane)
             stop = named("layoutAllStop", pane)
@@ -429,7 +478,7 @@ def app_factory(argv):
                 context.setContextProperty("layoutScaleBy", factor)
                 window.setWidth(pane_width * len(panes))
                 window.setHeight(pane_height)
-                pump_events(60)
+                settle_geometry(lambda: [named("layoutTileSummary:irda:50", pane), named("layoutTileSummary:irda:50", pane).parentItem().parentItem()])
                 if column_picker.isVisible():
                     choose_columns(columns)
                 else:
@@ -500,7 +549,7 @@ def app_factory(argv):
             button_bottom = off.mapToScene(QPointF(0, off.height())).y()
             assert button_bottom - label_bottom >= 12
             context.setContextProperty("layoutScaleBy", 1.25)
-            pump_events(30)
+            settle_geometry(lambda: [named("layoutMotorOff1", pane), named("layoutMotorPowerIcon", named("layoutMotorOff1", pane)), named("layoutMotorPowerLabel", named("layoutMotorOff1", pane))])
             assert off.height() >= 180
             assert power_icon.width() == 80
             assert evaluate("font.pixelSize", power_label) == 35
@@ -514,11 +563,11 @@ def app_factory(argv):
                 window.setWidth(pane_width * len(panes))
                 window.setHeight(pane_height)
                 context.setContextProperty("layoutScaleBy", factor)
-                pump_events(60)
+                settle_geometry(motor_geometry)
                 check_motor_controls()
             window.setWidth(800 * len(panes))
             window.setHeight(480)
-            pump_events(60)
+            settle_geometry(motor_geometry)
             click(off, 450)
             assert controller.motorView(key)["motors"][0] == {"level": 60, "on": False}
             # Two completed taps anywhere within the same control, within 400 ms.
@@ -540,7 +589,7 @@ def app_factory(argv):
             assert named("layoutMotorSlider4", pane).isVisible()
             check_motor_controls()
             window.setWidth(480 * len(panes))
-            pump_events(100)
+            settle_geometry(motor_geometry)
             first_lights = named("layoutLightsFirstTab", pane)
             second_lights = named("layoutLightsSecondTab", pane)
             assert first_lights.property("text") == "Lights 1–2"
@@ -575,7 +624,7 @@ def app_factory(argv):
             click(first_lights)
             assert visible_outputs() == ["layoutMotorSlider1", "layoutMotorSlider2"]
             window.setWidth(800 * len(panes))
-            pump_events(100)
+            settle_geometry(motor_geometry)
             assert first_lights.property("text") == "Lights"
             assert not second_lights.isVisible()
             assert visible_outputs() == [
@@ -595,7 +644,7 @@ def app_factory(argv):
             assert named("layoutColumnPicker", pane).isVisible()
             assert named("layoutTileBadge:configured:loader", pane).width() >= 80
             window.setWidth(720 * len(panes))
-            pump_events(70)
+            settle_geometry("layoutTileGrid", "layoutColumnPicker", "layoutPanelChooser", "layoutThumbnail:configured:loader", "layoutRoadName:configured:loader")
             assert named("layoutColumnPicker", pane).property("count") >= 2
             choose_columns(2)
             road_name = named("layoutRoadName:configured:loader", pane)
@@ -606,10 +655,10 @@ def app_factory(argv):
             assert thumbnail.property("source").toString()
             assert header.property("contentItem").property("truncated") is False, "The longest panel title must fit"
             window.setWidth(480 * len(panes))
-            pump_events(70)
+            settle_geometry("layoutPanelChooser", "layoutTitle")
             assert header.property("contentItem").property("truncated") is False, "The title must fit a narrow pane"
             window.setWidth(800 * len(panes))
-            pump_events(70)
+            settle_geometry("layoutTileGrid", "layoutPanelChooser")
             controller.openAccessory("configured:loader")
             pump_events(100)
             assert controller.detail["operations"][-1]["imageSource"].endswith("smoke-fluid.png")
@@ -631,12 +680,12 @@ def app_factory(argv):
             assert accessory_tabs.height() == 46, (accessory_tabs.width(), accessory_tabs.height())
             controls_tab = next(item for item in descendants(accessory_tabs) if item.property("text") == "Controls")
             context.setContextProperty("layoutScaleBy", 1.5)
-            pump_events(30)
+            settle_geometry("layoutAccessoryTabs", "layoutAccessoryTitle", "layoutAccessoryBack")
             wait_until(lambda: accessory_tabs.height() == 69)
             assert accessory_tabs.height() == 69, (accessory_tabs.width(), accessory_tabs.height())
             assert evaluate("font.pixelSize", controls_tab.property("contentItem")) == 33
             context.setContextProperty("layoutScaleBy", 1.0)
-            pump_events(30)
+            settle_geometry(operating_geometry, "layoutAccessoryTabs", "layoutAccessoryHeader")
             header_bottom = accessory_header.mapToScene(QPointF(0, accessory_header.height())).y()
             assert accessory_tabs.mapToScene(QPointF(0, 0)).y() - header_bottom >= 12
             for button in descendants(fixed_controls):
@@ -654,7 +703,7 @@ def app_factory(argv):
                     caption_bottom = caption.mapToItem(button, QPointF(0, caption.height())).y()
                     assert caption_bottom <= button.height() - 6, "Caption ink must stay clear of the button border"
             window.setHeight(1280)
-            pump_events(70)
+            settle_geometry(operating_geometry, "accessoryArtwork")
             artwork = named("accessoryArtwork", fixed_controls)
             controls_frame = named("accessoryOperationFrame", fixed_controls)
             image_bottom = artwork.mapToItem(fixed_controls, QPointF(0, artwork.height())).y()
@@ -738,7 +787,7 @@ def app_factory(argv):
             slider = named("tmccAccessoryThrottleSlider", acc_page)
             assert slider.height() >= 70
             window.setHeight(480)
-            pump_events(70)
+            settle_geometry(accessory_keypad_geometry)
             bottom = last_key.mapToItem(viewport, QPointF(0, last_key.height())).y()
             assert bottom <= viewport.height() + 1, "Short screens must fit all keypad rows"
             assert last_key.height() > 0
@@ -791,7 +840,7 @@ def app_factory(argv):
                     assert top_left.y() + picture.height() <= artwork_key.height() - 3.99
             assert toolbar.mapToScene(QPointF(0, 0)).y() > status.mapToScene(QPointF(0, status.height())).y()
             window.setWidth(720 * len(panes))
-            pump_events(70)
+            settle_geometry(launch_geometry)
             row_keys = [
                 named(name, pane)
                 for name in [
@@ -810,9 +859,9 @@ def app_factory(argv):
                 assert left_edge >= -0.01 and left_edge + key_button.width() <= toolbar.width() + 1
                 assert key_button.width() >= 100, "The Pi row must retain large control buttons"
             window.setWidth(800 * len(panes))
-            pump_events(70)
+            settle_geometry(launch_geometry)
             window.setHeight(900)
-            pump_events(70)
+            settle_geometry(launch_geometry)
             assert status.height() >= 84
             assert evaluate("font.pixelSize", status) == 60
             launch_viewport = named("layoutLaunchViewport", pane)
@@ -824,7 +873,7 @@ def app_factory(argv):
                 <= status.height() + 14
             )
             window.setHeight(480)
-            pump_events(70)
+            settle_geometry(launch_geometry)
             controller.launch.togglePower()
             pump_events(40)
             assert controller.launch.model["powered"]
@@ -931,7 +980,7 @@ def app_factory(argv):
                         context.setContextProperty("layoutScaleBy", factor)
                         window.setWidth(pane_width * len(panes))
                         window.setHeight(pane_height)
-                        pump_events(60)
+                        settle_geometry(admin_geometry)
                         flick = scroll.property("contentItem")
                         if pane_height == 1280 and factor == 1:
                             assert not evaluate("root.contentOverflows", scroll)
@@ -976,14 +1025,14 @@ def app_factory(argv):
                     context.setContextProperty("layoutScaleBy", 1.0)
                     window.setWidth(800 * len(panes))
                     window.setHeight(480)
-                    pump_events(60)
+                    settle_geometry(admin_geometry)
             for layout_name in ["Sprucewood Lines", "North Valley Railroad", "A Very Long Railroad Layout Name"]:
                 layout_name_value.return_value = layout_name
                 controller.applyStateChanges(frozenset({StateChange(CommandScope.BASE, 0)}))
                 wait_until(lambda: title.property("text") == layout_name)
                 for pane_width in [720, 480, 440, 400, 360, 800]:
                     window.setWidth(pane_width * len(panes))
-                    pump_events(30)
+                    settle_geometry("layoutPanelChooser", "layoutTitle")
                     assert header.height() > 0 and title.height() > 0
                     assert title.property("text") == layout_name
             assert not qml_warnings, "\n".join(qml_warnings)
