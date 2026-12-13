@@ -94,6 +94,43 @@ def _primitive(value: Any) -> Any:
     return {"unconverted_type": type(value).__name__}
 
 
+def observe_passive_frames(window, observe, emit, *, count=8, timeout=2.0, pump=None, clock=None):
+    """Record newly synchronized renders without requesting layout or desired bounds."""
+    from time import monotonic
+
+    from PySide6.QtCore import QCoreApplication, Qt
+
+    from tests.ui.paint_receipts import PaintReceipts
+
+    pump = QCoreApplication.processEvents if pump is None else pump
+    clock = monotonic if clock is None else clock
+    deadline = clock() + timeout
+    receipts = PaintReceipts()
+    connected = []
+    try:
+        for signal, callback in (
+            (window.afterSynchronizing, receipts.synchronized),
+            (window.frameSwapped, receipts.swapped),
+        ):
+            signal.connect(callback, Qt.ConnectionType.DirectConnection)
+            connected.append((signal, callback))
+        for index in range(1, count + 1):
+            generation = receipts.commit()
+            window.update()
+            while not receipts.complete(generation):
+                if clock() >= deadline:
+                    emit("PASSIVE_FRAMES_INCOMPLETE", completed=index - 1, requested=count)
+                    raise TimeoutError("Additional passive frames did not complete within the diagnostic budget")
+                pump()
+            emit("PASSIVE_PAINTED_FRAME", index=index, generation=generation, observed=observe())
+    finally:
+        for signal, callback in reversed(connected):
+            try:
+                signal.disconnect(callback)
+            except (RuntimeError, TypeError) as error:
+                print("ROSTER_PASSIVE_DISCONNECT_ERROR", type(error).__name__, flush=True)
+
+
 def inspect_bad_bound(window, item, parent, frozen, receipts, request, store, assertion_data) -> None:
     """Observe only a saved bad bound; never let a probe repair its assertion."""
     top_x, top_y, bottom_x, bottom_y, width, height = frozen
@@ -147,6 +184,26 @@ def inspect_bad_bound(window, item, parent, frozen, receipts, request, store, as
             "bounds": [top.x(), top.y(), bottom.x(), bottom.y(), parent.width(), parent.height()],
             "pending": polish_pending(window),
         }
+
+    # Observe actual additional renders before any size hint or context inspection.
+    # Render requests alone do not dirty a layout or ask for successful containment.
+    row_actions = item.parentItem()
+
+    def passive_observation():
+        before = polish_pending(window)
+        nodes = []
+        for node in (item, row_actions, parent):
+            scene = node.mapRectToScene(node.boundingRect())
+            nodes.append(
+                {
+                    "pointer": getCppPointer(node)[0],
+                    "local": [node.x(), node.y(), node.width(), node.height()],
+                    "scene": [scene.x(), scene.y(), scene.width(), scene.height()],
+                }
+            )
+        return {"pending_before": before, "nodes": nodes, "after": current()}
+
+    observe_passive_frames(window, passive_observation, emit)
 
     def basic(node):
         scene = node.mapRectToScene(node.boundingRect())

@@ -217,3 +217,121 @@ def test_bad_name_receipt_precedes_hint_errors_and_retains_a_plain_fallback(monk
     assert events == (["pending"] if failure_stage == "pending" else ["pending", "name"])
     assert data["name"] == ("operationsRosterAction" if failure_stage == "metadata" else "<unavailable-item-name>")
     assert data["pending"] is (None if failure_stage == "pending" else False)
+
+
+class PassiveSignal:
+    def __init__(self):
+        self.callbacks = []
+
+    def connect(self, callback, _connection):
+        self.callbacks.append(callback)
+
+    def disconnect(self, callback):
+        self.callbacks.remove(callback)
+
+    def fire(self):
+        for callback in list(self.callbacks):
+            callback()
+
+
+class PassiveWindow:
+    def __init__(self, events):
+        self.afterSynchronizing = PassiveSignal()
+        self.frameSwapped = PassiveSignal()
+        self.events = events
+        self.requested = 0
+
+    def update(self):
+        self.requested += 1
+        self.events.append(("request", self.requested))
+
+
+def test_passive_frames_require_new_synchronization_and_keep_observing_bad_bounds():
+    events = []
+    window = PassiveWindow(events)
+    pumps = [0]
+
+    def pump():
+        pumps[0] += 1
+        # A prior in-flight swap cannot acknowledge the newly committed render.
+        window.frameSwapped.fire()
+        if pumps[0] % 2 == 0:
+            window.afterSynchronizing.fire()
+            window.frameSwapped.fire()
+
+    def observe():
+        events.append(("observe", pumps[0]))
+        return {"right": 746 if pumps[0] < 6 else 686}
+
+    diagnostic.observe_passive_frames(
+        window, observe, lambda phase, **value: events.append((phase, value)), pump=pump, clock=lambda: 0
+    )
+    frames = [value for phase, value in events if phase == "PASSIVE_PAINTED_FRAME"]
+    assert window.requested == len(frames) == 8
+    assert pumps[0] == 16
+    assert [value["generation"] for value in frames] == list(range(1, 9))
+    assert [value["observed"]["right"] for value in frames] == [746, 746, 686, 686, 686, 686, 686, 686]
+    assert events[:3] == [("request", 1), ("observe", 2), ("PASSIVE_PAINTED_FRAME", frames[0])]
+    assert not window.afterSynchronizing.callbacks and not window.frameSwapped.callbacks
+
+
+def test_passive_frame_timeout_records_incomplete_rendering_without_claiming_layout_readiness():
+    events = []
+    window = PassiveWindow(events)
+    now = [0.0]
+
+    def pump():
+        now[0] += 1
+        window.frameSwapped.fire()  # No synchronization for the requested generation.
+
+    with pytest.raises(TimeoutError, match="passive frames did not complete"):
+        diagnostic.observe_passive_frames(
+            window,
+            lambda: pytest.fail("An unpainted generation cannot be observed"),
+            lambda phase, **value: events.append((phase, value)),
+            pump=pump,
+            clock=lambda: now[0],
+        )
+    assert events == [("request", 1), ("PASSIVE_FRAMES_INCOMPLETE", {"completed": 0, "requested": 8})]
+    assert not window.afterSynchronizing.callbacks and not window.frameSwapped.callbacks
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("Retired target"), KeyboardInterrupt(), SystemExit(7)])
+def test_passive_observation_errors_propagate_and_release_both_render_connections(failure):
+    events = []
+    window = PassiveWindow(events)
+
+    def pump():
+        window.afterSynchronizing.fire()
+        window.frameSwapped.fire()
+
+    def observe():
+        raise failure
+
+    with pytest.raises(type(failure)) as caught:
+        diagnostic.observe_passive_frames(window, observe, lambda *_args, **_kwargs: None, pump=pump, clock=lambda: 0)
+    assert caught.value is failure
+    assert not window.afterSynchronizing.callbacks and not window.frameSwapped.callbacks
+
+
+def test_passive_disconnect_failure_does_not_replace_cancellation_or_skip_other_cleanup(monkeypatch, capsys):
+    window = PassiveWindow([])
+    cancellation = KeyboardInterrupt()
+    disconnect = window.frameSwapped.disconnect
+
+    def fail_disconnect(callback):
+        disconnect(callback)
+        raise RuntimeError("Retired signal source")
+
+    monkeypatch.setattr(window.frameSwapped, "disconnect", fail_disconnect)
+
+    def pump():
+        raise cancellation
+
+    with pytest.raises(KeyboardInterrupt) as caught:
+        diagnostic.observe_passive_frames(
+            window, lambda: None, lambda *_args, **_kwargs: None, pump=pump, clock=lambda: 0
+        )
+    assert caught.value is cancellation
+    assert not window.afterSynchronizing.callbacks and not window.frameSwapped.callbacks
+    assert "ROSTER_PASSIVE_DISCONNECT_ERROR RuntimeError" in capsys.readouterr().out
