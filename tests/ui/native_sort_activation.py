@@ -9,8 +9,9 @@ log = logging.getLogger(__name__)
 class SortActivationReceipt:
     """Plain per-invocation identities; no Qt owners or cached model values."""
 
-    def __init__(self, pane, button, bar):
+    def __init__(self, pane, button, bar, expected_key="name"):
         self._pane, self._button, self._bar = pane, button, bar
+        self._expected_key = expected_key
         self._armed = False
         self.closed = False
         self._pressed = self._released = self._activated = self._selected = False
@@ -30,7 +31,7 @@ class SortActivationReceipt:
         elif self._released:
             if event == "activated" and source == self._button:
                 self._activated = True
-            elif event == "selected" and source == self._bar and key == "name":
+            elif event == "selected" and source == self._bar and key == self._expected_key:
                 self._selected = True
 
     @property
@@ -41,10 +42,10 @@ class SortActivationReceipt:
         self.closed = True
 
 
-def click_native_sort_and_wait(window, pane, button, bar, *, ready, click, wait, disconnect):
+def click_native_sort_and_wait(window, pane, button, bar, *, ready, click, wait, disconnect, expected_key="name"):
     """Use the existing native click once; wait for receipts, never model values."""
     button_token, bar_token = id(button), id(bar)
-    receipt = SortActivationReceipt(pane, button_token, bar_token)
+    receipt = SortActivationReceipt(pane, button_token, bar_token, expected_key)
     connections = []
 
     def pressed_changed():

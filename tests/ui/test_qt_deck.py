@@ -261,8 +261,12 @@ def factory(argv):
                     QTest.keyClick(window, Qt.Key_2)
                     assert pane.evaluate(view_name + '.rosterRows.length') == 1, scope
                     name_sort = next(item for item in sort_controls.childItems() if item.property("text") == "Name")
-                    click_control(name_sort)
-                    QTest.qWait(430)
+                    click_native_sort_and_wait(
+                        window, id(pane), name_sort, sort_controls,
+                        ready=ready_sort_target, click=click_control, wait=wait_until,
+                        disconnect=QObject.disconnect,
+                        expected_key={"SWITCH": "roadName", "ROUTE": "roadName", "ACCESSORY": "NAME"}[scope],
+                    )
                     click_control(tools.findChild(QObject, prefix + "SearchSortDone"))
                     assert not tools.property("visible")
                     assert workspace.findChild(QObject, prefix + "SortCaption").property("text") == "Name"
@@ -2596,6 +2600,31 @@ SortActivationReceipt.observe = withhold_activation
     result = run_native_program(source, timeout=60)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "WITHHELD_CURRENT_NAME_ACTIVATION" in result.stdout
+    assert "The current native Name sort activation did not complete" in result.stderr
+
+
+@pytest.mark.qt_gui
+def test_accessory_workspace_name_sort_requires_its_own_activation_receipt():
+    anchor = "from tests.ui.native_sort_activation import click_native_sort_and_wait"
+    assert DECK_CHILD.count(anchor) == 1
+    source = DECK_CHILD.replace(
+        anchor,
+        anchor
+        + "\n"
+        + r"""
+from tests.ui.native_sort_activation import SortActivationReceipt
+_original_scope_observe = SortActivationReceipt.observe
+def withhold_accessory_activation(self, event, *args, **kwargs):
+    if event == "activated" and self._expected_key == "NAME":
+        print("WITHHELD_CURRENT_ACCESSORY_NAME_ACTIVATION", flush=True)
+        return
+    return _original_scope_observe(self, event, *args, **kwargs)
+SortActivationReceipt.observe = withhold_accessory_activation
+""",
+    )
+    result = run_native_program(source, timeout=60)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "WITHHELD_CURRENT_ACCESSORY_NAME_ACTIVATION" in result.stdout
     assert "The current native Name sort activation did not complete" in result.stderr
 
 
