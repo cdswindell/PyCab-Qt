@@ -2159,16 +2159,20 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
 # Only the controlled child copies QML and delays the existing capture callback.
 # The ordinary scenario loads production QML and remains fully automatic.
 delayed_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-help-capture"
-if delayed_capture:
+delayed_menu_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-menu-capture"
+if delayed_capture or delayed_menu_capture:
     qml_directory = TemporaryDirectory(prefix="pycab-help-capture-")
     diagnostic_qml = Path(qml_directory.name) / "qml"
     shutil.copytree(Path(qt_app.__file__).parent / "qml", diagnostic_qml)
     scope_path = diagnostic_qml / "PanePopupScope.qml"
     qml = scope_path.read_text().replace("    property bool engaged: false",
-        "    property bool engaged: false\n    property bool diagnosticHoldHelpCapture: true")
+        "    property bool engaged: false\n    property bool diagnosticHoldHelpCapture: false\n"
+        "    property bool diagnosticHoldMenuCapture: false")
     qml = qml.replace("    function captureGeometry() {",
         "    function captureGeometry() {\n"
-        "        if (diagnosticHoldHelpCapture && popup && popup.objectName === 'deckControlsHelp') return")
+        "        if (diagnosticHoldHelpCapture && popup && popup.objectName === 'deckControlsHelp') return\n"
+        "        if (diagnosticHoldMenuCapture && popup && (popup.objectName === 'cabNavigationMenu' "
+        "|| popup.objectName === 'discardChangesConfirmation')) return")
     scope_path.write_text(qml)
 
 def factory(argv):
@@ -2187,7 +2191,7 @@ def factory(argv):
             def committed_paint():
                 generation = paints.commit()
                 window.update()
-                wait_until(lambda: paints.complete(generation), "Help scope geometry must synchronize and paint")
+                wait_until(lambda: paints.complete(generation), "Committed popup geometry must synchronize and paint")
             touch = QTest.createTouchDevice()
             sent = []
             with patch.object(CommandReq, "send", lambda request, **_kwargs: sent.append(request)):
@@ -2196,10 +2200,14 @@ def factory(argv):
                     pane.workspace.setProperty("deckPane", False)
                     # Display previews are Mac-only; Linux must exercise its real Pi and Deck modes.
                     profiles = ("pi", "pycab", "deck") if sys.platform == "darwin" else ("pi", "deck")
+                    if delayed_menu_capture:
+                        profiles = ("deck",)
                     for profile in profiles:
                         pane.workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                         pane.workspace.setProperty("previewProfile", profile)
-                        for scope in ("ENGINE", "TRAIN", "SWITCH", "ACCESSORY", "ROUTE"):
+                        scopes = ("ENGINE",) if delayed_menu_capture else (
+                            "ENGINE", "TRAIN", "SWITCH", "ACCESSORY", "ROUTE")
+                        for scope in scopes:
                             pane.evaluate('window.changeScope("' + scope + '", false)')
                             if scope in ("ENGINE", "TRAIN"):
                                 pane.cab.selectAddress(scope, 1 if scope == "ENGINE" else 41)
@@ -2234,13 +2242,31 @@ def factory(argv):
                             assert slot.height() == (72 if slot.property("compact") else 88)
                             point = stop.mapToScene(stop.boundingRect().center()).toPoint()
                             for popup in ("cabMenu", "discardChanges"):
+                                name = "cabNavigationMenu" if popup == "cabMenu" else "discardChangesConfirmation"
+                                panel = pane.workspace.findChild(QObject, name)
+                                popup_scope = next(item for item in panel.findChildren(QObject)
+                                    if item.metaObject().className().startswith("PanePopupScope"))
+                                if delayed_menu_capture:
+                                    popup_scope.setProperty("diagnosticHoldMenuCapture", True)
                                 pane.evaluate(popup + '.open()')
-                                QTest.qWait(60)
+                                def popup_ready():
+                                    return panel.property("opened") and (
+                                        profile != "deck" or popup_scope.property("geometryActive"))
+                                if delayed_menu_capture:
+                                    wait_until(lambda: panel.property("opened") and popup_scope.property("engaged"))
+                                    committed_paint()
+                                    assert not popup_ready(), "Opened and painted must not acknowledge pending scope capture"
+                                    content = panel.property("contentItem")
+                                    initial_top = content.mapToScene(QPointF(0, -panel.property("topPadding"))).y()
+                                    initial_bottom = stop.mapToScene(QPointF(0, stop.height())).y()
+                                    print("MENU_OPENED_BEFORE_CAPTURE", target, popup, initial_top, initial_bottom,
+                                          "initial_gap_satisfied", initial_top >= initial_bottom + 8, flush=True)
+                                    popup_scope.setProperty("diagnosticHoldMenuCapture", False)
+                                wait_until(popup_ready, "Popup opening and its existing Deck scope capture must complete")
+                                committed_paint()
                                 assert [item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                         if item.isVisible()] == [stop], "Popups must not add another All Stop key"
                                 if profile == "deck":
-                                    name = "cabNavigationMenu" if popup == "cabMenu" else "discardChangesConfirmation"
-                                    panel = pane.workspace.findChild(QObject, name)
                                     content = panel.property("contentItem")
                                     top = content.mapToScene(QPointF(0, -panel.property("topPadding"))).y()
                                     bottom = stop.mapToScene(QPointF(0, stop.height())).y()
@@ -2262,7 +2288,19 @@ def factory(argv):
                                     assert pane.evaluate(popup + ".visible"), (
                                         "All Stop must preserve an open editor or menu"
                                     )
+                                closed = []
+                                def popup_closed():
+                                    closed.append(True)
+                                panel.closed.connect(popup_closed)
                                 pane.evaluate(popup + '.close()')
+                                wait_until(lambda: closed and not panel.property("visible")
+                                           and not popup_scope.property("engaged")
+                                           and not popup_scope.property("geometryActive"),
+                                           "Popup close and scope retirement must finish before the next popup")
+                                panel.closed.disconnect(popup_closed)
+                                assert closed == [True]
+                                if delayed_menu_capture:
+                                    print("MENU_SCOPE_CAPTURE_AND_CLOSE_COMPLETED", target, popup, flush=True)
                             if profile == "deck" and scope in ("ENGINE", "TRAIN", "ACCESSORY"):
                                 if scope in ("ENGINE", "TRAIN"):
                                     pane.workspace.setProperty("engineCatalogVisible", True)
@@ -2351,7 +2389,7 @@ def factory(argv):
 """
     + DECK_RUN.replace(
         'with patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
-        'with (patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml) if delayed_capture else nullcontext()), '
+        'with (patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml) if delayed_capture or delayed_menu_capture else nullcontext()), '
         'patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
     )
 )
@@ -2364,6 +2402,16 @@ def test_help_popup_observes_deferred_scope_capture_before_asserting_all_stop_ga
     for target in ("left", "right"):
         assert f"HELP_OPENED_BEFORE_CAPTURE {target}" in result.stdout
         assert f"HELP_SCOPE_READY {target}" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_menu_popups_observe_scope_capture_and_closed_before_next_open():
+    result = run_native_program(ALL_STOP_POPUP_CHILD, arguments=("delayed-menu-capture",), timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for target in ("left", "right"):
+        for popup in ("cabMenu", "discardChanges"):
+            assert f"MENU_OPENED_BEFORE_CAPTURE {target} {popup}" in result.stdout
+            assert f"MENU_SCOPE_CAPTURE_AND_CLOSE_COMPLETED {target} {popup}" in result.stdout
 
 
 # Scope keys navigate on the first release on every profile, retaining keypad gestures.
