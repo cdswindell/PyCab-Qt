@@ -67,13 +67,15 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
 
     Each probe returns to Qt instead of nesting an event loop during application
     construction. The unchanged readiness budget begins when the dispatcher
-    first probes, after synchronous application construction can finish. The
+    first probes inside the selected app.exec, after construction can finish. The
     caller's process watchdog still bounds construction itself. A replacement
     window does not reset that budget. Never force-show a production-hidden view.
     """
     from PySide6.QtCore import QTimer
     from shiboken6 import isValid
+    from tests.ui.native_mainloop_support import mainloop_admission
 
+    admission = mainloop_admission(app)
     timer = QTimer(app)
     timer.setInterval(10)
     registered_at = monotonic()
@@ -96,7 +98,10 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
             window.frameSwapped.disconnect(painted)
         timer.deleteLater()
 
+    registration = admission.register(stop)
+
     def report_failure(message):
+        registration.outcome = "failed"
         print(message, file=sys.stderr, flush=True)
         on_failure(message)
         app.exit(1)
@@ -122,6 +127,7 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
                 if frames[0]:
                     stop()
                     checks()
+                    registration.outcome = "completed"
                     return
         if monotonic() >= deadline:
             detail = (
@@ -142,6 +148,8 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
             )
 
     def probe():
+        if not admission.running or stopped[0]:
+            return
         # Qt would otherwise print a callback exception without failing the test.
         # noinspection PyBroadException
         try:
@@ -343,14 +351,13 @@ def run_deck_checks(checks, *, controller_profile=None):
     application, its window, and the production Deck controller explicitly.
     Hardware delivery is disabled; the subprocess uses isolated session settings.
     """
-    from PySide6.QtCore import QTimer
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlEngine
 
     from pytrain.protocol.constants import CommandScope
     from pytrain_ui.qt.app import run_deck
 
-    failures = []
+    failures, completed = [], []
 
     def create_application(argv):
         app = QGuiApplication(argv)
@@ -359,18 +366,24 @@ def run_deck_checks(checks, *, controller_profile=None):
             # Capture any scenario failure so the event loop exits and teardown is verified.
             # noinspection PyBroadException
             try:
-                window = next(window for window in app.allWindows() if window.isVisible())
+                window = next(window for window in app.allWindows() if window.property("leftPane") is not None)
                 context = QQmlEngine.contextForObject(window)
                 assert context is not None
                 controller = context.contextProperty("deckController")
                 checks(app, window, controller)
+                completed.append(True)
             except Exception:
                 traceback.print_exc()
                 failures.append(True)
             finally:
                 app.quit()
 
-        QTimer.singleShot(250, run_checks)
+        when_native_ready(
+            app,
+            run_checks,
+            window_query=lambda: next((w for w in app.allWindows() if w.property("leftPane") is not None), None),
+            on_failure=failures.append,
+        )
         return app
 
     with ExitStack() as stack:
@@ -390,6 +403,7 @@ def run_deck_checks(checks, *, controller_profile=None):
         stop.assert_called_once_with()
     assert result == 0
     assert not failures, "Native Deck scenario failed; see the child traceback"
+    assert completed == [True], "Native Deck checks did not complete"
 
 
 def run_native_program(source, *, arguments=(), environment=None, timeout=60):
@@ -432,7 +446,7 @@ from pytrain.db.components import ConsistComponent
 from pytrain_ui.controls.steam_deck_input import DeckAction
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_deck
-from tests.ui.native_deck_support import populate_deck_store, visual_named, wait_until
+from tests.ui.native_deck_support import populate_deck_store, visual_named, wait_until, when_native_ready
 
 store = populate_deck_store()
 failures = []

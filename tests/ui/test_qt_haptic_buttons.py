@@ -4,10 +4,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import NoReturn
 
 import pytest
 
 from tests.ui.test_qt_deck import DECK_CHILD
+from tests.ui.native_deck_support import run_native_program
 
 
 # Public QML and Qt API names retain their framework spelling inside the scenario.
@@ -192,6 +194,11 @@ ROSTER_HAPTIC_CHILD = (
     DECK_CHILD[: DECK_CHILD.index("def factory(argv):")]
     + r"""
 import os
+import faulthandler
+faulthandler.enable()
+faulthandler.dump_traceback_later(5, repeat=True)
+from tests.ui.native_deck_support import when_native_ready
+completed = []
 from PySide6.QtCore import QSettings, QTemporaryDir
 from pytrain_ui.qt import haptics as haptics_module
 original_feedback = haptics_module.HapticFeedback
@@ -219,9 +226,10 @@ def descendants(item):
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
+        print("HAPTIC_CHECKS_STARTED", os.environ["HAPTIC_CASE"], flush=True)
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = next(w for w in app.allWindows() if w.property("leftPane") is not None)
             deck = QQmlEngine.contextForObject(window).contextProperty('deckController')
             deck._timer.stop()
             pane = deck.right
@@ -414,15 +422,23 @@ def factory(argv):
                     assert tools.isEnabled() and add.isEnabled()
                 pane.evaluate('routeOpsView.openSearchSort()')
                 assert pane.evaluate('routeOpsView.searchSortOpen')
+            completed.append(True)
+            print("HAPTIC_CHECKS_COMPLETED", os.environ["HAPTIC_CASE"], flush=True)
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("leftPane") is not None), None),
+                      on_failure=failures.append)
     return app
 """
-    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
+    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(
+        "assert result == 0",
+        'assert result == 0\nassert completed == [True], "Haptic native checks did not complete"',
+    )
 )
 
 
@@ -431,14 +447,45 @@ def factory(argv):
 def test_roster_feedback_and_route_editor_button_availability(case):
     root = Path(__file__).resolve().parents[2]
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE=case)
-    result = subprocess.run(
-        [sys.executable, "-c", ROSTER_HAPTIC_CHILD],
-        cwd=root,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", ROSTER_HAPTIC_CHILD],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        _fail_roster_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ReferenceError" not in result.stderr
     assert "Binding loop" not in result.stderr
+
+
+def _fail_roster_timeout(error) -> NoReturn:
+    def text(value):
+        return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+
+    pytest.fail(
+        f"Haptic native watchdog expired after {error.timeout}s\n{text(error.stdout)}\n{text(error.stderr)}",
+        pytrace=False,
+    )
+
+
+def test_roster_haptic_watchdog_preserves_partial_child_output(monkeypatch):
+    def expire(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("native child", 30, output=b"menu phase", stderr=b"native stack")
+
+    monkeypatch.setattr(subprocess, "run", expire)
+    with pytest.raises(pytest.fail.Exception, match="menu phase\n.*native stack"):
+        test_roster_feedback_and_route_editor_button_availability("menu-options")
+
+
+@pytest.mark.qt_gui
+def test_roster_haptic_checks_cannot_be_skipped_by_a_successful_quit():
+    source = ROSTER_HAPTIC_CHILD.replace("when_native_ready(app, checks,", "when_native_ready(app, lambda: app.quit(),")
+    result = run_native_program(source, environment={"HAPTIC_CASE": "menu-options"}, timeout=30)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Haptic native checks did not complete" in result.stderr
+    assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
