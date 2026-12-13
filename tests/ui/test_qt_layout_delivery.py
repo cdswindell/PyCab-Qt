@@ -35,7 +35,7 @@ def app_factory(argv):
     def click(item, window):
         QTest.mouseClick(window,Qt.LeftButton,pos=item.mapToScene(item.boundingRect().center()).toPoint())
     def checks():
-        window = next(w for w in app.allWindows() if w.isVisible())
+        window = native_window(app, 'layout')
         try:
             panes = [named("layoutPane"+str(i),window.contentItem()) for i in (0,1)]
             controller = panes[0].property("controller")
@@ -75,7 +75,9 @@ def app_factory(argv):
             release.set()
             window.close()
             app.quit()
-    QTimer.singleShot(250,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'layout'),
+                      on_failure=failures.append)
     return app
 """
     + LAYOUT_CHILD[LAYOUT_CHILD.index("panes = [tuple(PANELS)]") :].replace(

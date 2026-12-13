@@ -20,6 +20,7 @@ from PySide6.QtTest import QTest
 
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
+from tests.ui.native_deck_support import native_window, when_native_ready
 from tests.ui.native_deck_support import populate_deck_store, visual_named, wait_until
 
 settings = TemporaryDirectory()
@@ -45,7 +46,7 @@ def factory(argv):
 
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.property("workspace") is not None)
+            window = native_window(app, "cab")
             workspace = window.property("workspace")
             context = QQmlEngine.contextForObject(workspace.childItems()[0])
             preferences = context.engine().rootContext().contextProperty("rowHeightPreferences")
@@ -148,7 +149,9 @@ def factory(argv):
         finally:
             app.quit()
 
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 
 

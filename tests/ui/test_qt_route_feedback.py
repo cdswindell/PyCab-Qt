@@ -150,7 +150,7 @@ def app_factory(argv):
     applications.append(app)
     release, started, finished = Event(), Event(), Event()
     def checks():
-        window = next(w for w in app.allWindows() if w.property("activeScope") is not None)
+        window = native_window(app, "cab")
         try:
             workspace = window.property("workspace")
             context = QQmlEngine.contextForObject(workspace.childItems()[0])
@@ -243,7 +243,9 @@ def app_factory(argv):
             release.set()
             window.close()
             app.exit(1 if failures else 0)
-    QTimer.singleShot(200,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 """
     + FILTER_CHILD[FILTER_CHILD.index('with (\n    patch("PySide6.QtGui.QGuiApplication"') :]

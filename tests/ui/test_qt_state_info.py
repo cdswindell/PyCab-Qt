@@ -710,6 +710,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain.pdi.pdi_req import PdiReq
 from pytrain.pdi.pdi_state_store import PdiStateStore
 from pytrain_ui.qt.app import run_cab
+from tests.ui.native_deck_support import native_window, when_native_ready
 
 store = ComponentStateStore.build()
 for scope in (CommandScope.ENGINE, CommandScope.TRAIN):
@@ -765,7 +766,7 @@ def app_factory(argv):
     def checks():
         global info
         try:
-            window = next(w for w in app.allWindows() if w.property("activeScope") is not None)
+            window = native_window(app, "cab")
             info = QQmlEngine.contextForObject(window.property("workspace")).contextProperty("stateInfoController")
 
             def evaluate(source, target=window):
@@ -1259,7 +1260,9 @@ def app_factory(argv):
         finally:
             app.exit(1 if failures else 0)
 
-    QTimer.singleShot(150, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 
 with (

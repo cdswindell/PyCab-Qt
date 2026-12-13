@@ -145,7 +145,7 @@ def factory(argv):
     applications.append(app)
     entered,release=Event(),Event()
     def checks():
-        window=next(w for w in app.allWindows() if w.isVisible())
+        window=native_window(app, 'deck')
         def hold():
             with store.get_state(CommandScope.ENGINE,1).synchronizer:
                 entered.set()
@@ -173,7 +173,9 @@ def factory(argv):
             worker.join(1)
             window.close()
             app.quit()
-    QTimer.singleShot(250,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]

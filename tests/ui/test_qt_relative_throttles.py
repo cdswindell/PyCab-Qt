@@ -129,7 +129,7 @@ def factory(argv):
     def checks():
         unblock = Event()
         try:
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane, other = deck.left, deck.right
@@ -257,7 +257,7 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             requests = []
@@ -373,7 +373,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + RELATIVE_DELIVERY_CHILD[RELATIVE_DELIVERY_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
@@ -405,7 +407,7 @@ def factory(argv):
     def checks():
         unblock = Event()
         try:
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.left
@@ -458,7 +460,9 @@ def factory(argv):
         finally:
             unblock.set()
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + RELATIVE_DELIVERY_CHILD[RELATIVE_DELIVERY_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
@@ -487,7 +491,7 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane, other = deck.right, deck.left

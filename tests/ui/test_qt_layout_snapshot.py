@@ -123,7 +123,7 @@ def app_factory(argv):
     applications.append(app)
     locked=Event()
     def checks():
-        window=next(w for w in app.allWindows() if w.isVisible())
+        window=native_window(app, 'layout')
         def hold():
             with store.get_state(CommandScope.ACC,1).synchronizer:
                 locked.set()
@@ -160,7 +160,9 @@ def app_factory(argv):
             holder.join(1)
             window.close()
             app.quit()
-    QTimer.singleShot(250,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'layout'),
+                      on_failure=failures.append)
     return app
 """
 

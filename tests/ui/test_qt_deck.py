@@ -38,7 +38,7 @@ def factory(argv):
         try:
             windows = [window for window in app.allWindows() if window.isVisible()]
             assert len(windows) == 1, "Steam Deck must use one native window"
-            window = windows[0]
+            window = native_window(app, 'deck')
             painted_frames = []
             window.frameSwapped.connect(lambda: painted_frames.append(monotonic()))
             assert (window.width(), window.height()) == (1280, 800)
@@ -667,7 +667,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 
 """
@@ -720,7 +722,7 @@ def factory(argv):
             from types import SimpleNamespace
             from pytrain_ui.controls.steam_deck_input import SteamDeckInputProvider
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             for target, pane in (("left", deck.left), ("right", deck.right)):
@@ -1010,7 +1012,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 
 """
@@ -1029,7 +1033,7 @@ def factory(argv):
         try:
             from PySide6.QtCore import QPoint
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             touch = QTest.createTouchDevice()
@@ -1140,7 +1144,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 
 """
@@ -1171,7 +1177,7 @@ def factory(argv):
             from unittest.mock import PropertyMock
             from PySide6.QtQml import QQmlEngine
             from pytrain_ui.controls.steam_deck_input import ThrottleCommit
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             assert deck._profile.throttle_commit is ThrottleCommit.DWELL
@@ -1276,7 +1282,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 
 """
@@ -1314,7 +1322,7 @@ def factory(argv):
             from pytrain.protocol.command_req import CommandReq
             from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
             from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.right
@@ -1433,7 +1441,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 
 """
@@ -1451,7 +1461,7 @@ def factory(argv):
     def checks():
         try:
             from PySide6.QtQml import QQmlEngine, QQmlExpression
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             def command(name, target="right", button=None):
@@ -1557,7 +1567,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
@@ -1596,7 +1608,7 @@ def factory(argv):
             from pytrain.protocol.sequence.ramp_peer import RampPeer, RampClaim
             from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum
             from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             registry = RampRegistry.build()
@@ -1777,7 +1789,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
@@ -1803,7 +1817,7 @@ def factory(argv):
         try:
             from PySide6.QtQml import QQmlEngine
             from PySide6.QtCore import QPoint
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.left
@@ -1849,7 +1863,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
@@ -1879,7 +1895,7 @@ def factory(argv):
         delivered = []
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.right
@@ -2056,7 +2072,7 @@ def factory(argv):
     def checks():
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             events = []
@@ -2117,7 +2133,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
@@ -2159,7 +2177,7 @@ def factory(argv):
         paints = None
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             paints = PaintReceipts()
@@ -2326,7 +2344,9 @@ def factory(argv):
                 window.afterSynchronizing.disconnect(paints.synchronized)
                 window.frameSwapped.disconnect(paints.swapped)
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN.replace(
@@ -2356,7 +2376,7 @@ def factory(argv):
     def checks():
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.left
@@ -2443,7 +2463,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'deck'),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN
@@ -2545,7 +2567,7 @@ def factory(argv):
         paints = None
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, ("deck" if mode == "deck" else "cab"))
             context = QQmlEngine.contextForObject(window)
             if mode == "deck":
                 deck = context.contextProperty("deckController")
@@ -2681,7 +2703,9 @@ def factory(argv):
             if sender is not None:
                 sender.close()
             app.quit()
-    QTimer.singleShot(350, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, ("deck" if mode == "deck" else "cab")),
+                      on_failure=failures.append)
     return app
 """
     + DECK_RUN.replace(

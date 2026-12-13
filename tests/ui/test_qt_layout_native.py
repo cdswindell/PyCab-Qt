@@ -30,6 +30,7 @@ from PySide6.QtCore import QTimer, QPointF, Qt, QSettings, qInstallMessageHandle
 from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import native_window, when_native_ready
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.state_changes import StateChange
 from pytrain.db.comp_data import RouteData, SwitchData
@@ -154,7 +155,7 @@ def app_factory(argv):
     def checks():
         phase("checks-enter")
         try:
-            window = next(w for w in app.allWindows() if w.title().startswith("PyTrain"))
+            window = native_window(app, "layout")
             if len(sys.argv) > 2:
                 screen_size = app.primaryScreen().size()
                 assert window.width() == screen_size.width()
@@ -994,7 +995,9 @@ def app_factory(argv):
             phase("application-exit-request", bool(failures))
             app.exit(1 if failures else 0)
 
-    QTimer.singleShot(120, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'layout'),
+                      on_failure=failures.append)
     return app
 
 
