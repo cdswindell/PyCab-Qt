@@ -372,7 +372,8 @@ def app_factory(argv):
             choose_columns(4)
             assert grid.property("columns") == 4
             window.setWidth(720 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutColumnPicker")
+            # The chooser may hide when only one column fits; the Grid remains measured.
+            settle_geometry("layoutTileGrid")
             assert grid.property("columns") <= 2
             assert controller.tileView.preferredColumns == 4
             window.setWidth(1920 * len(panes))
@@ -491,7 +492,12 @@ def app_factory(argv):
                 context.setContextProperty("layoutScaleBy", factor)
                 window.setWidth(pane_width * len(panes))
                 window.setHeight(pane_height)
-                settle_geometry(lambda: [named("layoutTileSummary:irda:50", pane), named("layoutTileSummary:irda:50", pane).parentItem().parentItem()])
+                settle_geometry(
+                    lambda: [
+                        named("layoutTileSummary:irda:50", pane),
+                        named("layoutTileSummary:irda:50", pane).parentItem().parentItem(),
+                    ]
+                )
                 if column_picker.isVisible():
                     choose_columns(columns)
                 else:
@@ -562,7 +568,13 @@ def app_factory(argv):
             button_bottom = off.mapToScene(QPointF(0, off.height())).y()
             assert button_bottom - label_bottom >= 12
             context.setContextProperty("layoutScaleBy", 1.25)
-            settle_geometry(lambda: [named("layoutMotorOff1", pane), named("layoutMotorPowerIcon", named("layoutMotorOff1", pane)), named("layoutMotorPowerLabel", named("layoutMotorOff1", pane))])
+            settle_geometry(
+                lambda: [
+                    named("layoutMotorOff1", pane),
+                    named("layoutMotorPowerIcon", named("layoutMotorOff1", pane)),
+                    named("layoutMotorPowerLabel", named("layoutMotorOff1", pane)),
+                ]
+            )
             assert off.height() >= 180
             assert power_icon.width() == 80
             assert evaluate("font.pixelSize", power_label) == 35
@@ -657,7 +669,10 @@ def app_factory(argv):
             assert named("layoutColumnPicker", pane).isVisible()
             assert named("layoutTileBadge:configured:loader", pane).width() >= 80
             window.setWidth(720 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutColumnPicker", "layoutPanelChooser", "layoutThumbnail:configured:loader", "layoutRoadName:configured:loader")
+            settle_geometry(
+                "layoutTileGrid", "layoutColumnPicker", "layoutPanelChooser",
+                "layoutThumbnail:configured:loader", "layoutRoadName:configured:loader",
+            )
             assert named("layoutColumnPicker", pane).property("count") >= 2
             choose_columns(2)
             road_name = named("layoutRoadName:configured:loader", pane)
