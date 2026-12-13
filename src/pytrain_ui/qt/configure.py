@@ -7,11 +7,13 @@ import signal
 import sys
 from threading import Event
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QFont, QTextCharFormat
+from PySide6.QtCore import QLocale, QTimer, Qt
+from PySide6.QtGui import QFont, QIntValidator, QTextCharFormat
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QButtonGroup,
+    QRadioButton,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -25,14 +27,18 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QScroller,
+    QSizePolicy,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from .app import display_dimensions
 from .app_icon import tools_icon
 from .configuration_input import TouchEntryFilter, TouchInputDialog, validate_entry
+from .configuration_notes import field_with_note, note_label
+from .configuration_processes import running_application
 from .panel_configuration import PanelConfiguration
 from ..launch_config import (
     LaunchConfig,
@@ -43,6 +49,7 @@ from ..launch_config import (
     preview,
     remove,
     test_launch,
+    tmcc_id_range,
 )
 
 
@@ -58,6 +65,9 @@ class ConfigurationDialog(QDialog):
                 touch_mode = HostInfo().is_pi
             else:
                 touch_mode = False
+        from pytrain.utils.host_info import is_steam_deck
+
+        self.device_is_deck = is_steam_deck()
         self.touch_mode = touch_mode
         if self.touch_mode:
             font = self.font()
@@ -66,8 +76,8 @@ class ConfigurationDialog(QDialog):
             self.setStyleSheet(
                 f"QWidget {{ font-size: {font.pixelSize()}px; }}"
                 "QLineEdit, QComboBox, QPushButton { min-height: 64px; }"
-                "QCheckBox { min-height: 56px; spacing: 12px; }"
-                "QCheckBox::indicator { width: 32px; height: 32px; }"
+                "QCheckBox, QRadioButton { min-height: 56px; spacing: 12px; }"
+                "QCheckBox::indicator, QRadioButton::indicator { width: 32px; height: 32px; }"
                 "QTabBar::tab { min-height: 60px; padding: 0 8px; }"
                 "QScrollBar:vertical { width: 28px; }"
                 "QScrollBar::handle:vertical { min-height: 64px; }"
@@ -125,21 +135,13 @@ class ConfigurationDialog(QDialog):
         if not self.touch_mode:
             # The shorter Base 3 caption must not shift the shared form column.
             self.address_label.setMinimumWidth(self.address_label.sizeHint().width())
-        self.discovery_note = QLabel()
-        self.discovery_note.setWordWrap(True)
-        note_font = self.discovery_note.font()
-        note_font.setItalic(True)
-        self.discovery_note.setFont(note_font)
-        self.discovery_note.setIndent(10)
+        self.discovery_note = note_label()
         address_field = self.fields["address"]
         address_row, _role = connection.getWidgetPosition(address_field)
         connection.removeWidget(address_field)
-        address_group = QVBoxLayout()
-        address_group.setContentsMargins(0, 0, 0, 0)
-        address_group.setSpacing(2)
-        address_group.addWidget(address_field)
-        address_group.addWidget(self.discovery_note)
-        connection.setLayout(address_row, QFormLayout.ItemRole.FieldRole, address_group)
+        connection.setLayout(
+            address_row, QFormLayout.ItemRole.FieldRole, field_with_note(address_field, self.discovery_note)
+        )
         connection.setAlignment(self.address_label, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         self.add_check(connection, "ser2", "Connect to LCS SER2", defaults.ser2)
         self.serial_port_label = QLabel("SER2 serial port")
@@ -183,21 +185,44 @@ class ConfigurationDialog(QDialog):
             [("Remember last selection", "remember"), ("Open roster", "roster"), ("Open a specified ID", "target")],
             defaults.startup_behavior,
         )
-        self.add_text(interface, "tmcc_id", "Initial TMCC ID", defaults.tmcc_id)
-        target_note = QLabel(
+        self.cab_options_note = note_label(
             "Engine/Train: remember the last target in the selected scope, open its roster, or specify an ID. "
             "An unavailable target opens the roster. Other scopes always open their roster."
         )
-        target_note.setWordWrap(True)
-        self.cab_options_note = target_note
-        interface.addRow(target_note)
+        self.tmcc_id_label = QLabel("Initial TMCC ID")
+        self.add_text(interface, "tmcc_id", self.tmcc_id_label, defaults.tmcc_id, note=self.cab_options_note)
         self.add_choice(
             interface, "row_height", "Roster row height", [("Small", "small"), ("Large", "large")], defaults.row_height
         )
-        interface.addRow(QLabel("Display size: automatic. macOS keeps its default window dimensions."))
-        self.add_text(interface, "width", "Width override (optional)", defaults.width)
-        self.add_text(interface, "height", "Height override (optional)", defaults.height)
-        self.add_text(interface, "scale", "Interface scale", defaults.scale)
+        self.display_size_note = note_label()
+        desktop_window_only = sys.platform == "darwin" or sys.platform.startswith("win")
+        display_options = QWidget()
+        display_layout = QVBoxLayout(display_options)
+        display_layout.setContentsMargins(0, 0, 0, 0)
+        display_layout.setSpacing(2)
+        self.full_screen_radio = QRadioButton("Full Screen")
+        windowed = QRadioButton("Windowed")
+        self.display_mode_group = QButtonGroup(self)
+        self.display_mode_group.addButton(self.full_screen_radio)
+        self.display_mode_group.addButton(windowed)
+        self.fields["windowed"] = windowed
+        self.full_screen_radio.setEnabled(not desktop_window_only)
+        windowed_default = desktop_window_only or defaults.windowed or defaults.full_screen is False
+        windowed.setChecked(windowed_default)
+        self.full_screen_radio.setChecked(not windowed_default)
+        display_layout.addWidget(self.full_screen_radio)
+        display_layout.addSpacing(8)
+        display_layout.addWidget(windowed)
+        self.window_dimensions = QWidget()
+        dimensions_form = QFormLayout(self.window_dimensions)
+        dimensions_form.setContentsMargins(32, 0, 0, 0)
+        dimensions_form.setVerticalSpacing(4)
+        dimensions_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        dimensions_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.add_text(dimensions_form, "width", "Width", defaults.width)
+        self.add_text(dimensions_form, "height", "Height", defaults.height)
+        display_layout.addLayout(field_with_note(self.window_dimensions, self.display_size_note))
+        interface.addRow(display_options)
         for key, label in (
             ("columns", "Tile columns"),
             ("launch_id", "Launch Pad address"),
@@ -211,7 +236,9 @@ class ConfigurationDialog(QDialog):
         startup_heading.setIndent(0)
         installation.addRow(startup_heading)
         integration = installation
-        integration.addRow(QLabel("Use this same script manually or at Linux desktop login."))
+        startup_options = QVBoxLayout()
+        startup_options.setContentsMargins(0, 0, 0, 0)
+        startup_options.setSpacing(1)
         self.desktop = QCheckBox("Install desktop shortcut")
         self.desktop.setChecked(sys.platform.startswith("linux"))
         self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
@@ -219,44 +246,75 @@ class ConfigurationDialog(QDialog):
         self.autostart.setChecked(sys.platform.startswith("linux"))
         for widget in (self.desktop, self.autostart):
             widget.setEnabled(sys.platform.startswith("linux"))
-            integration.addRow(widget)
-        self.autostart_status = QLabel()
-        self.autostart_status.setWordWrap(True)
-        integration.addRow(self.autostart_status)
-        integration.addRow(
-            QLabel("Press <b>Install launcher</b> to install the script and apply these startup options.")
+            startup_options.addWidget(widget)
+        startup_options.addWidget(note_label("Use this same script manually or at Linux desktop login."))
+        self.autostart_status = note_label()
+        startup_options.addSpacing(2)
+        startup_options.addWidget(self.autostart_status)
+        startup_options.addSpacing(2)
+        startup_options.addWidget(
+            note_label("Press <b>Install launcher</b> to install the script and apply these startup options.")
         )
+        integration.addRow(startup_options)
         self.autostart.toggled.connect(self.update_autostart_status)
         self.update_autostart_status()
         advanced = self.add_tab("Advanced")
-        desktop_window_only = sys.platform == "darwin" or sys.platform.startswith("win")
-        self.add_check(advanced, "windowed", "Windowed", defaults.windowed or desktop_window_only)
-        self.fields["windowed"].setEnabled(not desktop_window_only)
-        self.add_choice(
-            advanced,
-            "installation",
-            "Launch from",
-            [
-                ("Automatic (recommended)", "auto"),
-                ("GitHub source checkout", "source"),
-                ("Installed Python package", "package"),
-            ],
-            defaults.installation,
+        self.interpreter_note = note_label(
+            f"Running Python {sys.version.split()[0]}; the active interpreter is the default."
         )
-        self.add_text(advanced, "interpreter", "Python interpreter", defaults.interpreter, browse=True)
-        advanced.addRow(QLabel(f"Running Python {sys.version.split()[0]}; the active interpreter is the default."))
-        self.add_text(advanced, "custom_buttons", "Custom buttons.py (optional)", defaults.custom_buttons, browse=True)
-        advanced.addRow(QLabel("Leave blank for a normal Qt launch. Custom Python is for GPIO or other customization."))
-        self.add_check(advanced, "debug", "Debug logging", defaults.debug)
+        self.add_text(
+            advanced,
+            "interpreter",
+            "Python interpreter",
+            defaults.interpreter,
+            browse=True,
+            note=self.interpreter_note,
+        )
+        self.add_text(advanced, "scale", "Interface scale", defaults.scale)
+        self.custom_buttons_note = note_label(
+            "Python files only; runs when PyCab launches. Used for GPIO integrations."
+        )
+        self.add_text(
+            advanced,
+            "custom_buttons",
+            "Run at launch",
+            defaults.custom_buttons,
+            browse=True,
+            note=self.custom_buttons_note,
+        )
         self.add_check(advanced, "echo", "Echo received commands", defaults.echo)
-        self.add_text(advanced, "display_fallback", "Linux DISPLAY fallback", defaults.display_fallback)
-        advanced.addRow(QLabel("Used only when neither DISPLAY nor WAYLAND_DISPLAY is set."))
+        self.add_check(advanced, "debug", "Debug logging", defaults.debug)
+        self.fields["echo"].toggled.connect(self.update_logging_options)
+        self.update_logging_options()
+        display_section = QWidget()
+        display_form = QFormLayout(display_section)
+        display_form.setContentsMargins(0, 0, 0, 0)
+        display_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        display_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        display_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.display_fallback_label = QLabel("Linux DISPLAY fallback")
+        self.add_text(display_form, "display_fallback", self.display_fallback_label, defaults.display_fallback)
+        self.display_fallback_note = note_label("Used only when neither DISPLAY nor WAYLAND_DISPLAY is set.")
+        display_field = self.fields["display_fallback"]
+        display_form.removeWidget(display_field)
+        display_form.setLayout(
+            0, QFormLayout.ItemRole.FieldRole, field_with_note(display_field, self.display_fallback_note)
+        )
+        advanced.addRow(display_section)
         environment = QPlainTextEdit("\n".join(f"{name}={value}" for name, value in defaults.environment))
         environment.setPlaceholderText("One NAME=value per line; values are literal, not shell expressions.")
         environment.setMaximumHeight(120)
         self.fields["environment"] = environment
-        self.enable_touch_entry("environment", environment, "Environment overrides", "multiline")
-        advanced.addRow("Environment overrides", environment)
+        self.environment_label = QLabel("Additional Environment Variables")
+        self.environment_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.enable_touch_entry("environment", environment, self.environment_label.text(), "multiline")
+        environment_group = QVBoxLayout()
+        environment_group.setContentsMargins(0, 0, 0, 0)
+        environment_group.setSpacing(1)
+        environment_group.setAlignment(Qt.AlignmentFlag.AlignTop)
+        environment_group.addWidget(self.environment_label)
+        environment_group.addWidget(environment)
+        advanced.addRow(environment_group)
         layout.addWidget(QLabel("Configuration preview"))
         self.directory_summary = (
             f"Working directory: {self.working_directory}\n"
@@ -269,7 +327,7 @@ class ConfigurationDialog(QDialog):
         self.update_preview_summary()
         layout.addWidget(self.output)
         actions = QGridLayout() if self.touch_mode else QHBoxLayout()
-        for index, title in enumerate(("Preview", "Test launch", "Install launcher", "Remove launcher", "Close")):
+        for index, title in enumerate(("Preview", "Test launcher", "Install launcher", "Remove launcher", "Close")):
             button = QPushButton(title)
             button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
             if self.touch_mode:
@@ -277,13 +335,23 @@ class ConfigurationDialog(QDialog):
             else:
                 actions.addWidget(button)
             self.action_buttons.append(button)
+            if title == "Test launcher":
+                self.test_launcher_button = button
         layout.addLayout(actions)
+        self.running_timer = QTimer(self)
+        self.running_timer.setInterval(1000)
+        self.running_timer.timeout.connect(self.update_test_launcher_state)
+        self.running_timer.start()
+        self.update_test_launcher_state()
+        self.fields["mode"].currentIndexChanged.connect(self.update_test_launcher_state)
         for key in ("connection", "mode", "initial_scope", "startup_mode"):
             self.fields[key].currentIndexChanged.connect(self.update_options)
         self.fields["ser2"].toggled.connect(self.update_options)
+        self.fields["windowed"].toggled.connect(self.update_display_dimensions)
         for key in ("mode", "connection"):
             self.fields[key].currentIndexChanged.connect(self.update_preview_summary)
         self.fields["address"].textChanged.connect(self.update_preview_summary)
+        self.fields["interpreter"].textChanged.connect(self.update_preview_summary)
         self.fields["ser2"].toggled.connect(self.update_preview_summary)
         self.panel_configuration.changed.connect(self.update_preview_summary)
         self.update_options()
@@ -307,10 +375,17 @@ class ConfigurationDialog(QDialog):
             destination += "; SER2"
         return f"Application: {application}\nRun as: {role} ({destination})\n{self.directory_summary}"
 
+    def execution_summary(self):
+        config = replace(self.defaults, installation="auto", working_directory=str(self.working_directory))
+        environment = "GitHub source checkout" if config.source_install else "Installed Python package"
+        return f"Execution environment: {environment}\nPython: {self.fields['interpreter'].text().strip()}\n"
+
     def update_preview_summary(self):
         self.set_preview(
             self.preview_identity()
-            + f"\nLauncher: {paths(working_directory=self.working_directory)['launcher']}\n"
+            + "\n"
+            + self.execution_summary()
+            + f"Launcher: {paths(working_directory=self.working_directory)['launcher']}\n"
             + (self.load_warning or "Press Preview below to review what will be configured. Nothing has been changed.")
         )
 
@@ -325,7 +400,7 @@ class ConfigurationDialog(QDialog):
             "Application:",
             "Run as:",
             "Working directory:",
-            "Launch from:",
+            "Execution environment:",
             "Python:",
             "Autostart:",
             "Launcher:",
@@ -360,7 +435,7 @@ class ConfigurationDialog(QDialog):
             note.mergeCharFormat(note_format)
             block_format = note.blockFormat()
             block_format.setLeftMargin(10)
-            block_format.setTopMargin(2 if index == 0 else 0)
+            block_format.setTopMargin(1 if index == 0 else 0)
             note.mergeBlockFormat(block_format)
 
     def add_tab(self, title):
@@ -392,12 +467,18 @@ class ConfigurationDialog(QDialog):
         self.fields[key] = widget
         form.addRow(widget)
 
-    def add_text(self, form, key, label, value, browse=False):
+    def add_text(self, form, key, label, value, browse=False, note=None):
         widget = QLineEdit("" if value is None else str(value))
         widget.setCursorPosition(0)
         widget.setToolTip(widget.text())
         widget.textChanged.connect(widget.setToolTip)
         self.fields[key] = widget
+        if key in {"tmcc_id", "launch_id", "track_id"}:
+            validator = QIntValidator(1, 9999 if key == "tmcc_id" else 99, widget)
+            locale = validator.locale()
+            locale.setNumberOptions(locale.numberOptions() | QLocale.NumberOption.RejectGroupSeparator)
+            validator.setLocale(locale)
+            widget.setValidator(validator)
         numeric = {"tmcc_id", "width", "height", "columns", "launch_id", "track_id"}
         kind = (
             "integer" if key in numeric else "decimal" if key == "scale" else "address" if key == "address" else "text"
@@ -405,11 +486,17 @@ class ConfigurationDialog(QDialog):
         self.enable_touch_entry(key, widget, label, kind)
         if browse:
             row = QHBoxLayout()
-            row.addWidget(widget)
+            row.setContentsMargins(0, 0, 0, 0)
+            if note is not None:
+                row.addLayout(field_with_note(widget, note), 1)
+            else:
+                row.addWidget(widget, 1)
             button = QPushButton("Browse…")
             button.clicked.connect(lambda: self.browse_file(key))
-            row.addWidget(button)
+            row.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
             form.addRow(label, row)
+        elif note is not None:
+            form.addRow(label, field_with_note(widget, note))
         else:
             form.addRow(label, widget)
 
@@ -428,9 +515,11 @@ class ConfigurationDialog(QDialog):
             return
         title = label.text() if isinstance(label, QLabel) else label
         value = widget.toPlainText() if isinstance(widget, QPlainTextEdit) else widget.text()
+        if key in {"width", "height"} and not value:
+            value = widget.placeholderText()
 
         def validate(text):
-            validate_entry(key, text)
+            validate_entry(key, text, scope=self.fields["initial_scope"].currentData())
             if key == "tmcc_id" and not text.strip():
                 raise ValueError("Enter an ID, or cancel and choose a different startup behavior.")
 
@@ -449,7 +538,7 @@ class ConfigurationDialog(QDialog):
     def browse_file(self, key):
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Python" if key == "interpreter" else "Select buttons.py",
+            "Select Python" if key == "interpreter" else "Select Python file to run at launch",
             self.fields[key].text() or str(self.working_directory),
         )
         if filename:
@@ -469,6 +558,30 @@ class ConfigurationDialog(QDialog):
             message = "Desktop autostart: DISABLED. The launcher can still be run manually."
         self.autostart_status.setText(message)
 
+    def update_logging_options(self):
+        enabled = self.fields["echo"].isChecked()
+        self.fields["debug"].setEnabled(enabled)
+        if not enabled:
+            self.fields["debug"].setChecked(False)
+
+    def update_display_dimensions(self):
+        """Show launch-time defaults without saving them as fixed overrides."""
+        controls = self.fields["mode"].currentData() == "controls"
+        screen = QApplication.primaryScreen()
+        deck = self.device_is_deck and not controls
+        width, height = display_dimensions(screen, layout=controls, deck=deck)
+        for key, value in (("width", width), ("height", height)):
+            self.fields[key].setPlaceholderText(str(value))
+        windowed = self.fields["windowed"].isChecked()
+        self.window_dimensions.setEnabled(windowed)
+        if windowed:
+            self.display_size_note.setText(
+                f"Automatic window size: {width} × {height}. Leave blank to use these defaults."
+            )
+        else:
+            width, height = display_dimensions(screen, layout=controls, deck=deck, fullscreen=True)
+            self.display_size_note.setText(f"Full screen size: {width} × {height}.")
+
     def update_options(self):
         server = self.fields["connection"].currentData() == "base"
         self.address_label.setText("Base 3 IP" if server else "PyTrain Server IP")
@@ -480,17 +593,24 @@ class ConfigurationDialog(QDialog):
         self.serial_port_label.setEnabled(serial_enabled)
         self.serial_baudrate_label.setEnabled(serial_enabled)
         controls = self.fields["mode"].currentData() == "controls"
+        self.custom_buttons_note.setVisible(not controls)
         for key in ("panels", "columns", "launch_id", "track_id"):
             self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
         for key in ("initial_scope", "startup_mode", "tmcc_id", "row_height"):
-            self.options_form.setRowVisible(self.fields[key], not controls)
-        self.options_form.setRowVisible(self.cab_options_note, not controls)
+            row_field = self.tmcc_id_label if key == "tmcc_id" else self.fields[key]
+            self.options_form.setRowVisible(row_field, not controls)
+        self.cab_options_note.setVisible(not controls)
         for key in ("initial_scope", "row_height"):
             self.fields[key].setEnabled(not controls)
-        engine_scope = not controls and self.fields["initial_scope"].currentData() in {"engine", "train"}
+        scope = self.fields["initial_scope"].currentData()
+        minimum, maximum = tmcc_id_range(scope)
+        self.fields["tmcc_id"].validator().setRange(minimum, maximum)
+        self.fields["tmcc_id"].setPlaceholderText(f"{minimum}–{maximum}")
+        engine_scope = not controls and scope in {"engine", "train"}
         self.fields["startup_mode"].setEnabled(engine_scope)
         self.fields["tmcc_id"].setEnabled(engine_scope and self.fields["startup_mode"].currentData() == "target")
+        self.update_display_dimensions()
 
     def configuration(self):
         values = {}
@@ -499,7 +619,7 @@ class ConfigurationDialog(QDialog):
                 value = widget.assignments(validate=self.fields["mode"].currentData() == "controls")
             elif isinstance(widget, QComboBox):
                 value = widget.currentData()
-            elif isinstance(widget, QCheckBox):
+            elif isinstance(widget, (QCheckBox, QRadioButton)):
                 value = widget.isChecked()
             elif key == "environment":
                 pairs = []
@@ -513,18 +633,26 @@ class ConfigurationDialog(QDialog):
                 value = tuple(pairs)
             else:
                 value = widget.text().strip()
+                if key in {"tmcc_id", "launch_id", "track_id"} and widget.isEnabled():
+                    validate_entry(key, value, scope=self.fields["initial_scope"].currentData())
                 if key in {"columns", "launch_id"}:
                     value = int(value)
                 elif key == "tmcc_id":
                     value = int(value) if value and widget.isEnabled() else None
-                elif key in {"width", "height", "track_id"}:
+                elif key in {"width", "height"}:
+                    value = int(value) if value and self.fields["windowed"].isChecked() else None
+                elif key == "track_id":
                     value = int(value) if value else None
                 elif key == "scale":
                     value = float(value)
             values[key] = value
+        values["full_screen"] = self.full_screen_radio.isChecked()
+        if values["full_screen"]:
+            values["width"] = values["height"] = None
         values["first_screen"] = self.panel_configuration.initial_screen()
         # The GUI always configures Base 3 for server mode, including older profiles.
         values["use_base"] = True
+        values["installation"] = "auto"
         if values["connection"] != "base":
             values["ser2"] = False
         values["train"] = values["initial_scope"] == "train"
@@ -537,7 +665,21 @@ class ConfigurationDialog(QDialog):
         # Preserve legacy generated-buttons profiles without presenting them as the normal workflow.
         return replace(self.defaults, **values, working_directory=str(self.working_directory), profile="")
 
+    def update_test_launcher_state(self):
+        mode = self.fields["mode"].currentData()
+        pid = running_application(mode)
+        application = "PyControls" if mode == "controls" else "PyCab"
+        self.test_launcher_button.setEnabled(pid is None and self.pending is None)
+        self.test_launcher_button.setToolTip(
+            f"{application} is already running (PID {pid}). Close it before testing the launcher."
+            if pid is not None
+            else "Start the application with these launcher settings."
+        )
+        return pid is not None
+
     def perform(self, action):
+        if action == "Test launcher" and self.update_test_launcher_state():
+            return
         if action == "Close":
             self.close()
             return
@@ -563,9 +705,7 @@ class ConfigurationDialog(QDialog):
                 destinations = paths(working_directory=config.directory)
                 summary = (
                     f"{self.preview_identity()}\n"
-                    "Launch from: "
-                    f"{'GitHub source checkout' if config.source_install else 'Installed Python package'}\n"
-                    f"Python: {config.interpreter}\n"
+                    f"{self.execution_summary()}"
                     f"Autostart: {'enabled' if self.autostart.isChecked() else 'disabled'}\n"
                     f"Launcher: {destinations['launcher']}\nProfile: {destinations['config']}\n"
                     "Output: stdout and stderr\n"
@@ -617,11 +757,13 @@ class ConfigurationDialog(QDialog):
             for button in self.action_buttons:
                 button.setEnabled(True)
             self.tabs.setEnabled(True)
+            self.update_test_launcher_state()
 
     def shutdown(self):
         if self.touch_input is not None:
             self.touch_input.reject()
         self.timer.stop()
+        self.running_timer.stop()
         self.cancel_check.set()
         if self.pending is not None:
             self.pending[2].cancel()

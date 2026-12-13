@@ -1,8 +1,9 @@
 """Configure side-by-side PyControls panels using named screens."""
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget
 
+from .configuration_notes import field_with_note, note_label
 from .layout_config import PANELS, first_panel, panel_choices
 
 
@@ -15,7 +16,9 @@ class PanelConfiguration(QWidget):
         super().__init__()
         self._touch_mode = touch_mode
         self._saved = [panel_choices(value) for value in panels]
-        self._groups = []
+        if len(self._saved) > 4:
+            raise ValueError("Choose between 1 and 4 panels")
+        self._pages = []
         self._boxes = []
         self._initial = []
         self._orders = []
@@ -26,30 +29,34 @@ class PanelConfiguration(QWidget):
         count_row.addWidget(QLabel("Number of panels"))
         self.count_selector = QComboBox()
         self.count_selector.setObjectName("controlsPanelCount")
-        for count in range(1, max(3, len(self._saved)) + 1):
+        for count in range(1, 5):
             self.count_selector.addItem(str(count), count)
         self.count_selector.setCurrentIndex(max(1, len(self._saved)) - 1)
-        count_row.addWidget(self.count_selector)
+        note = note_label("Panels appear side by side. Choose the screens available in each panel.")
+        count_row.addLayout(field_with_note(self.count_selector, note), 1)
         self._layout.addLayout(count_row)
-        note = QLabel("Panels appear side by side. Choose the screens available in each panel.")
-        note.setWordWrap(True)
-        self._layout.addWidget(note)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("controlsPanelTabs")
+        self._layout.addWidget(self.tabs)
         self.count_selector.currentIndexChanged.connect(self._count_changed)
         self._count_changed()
 
     def _count_changed(self, *_args):
         count = self.count_selector.currentData()
-        while len(self._groups) < count:
-            self._add_panel(len(self._groups))
-        for index, group in enumerate(self._groups):
-            group.setVisible(index < count)
+        while len(self._pages) < count:
+            self._add_panel(len(self._pages))
+        while self.tabs.count() > count:
+            self.tabs.removeTab(self.tabs.count() - 1)
+        while self.tabs.count() < count:
+            index = self.tabs.count()
+            self.tabs.addTab(self._pages[index], f"Panel {index + 1}")
         self.changed.emit()
 
     def _add_panel(self, index):
         selected = self._saved[index] if index < len(self._saved) else ()
         order = (*selected, *(key for key in PANELS if key not in selected))
         self._orders.append(order)
-        group = QGroupBox(f"Panel {index + 1}")
+        group = QWidget()
         group.setObjectName(f"controlsPanel{index + 1}")
         layout = QVBoxLayout(group)
         grid = QGridLayout()
@@ -71,10 +78,9 @@ class PanelConfiguration(QWidget):
         first.setObjectName(f"controlsPanel{index + 1}InitialScreen")
         first_row.addWidget(first)
         layout.addLayout(first_row)
-        self._groups.append(group)
+        self._pages.append(group)
         self._boxes.append(boxes)
         self._initial.append(first)
-        self._layout.addWidget(group)
         self._choices_changed(index)
         if index == 0 and self._first_screen:
             selected_index = first.findData(self._first_screen)

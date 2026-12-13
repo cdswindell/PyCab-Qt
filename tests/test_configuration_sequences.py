@@ -33,6 +33,8 @@ def configuration_flow(monkeypatch, tmp_path):
     view.output = calls.output
     view.executor = calls.executor
     view.timer = calls.timer
+    view.running_timer = calls.running_timer
+    view.update_test_launcher_state.return_value = False
     view.tabs = calls.tabs
     view.action_buttons = [calls.install_button, calls.close_button]
     view.cancel_check = cancel
@@ -142,7 +144,7 @@ def test_failed_environment_check_shows_error_before_restoring_controls_without_
 
 def test_test_launch_records_child_before_reporting_started_and_restores_controls(configuration_flow):
     flow = configuration_flow
-    configure.ConfigurationDialog.perform(flow.view, "Test launch")
+    configure.ConfigurationDialog.perform(flow.view, "Test launcher")
     flow.calls.executor.submit.assert_called_once_with(configure.test_launch, flow.config, flow.cancel)
     process = SimpleNamespace(pid=1234)
     flow.future.set_result(process)
@@ -172,6 +174,7 @@ def test_shutdown_rejects_touch_input_and_cancels_checks_before_executor_shutdow
     assert flow.calls.mock_calls == [
         call.touch_input.reject(),
         call.timer.stop(),
+        call.running_timer.stop(),
         call.cancel.set(),
         call.future.cancel(),
         call.executor.shutdown(wait=False, cancel_futures=True),
@@ -229,6 +232,7 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     assert configure.main([]) == 130
     shutdown = ([call.touch_input.reject()] if mode == "keypad" else []) + [
         call.timer.stop(),
+        call.running_timer.stop(),
         call.cancel.set(),
     ]
     first_shutdown = (

@@ -157,22 +157,26 @@ present. Review the tabs in this order:
    the status message distinguishes installed autostart from a requested change.
 2. **Options:** only settings for the selected program appear. PyCab offers the
    initial scope (Accessory, Engine, Route, Switch, or Train), startup behavior,
-   initial Engine/Train ID, and roster row height. Engine and Train remember
+   initial Engine/Train ID (1–9999), and roster row height. Engine and Train remember
    separate selections; an explicit ID overrides remembering for that launch.
    An unavailable target opens the roster. PyControls first asks for the number of
-   side-by-side panels, then offers screen checkboxes and an initial-screen
-   choice for each panel. It also offers tile columns and Launch Pad addresses.
-   **Interface scale** is available for both programs and defaults to **1**. Values
-   above 1 enlarge controls; values below 1 fit more on the display. Width and
-   height overrides are available for either program; leave them blank to use
-   automatic sizing. macOS keeps its default window dimensions.
-3. **Advanced:** normally leave **Launch from** on **Automatic**. The tool detects
-   a source checkout from its working directory; an override can select a source
-   checkout or installed package explicitly. The Python interpreter defaults to
+   side-by-side panels (up to four), then shows **Panel 1**, **Panel 2**, and so
+   on as tabs, each with screen checkboxes and an initial-screen choice. It also
+   offers tile columns and Launch Pad addresses. Width and height fields appear
+   beneath **Windowed**. Their gray values show this device’s
+   automatic dimensions; leave them blank to keep automatic sizing, or enter
+   dimensions to use a fixed window size. **Full Screen** uses the entire display
+   and disables those fields. Full Screen is unavailable on macOS and Windows;
+   Windowed is selected there. macOS keeps its default window dimensions.
+3. **Advanced:** **Interface scale** is available for both programs and defaults
+   to **1**. Values above 1 enlarge controls; values below 1 fit more on the
+   display. The tool detects a source checkout from its working directory;
+   otherwise it configures an installed Python package. **Execution environment**
+   in Preview shows the detected environment. The Python interpreter defaults to
    the interpreter running the tool; use **Browse** only when another environment
-   is intended. **Windowed** remains checked and disabled on macOS and Windows;
-   Linux users can choose windowed operation. This tab also holds command echo,
-   debugging, environment overrides, and optional custom `buttons.py` integration.
+   is intended. This tab also holds command echo, debugging, additional environment variables, and optional custom `buttons.py`
+   integration. Enable **Echo received commands** before enabling **Debug logging**
+   in the GUI.
    Normal Qt launches do not need `buttons.py`; GPIO customization can use one.
    The Linux `DISPLAY` fallback defaults to `:0` and is applied only when neither
    `DISPLAY` nor `WAYLAND_DISPLAY` is set.
@@ -185,7 +189,9 @@ Tap an editable field on a Pi to use its numeric keypad, IP keypad, or text
 keyboard. **Done** applies the entry; **Cancel** leaves the value unchanged.
 
 Use **Preview** to inspect the command and paths without writing files.
-**Test launch** runs the proposed configuration without installing startup files.
+**Test launcher** runs the proposed configuration without installing startup files.
+It is disabled while the selected application is already running; close that
+application to test the launcher. **Preview** remains available.
 Close that test GUI before starting another copy. When satisfied, press
 **Install launcher**. That button writes the launcher and applies the selected
 startup options. Check the result for **Desktop autostart ENABLED** if you selected
@@ -282,6 +288,9 @@ For an initial Train target:
 ```sh
 pycab-qt 41 -scope train -startup target
 ```
+
+Use `-full-screen` or `-windowed` to choose a display mode explicitly. Without
+either option, the normal platform default applies.
 
 Use `-scale-by 1.25` to enlarge the PyCab interface, including popups, while keeping
 the same window or fullscreen display dimensions. The default is `1`; smaller

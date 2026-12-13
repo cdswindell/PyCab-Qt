@@ -96,6 +96,13 @@ assert dialog.touch_input.error.isVisible()
 assert target.text() == "37"
 key("Cancel")
 assert target.text() == "37"
+tap(dialog.fields["windowed"])
+width = dialog.fields["width"]
+assert width.text() == "" and width.placeholderText().isdigit()
+tap(width)
+assert dialog.touch_input.editor.text() == width.placeholderText()
+key("Cancel")
+assert width.text() == ""
 touch = QTest.createTouchDevice()
 point = target.rect().center()
 QTest.touchEvent(target, touch).press(0, point, target).commit()

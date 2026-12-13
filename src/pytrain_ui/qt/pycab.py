@@ -161,6 +161,9 @@ class QtCabCommand(CommandBase):
                     row_height=options.row_height,
                     scale_by=options.scale_by,
                 )
+            full_screen = getattr(options, "full_screen", None)
+            if not isinstance(full_screen, bool):
+                full_screen = False if getattr(options, "windowed", False) else None
             if getattr(options, "layout", False) is True:
                 from .app import run_layout
 
@@ -168,7 +171,7 @@ class QtCabCommand(CommandBase):
                     options.panels,
                     width=options.width,
                     height=options.height,
-                    full_screen=False if options.windowed else None,
+                    full_screen=full_screen,
                     launch_id=options.launch_id,
                     track_id=options.track_id,
                     first_screen=options.first_screen,
@@ -179,7 +182,7 @@ class QtCabCommand(CommandBase):
             row_options = {"row_height": row_height} if isinstance(row_height, str) else {}
             scale_by = getattr(options, "scale_by", 1.0)
             scale_options = {"scale_by": scale_by} if scale_by != 1.0 else {}
-            window_options = {"full_screen": False} if getattr(options, "windowed", False) else {}
+            window_options = {"full_screen": full_screen} if full_screen is not None else {}
             if getattr(options, "deck", False) is True:
                 from .app import run_deck
 
@@ -295,8 +298,16 @@ class QtCabCli(CliBase):
             choices=("small", "large"),
             help="Acc, Switch, Route, and LCS module row height (default: saved local choice)",
         )
-        parser.add_argument(
-            "-windowed", "--windowed", action="store_true", help="Keep the layout window out of fullscreen"
+        presentation = parser.add_mutually_exclusive_group()
+        presentation.add_argument("-windowed", "--windowed", action="store_true", help="Open in a window")
+        presentation.add_argument(
+            "-full-screen",
+            "--full-screen",
+            "-full_screen",
+            dest="full_screen",
+            action="store_const",
+            const=True,
+            help="Use the entire display",
         )
         parser.add_argument(
             "-launch-id", "--launch-id", type=int, choices=range(1, 100), default=39, help="Launch Pad engine address"

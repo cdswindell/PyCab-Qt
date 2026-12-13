@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 
+from ..launch_config import tmcc_id_range
+
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -190,7 +192,7 @@ class TouchInputDialog(QDialog):
         self.accept()
 
 
-def validate_entry(key: str, value: str) -> None:
+def validate_entry(key: str, value: str, *, scope: str = "engine") -> None:
     """Validate individual fields before committing a touch-entry draft."""
     from ipaddress import ip_address
     from math import isfinite
@@ -205,7 +207,7 @@ def validate_entry(key: str, value: str) -> None:
             raise ValueError("Enter a value before pressing Done.")
         return
     ranges = {
-        "tmcc_id": (1, 9999),
+        "tmcc_id": tmcc_id_range(scope),
         "launch_id": (1, 99),
         "track_id": (1, 99),
         "columns": (1, 4),

@@ -14,6 +14,7 @@ from ..launch_config import (
     preview,
     remove,
     test_launch,
+    validate_tmcc_id,
 )
 
 
@@ -65,6 +66,7 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("-startup", dest="startup_mode", choices=("remember", "roster", "target"))
     parser.add_argument("-tmcc-id", type=int, help="initial Engine/Train ID; selects target startup unless overridden")
     _boolean_argument(parser, "-windowed", help_text="launch in a window")
+    parser.add_argument("-full-screen", action="store_true", help="use the entire display")
     parser.add_argument("-width", type=int, help="optional display width override")
     parser.add_argument("-height", type=int, help="optional display height override")
     parser.add_argument("-row-height", choices=("small", "large"))
@@ -93,6 +95,12 @@ def argument_parser() -> argparse.ArgumentParser:
 def configuration(defaults: LaunchConfig, overrides: dict) -> LaunchConfig:
     """Apply explicit CLI choices to the same profile used by the GUI."""
     values = dict(overrides)
+    if values.get("full_screen") is True:
+        if values.get("windowed") is True:
+            raise ValueError("Choose -full-screen or -windowed")
+        values["windowed"] = False
+    elif "windowed" in values:
+        values["full_screen"] = not values["windowed"]
     if values.get("connection") == "server":
         values["connection"] = "base"
     if "panels" in values:
@@ -111,6 +119,8 @@ def configuration(defaults: LaunchConfig, overrides: dict) -> LaunchConfig:
         values["startup_mode"] = "target"
     config = replace(defaults, **values, working_directory=str(Path.cwd()), interpreter=sys.executable)
     scope = config.initial_scope or ("train" if config.train else "engine")
+    if "tmcc_id" in values and config.tmcc_id is not None:
+        validate_tmcc_id(config.tmcc_id, scope)
     if "tmcc_id" in values and (config.mode != "cab" or scope not in {"engine", "train"}):
         raise ValueError("An initial TMCC ID requires the Cab interface and Engine or Train scope")
     if "tmcc_id" in values and config.startup_behavior != "target":
