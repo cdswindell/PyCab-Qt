@@ -33,7 +33,7 @@ from pytrain.pdi.pdi_listener import PdiDispatcher
 from pytrain.protocol.command_def import CommandDefEnum
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CommandScope
-from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum, TMCC1HaltCommandEnum
+from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum, TMCC1EngineCommandEnum, TMCC1HaltCommandEnum
 from pytrain.utils.path_utils import find_file
 
 from ..accessory_contracts import (
@@ -47,6 +47,7 @@ from .accessory_snapshot import AccessoryStateReader, AccessoryStateSnapshot
 from .asset_cache import AssetCache
 from .command_sender import QueuedCommandSender
 from .layout_config import PANELS
+from .launch_controller import LaunchPadController
 from .presentation import format_road_number
 from .snapshot_loader import SnapshotLoader
 
@@ -180,6 +181,9 @@ class AccessoryCatalogController(QObject):
     def __init__(self, parent: QObject | None = None, *, command_sender=None, background_refresh: bool = False) -> None:
         super().__init__(parent)
         self._closed = False
+        self._launch_pads: dict[str, LaunchPadController] = {}
+        self._retired_launch_pads: list[LaunchPadController] = []
+        self._background_refresh = background_refresh
         self._operating_snapshot = AccessoryStateSnapshot() if background_refresh else None
         self._operating_loader = (
             SnapshotLoader(AccessoryStateSnapshot, self, publish_intermediate=True) if background_refresh else None
@@ -231,6 +235,16 @@ class AccessoryCatalogController(QObject):
 
     def close(self) -> None:
         self._closed = True
+        pending_launches = []
+        for launch in (*self._launch_pads.values(), *self._retired_launch_pads):
+            try:
+                if launch.close() is False:
+                    pending_launches.append(launch)
+            except Exception:
+                pending_launches.append(launch)
+                log.exception("Unable to close configured Launch Pad")
+        self._launch_pads.clear()
+        self._retired_launch_pads = pending_launches
         self._assets.close()
         if self._operating_loader is not None:
             self._operating_loader.close()
@@ -388,7 +402,9 @@ class AccessoryCatalogController(QObject):
             if label and label not in names:
                 names.append(label)
 
-        lcs_labels = cls._lcs_labels(tmcc_ids)
+        lcs_labels = (
+            cls._lcs_labels(tmcc_ids) if getattr(spec, "address_scope", CommandScope.ACC) == CommandScope.ACC else ()
+        )
         views = cls._views(configured, lcs_labels)
         return AccessoryDescriptor(
             key=f"configured:{configured.instance_id or configured.label}",
@@ -657,7 +673,7 @@ class AccessoryCatalogController(QObject):
             alias = command.alias
             if isinstance(alias, tuple) and alias[0] == TMCC1AuxCommandEnum.NUMERIC:
                 return str(alias[1])
-        if command == TMCC1AuxCommandEnum.NUMERIC and data is not None:
+        if command.name == "NUMERIC" and data is not None:
             return str(data)
         return {
             TMCC1AuxCommandEnum.RELATIVE_SPEED: "Throttle",
@@ -760,7 +776,9 @@ class AccessoryCatalogController(QObject):
                     control=control,
                     action_label=action_label,
                     held=held,
-                    lcs_labels=self._view_reads().lcs_labels((tmcc_id,)),
+                    lcs_labels=self._view_reads().lcs_labels((tmcc_id,))
+                    if getattr(spec, "address_scope", CommandScope.ACC) == CommandScope.ACC
+                    else (),
                     accessory_keys=self._accessory_keys(assets),
                 )
             )
@@ -909,6 +927,42 @@ class AccessoryCatalogController(QObject):
         if changed:
             self.changed.emit()
 
+    @Slot(str, result=QObject)
+    def launchPad(self, key: str):
+        """Resolve the registry presentation to an owned, reusable Qt controller."""
+        descriptor = self._descriptors.get(key)
+        configured = descriptor.configured_accessory if descriptor is not None else None
+        if configured is None or self._closed:
+            return None
+        spec = configured.registry.get_spec(configured.accessory_type)
+        if getattr(spec, "presentation", "operations") != "launch_pad":
+            return None
+        if configured.raw.get("track_id") is not None and (
+            type(configured.raw["track_id"]) is not int or not 1 <= configured.raw["track_id"] <= 99
+        ):
+            raise ValueError("Launch Pad track_id must be an integer between 1 and 99")
+        launch = self._launch_pads.get(key)
+        track_id = configured.raw.get("track_id")
+        if launch is None:
+            launch = LaunchPadController(
+                configured.tmcc_id,
+                track_id,
+                request_sender=self._command_sender.submit,
+                background_refresh=self._background_refresh,
+                title=configured.label,
+            )
+            launch.setParent(self)
+            self._launch_pads[key] = launch
+        return launch
+
+    @Slot(str, result=str)
+    def imageSource(self, filename: str) -> str:
+        return self._operating_image(filename)
+
+    @Property(int, notify=operatingChanged)
+    def imageRevision(self) -> int:
+        return 0
+
     @Slot(str, str, str, result=bool)
     def activateConfiguredOperation(self, key: str, operation_key: str, action: str) -> bool:
         identity = (key, operation_key)
@@ -983,8 +1037,16 @@ class AccessoryCatalogController(QObject):
             and not self._view_reads().uncoupler_address(descriptor)
         ):
             return
+        configured = descriptor.configured_accessory
+        scope = (
+            getattr(configured.registry.get_spec(configured.accessory_type), "address_scope", CommandScope.ACC)
+            if configured is not None
+            else CommandScope.ACC
+        )
+        commands = TMCC1EngineCommandEnum if scope == CommandScope.ENGINE else TMCC1AuxCommandEnum
+        command_name = name.replace("_OPT_", "_OPTION_") if scope == CommandScope.ENGINE else name
         if (name == "NUMERIC" and 0 <= value <= 9) or (name == "RELATIVE_SPEED" and -5 <= value <= 5):
-            self._send(CommandReq.build(TMCC1AuxCommandEnum[name], tmcc_id, value))
+            self._send(CommandReq.build(commands[command_name], tmcc_id, value))
         elif name in {
             "BOOST",
             "BRAKE",
@@ -997,7 +1059,7 @@ class AccessoryCatalogController(QObject):
             "REAR_COUPLER",
             "TOGGLE_DIRECTION",
         }:
-            self._send(CommandReq.build(TMCC1AuxCommandEnum[name], tmcc_id))
+            self._send(CommandReq.build(commands[command_name], tmcc_id))
         else:
             return
         self.operated.emit(key, False)
@@ -1144,7 +1206,11 @@ class AccessoryCatalogController(QObject):
         if descriptor.configured_accessory is not None:
             configured = descriptor.configured_accessory
             view = self._configured_operating_state(key, configured)
+            spec = configured.registry.get_spec(configured.accessory_type)
             panel.update(
+                presentation=getattr(spec, "presentation", "operations"),
+                targetScope=getattr(spec, "address_scope", CommandScope.ACC).name,
+                trackId=configured.raw.get("track_id", 0),
                 accessoryTypeName=configured.registry.get_spec(configured.accessory_type).display_name,
                 artworkSource=view.artwork,
                 artworkAspectRatio=view.artwork_aspect_ratio,
@@ -1187,7 +1253,9 @@ class AccessoryCatalogController(QObject):
             if descriptor is None:
                 continue
             descriptors.append(descriptor)
-            configured_ids.update(descriptor.tmcc_ids)
+            spec = configured.registry.get_spec(configured.accessory_type)
+            if getattr(spec, "address_scope", CommandScope.ACC) == CommandScope.ACC:
+                configured_ids.update(descriptor.tmcc_ids)
 
         states = {
             int(state.tmcc_id): state
@@ -1277,6 +1345,17 @@ class AccessoryCatalogController(QObject):
             self._operating_snapshot is None or operating.captured_at >= self._operating_snapshot.captured_at
         ):
             self._operating_snapshot = operating
+        for key, launch in tuple(self._launch_pads.items()):
+            previous = self._descriptors.get(key)
+            current = descriptors.get(key)
+            if previous != current:
+                try:
+                    if launch.close() is False:
+                        self._retired_launch_pads.append(launch)
+                except Exception:
+                    self._retired_launch_pads.append(launch)
+                    log.exception("Unable to retire configured Launch Pad %s", key)
+                del self._launch_pads[key]
         self._descriptors = descriptors
         self._asc2_relays = {
             address: state for address, state in self._asc2_relays.items() if address in relay_addresses

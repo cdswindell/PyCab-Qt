@@ -261,6 +261,7 @@ Item {
                 height: root.keyContentScale > 1 || root.fillTmccKeypad ? keypadViewport.height
                     : Math.min(keypadViewport.height, rows * metrics.cabActionTileHeight(root.compact) + (rows - 1) * rowSpacing)
                 tmccId: root.accessory.tmccId || 0
+                maximumTmccId: root.accessory.targetScope === "ENGINE" ? 99 : 98
                 accScope: true
                 keyLabels: root.accessory.cabKeyLabels || ({})
                 compact: root.compact

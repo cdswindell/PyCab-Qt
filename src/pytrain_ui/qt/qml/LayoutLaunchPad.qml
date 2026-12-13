@@ -13,7 +13,7 @@ Rectangle {
         Math.max(1, (width - 20 - toolbarGap * (showComms ? 5 : 4) - (showComms ? 12 : 6)) / controlCount))
     readonly property real controlHeight: controlWidth * 104 / 106
     readonly property real launchSize: Math.min(185 * controlScale, root.width * 0.322)
-    readonly property var launch: controller.launch
+    property var launch: controller.launch
     readonly property var state: launch.model
     color: "white"
     function asset(filename) {

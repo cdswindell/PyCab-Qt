@@ -28,13 +28,20 @@ class LaunchPadController(QObject):
     failed = Signal(str)
 
     def __init__(
-        self, tmcc_id: int = 39, track_id: int | None = None, *, request_sender=None, background_refresh=False
+        self,
+        tmcc_id: int = 39,
+        track_id: int | None = None,
+        *,
+        request_sender=None,
+        background_refresh=False,
+        title=None,
     ):
         super().__init__()
         if not 1 <= tmcc_id <= 99 or (track_id is not None and not 1 <= track_id <= 99):
             raise ValueError("Launch Pad and track addresses must be between 1 and 99")
         self._owned_sender = QueuedCommandSender(coalesce_throttles=False) if request_sender is None else None
         self._request_sender = request_sender or self._owned_sender.submit
+        self._title = title
         self._id = tmcc_id
         self._track = track_id
         self._closed = False
@@ -95,7 +102,7 @@ class LaunchPadController(QObject):
         available, lights = self._live_state if self._live_state is not None else self._read_live()
         count = abs(self._counter)
         return {
-            "title": "Pad 39A" if self._id == 39 else f"Pad {self._id}",
+            "title": self._title or ("Pad 39A" if self._id == 39 else f"Pad {self._id}"),
             "available": available,
             "powered": self._powered,
             "lights": lights,
@@ -277,7 +284,7 @@ class LaunchPadController(QObject):
             self._message = message or "Unable to send the launch sequence"
             self.changed.emit()
 
-    def close(self):
+    def close(self) -> bool:
         self._closed = True
         if self._live_loader is not None:
             self._live_loader.close()
@@ -295,3 +302,4 @@ class LaunchPadController(QObject):
                 log.warning("Unable to unsubscribe Launch Pad; continuing shutdown: %s", exc)
             else:
                 self._subscribed = False
+        return not self._subscribed

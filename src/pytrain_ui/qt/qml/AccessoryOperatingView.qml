@@ -66,6 +66,7 @@ Rectangle {
     readonly property bool hasArtwork: (accessory.artworkSource || "").length > 0
     readonly property real editorTop: pageLayout.y + cabHeader.y + cabHeader.height + 8
     readonly property string kind: accessory.kind || ""
+    readonly property bool launchPad: accessory.presentation === "launch_pad"
     readonly property bool hasAccessoryCab: !controlsOnly && kind === "OPERATING" && (accessory.sharedCommandAddress === true || accessory.uncoupler === true)
     readonly property int infoTabIndex: accessory.uncoupler ? 3 : hasAccessoryCab ? 2 : 1
     readonly property bool fullHeightAccessoryThrottle: deckLayout && hasAccessoryCab
@@ -172,7 +173,7 @@ Rectangle {
                 menuEnabled: !root.configurationVisible
                 title: root.accessory.title || "Accessory"
                 identity: root.accessory.tmccId && !(root.hasAccessoryCab && operatingTabs.currentIndex === root.infoTabIndex)
-                    ? "ACC " + root.accessory.tmccId : root.hasAccessoryCab ? " " : ""
+                    ? (root.accessory.targetScope || "ACC") + " " + root.accessory.tmccId : root.hasAccessoryCab ? " " : ""
                 onActivated: root.cabMenuRequested()
             }
 
@@ -188,7 +189,7 @@ Rectangle {
             Layout.rightMargin: root.fullHeightAccessoryThrottle ? deckAccessoryThrottle.width + 8 : 0
             spacing: 10
             enabled: !root.configurationVisible
-            visible: !(root.deckLayout && ["AMC2", "SENSOR"].includes(root.kind))
+            visible: !root.launchPad && !(root.deckLayout && ["AMC2", "SENSOR"].includes(root.kind))
                 && (root.hasArtwork || (!!root.accessory.tmccId && root.kind !== "TMCC"))
                 && (!root.controlsOnly || root.height > operationFrame.implicitHeight + 100)
             Item {
@@ -288,7 +289,7 @@ Rectangle {
         ColumnLayout {
             visible: root.kind === "OPERATING"
             Layout.fillWidth: true
-            Layout.fillHeight: root.accessoryCabSelected
+            Layout.fillHeight: root.accessoryCabSelected || (root.launchPad && operatingTabs.currentIndex === 0)
             Layout.rightMargin: root.fullHeightAccessoryThrottle ? deckAccessoryThrottle.width + 8 : 0
             Layout.topMargin: Math.max(0, metrics.accessoryTabInset - pageLayout.spacing)
             spacing: metrics.accessoryTabContentGap
@@ -353,7 +354,7 @@ Rectangle {
                 id: operationFrame
                 objectName: "accessoryOperationFrame"
                 Layout.fillWidth: true
-                Layout.fillHeight: root.accessoryCabSelected
+                Layout.fillHeight: root.accessoryCabSelected || (root.launchPad && operatingTabs.currentIndex === 0)
                 padding: root.shortControls ? 4 : 8
                 background: Rectangle {
                     radius: 8
@@ -362,9 +363,23 @@ Rectangle {
                 }
 
                 contentItem: ColumnLayout {
+                Loader {
+                    id: launchPadLoader
+                    objectName: "operatingLaunchPad"
+                    active: root.launchPad
+                    visible: active && operatingTabs.currentIndex === 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    sourceComponent: Component {
+                        LayoutLaunchPad {
+                            controller: root.controller
+                            launch: root.controller.launchPad(root.accessory.key || "")
+                        }
+                    }
+                }
                 GridLayout {
                     id: operationGrid
-                    visible: operatingTabs.currentIndex === 0 && !root.accessory.uncoupler
+                    visible: operatingTabs.currentIndex === 0 && !root.accessory.uncoupler && !root.launchPad
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignHCenter
                     Layout.maximumWidth: hasAnalog ? Infinity : columns * (targetButtonSize + 2 * cardInset)
@@ -888,6 +903,7 @@ Rectangle {
                         Layout.fillHeight: true
                         controller: root.controller
                         accessory: ({ kind: "TMCC", key: root.accessoryKey, tmccId: root.accessory.tmccId,
+                            targetScope: root.accessory.targetScope || "ACC",
                             cabKeyLabels: root.accessory.cabKeyLabels || ({}) })
                         compact: root.compact
                         deckLayout: root.deckLayout
@@ -1000,7 +1016,7 @@ Rectangle {
         Item {
             Layout.fillHeight: true
             Layout.preferredHeight: 0
-            visible: root.kind === "OPERATING" && !root.accessoryCabSelected
+            visible: root.kind === "OPERATING" && !root.accessoryCabSelected && !root.launchPad
         }
     }
 

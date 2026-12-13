@@ -7,6 +7,7 @@ GridLayout {
 
     PanelMetrics { id: metrics }
     FontMetrics { id: labelMetrics; font.pixelSize: metrics.cabActionLabelSize(root.compact) }
+    property int maximumTmccId: 98
     required property int tmccId
     required property bool compact
     property real contentScale: 1
@@ -72,7 +73,7 @@ GridLayout {
                 readonly property var key: cell.modelData
                 readonly property bool numeric: key.digit !== undefined
                 objectName: "accessoryCabKey_" + (numeric ? key.digit : key.command)
-                enabled: root.tmccId >= 1 && root.tmccId <= 98 && !(root.accScope && key.command === "AUX3_OPT_ONE")
+                enabled: root.tmccId >= 1 && root.tmccId <= root.maximumTmccId && !(root.accScope && key.command === "AUX3_OPT_ONE")
                 readonly property string commandKey: numeric ? "NUMERIC:" + key.digit : key.command
                 text: root.keyLabels[commandKey] || (numeric ? String(key.digit) : key.label)
                 Accessible.name: numeric ? key.description + ", " + text : key.description || text

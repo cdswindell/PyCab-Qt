@@ -69,7 +69,7 @@ Rectangle {
             return {scope: activeScope, tmccId: switchOpsController.selectedId}
         if (activeScope === "ROUTE")
             return {scope: activeScope, tmccId: routeOpsController.selectedId}
-        return {scope: "ACC", tmccId: activeAccessory.tmccId || 0}
+        return {scope: activeAccessory.targetScope || "ACC", tmccId: activeAccessory.tmccId || 0}
     }
     property string activeScope: "ENGINE"
     Component.onCompleted: {
@@ -852,7 +852,7 @@ Rectangle {
                             accessoryLcsConfig.openForModule(window.activeAccessory.uncoupler ? "asc2" : "amc2", tmccId, "ACC")
                         })
                         onInfoRequested: tmccId => window.requestEditorExit(() =>
-                            window.openStateInfo("ACC", tmccId, false, window.activeAccessory.kind || "", true))
+                            window.openStateInfo(window.activeAccessory.targetScope || "ACC", tmccId, false, window.activeAccessory.kind || "", true))
                         onDeviceTabRequested: index => {
                             const info = index === accessoryOperatingView.deviceInfoTabIndex
                             if (info && accessoryOperatingView.infoSelected)
