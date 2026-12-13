@@ -241,9 +241,13 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
 
     Bounds, gaps, and expected dimensions belong to the caller's assertions. A
     stable bad layout is returned for inspection rather than waited into passing.
+    Pending polish invalidates the current receipt; only subsequent painted
+    receipts may establish stability after the actual layout work has completed.
     """
     from PySide6.QtCore import QCoreApplication
     from shiboken6 import getCppPointer, isValid
+
+    from tests.ui.native_polish_support import polish_pending
 
     frames = [0]
     sampled_frame = -1
@@ -272,7 +276,8 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
                     and getCppPointer(item.window())[0] == getCppPointer(window)[0]
                     for item in items
                 )
-            if ready:
+            pending = ready and polish_pending(window)
+            if ready and not pending:
                 geometry = []
                 for item in items:
                     scene = item.mapRectToScene(item.boundingRect())
@@ -290,8 +295,12 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
                         )
                     )
                 geometry = tuple(geometry)
-                detail = {"geometry": geometry, "frames": frames[0]}
-                if frames[0] > 0 and frames[0] != sampled_frame:
+                pending = polish_pending(window)
+                detail = {"geometry": geometry, "frames": frames[0], "polish_pending": pending}
+                if pending:
+                    previous, stable_frames = None, 0
+                    sampled_frame = frames[0]
+                elif frames[0] > 0 and frames[0] != sampled_frame:
                     sampled_frame = frames[0]
                     stable_frames = stable_frames + 1 if geometry == previous else 1
                     previous = geometry
@@ -299,7 +308,11 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
                         return tuple(items)
             else:
                 previous, stable_frames = None, 0
+                if pending:
+                    # A cleared flag must not make an earlier frame eligible again.
+                    sampled_frame = frames[0]
                 detail = {
+                    "polish_pending": pending,
                     "frames": frames[0],
                     "items": [
                         None
