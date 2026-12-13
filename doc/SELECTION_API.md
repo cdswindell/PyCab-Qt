@@ -43,7 +43,20 @@ passed to an already-running standalone `pycab-qt` command.
 selection = cab_selection.current
 scope = selection.scope
 address = selection.tmcc_id
+state = selection.state  # The actual EngineState, TrainState, or other ComponentState.
 ```
+
+`selection.state` returns the matching live `ComponentState` subclass instance
+from PyTrain's state store, or `None` if no target is selected or the record is
+missing or deleted. It never creates a record. The same property is available
+on snapshots passed to subscription callbacks.
+
+The scope/ID snapshot is immutable, but the state instance is live, not a copy;
+its operating values can change as PyTrain receives updates. Accessing `.state`
+again resolves the snapshot's own scope/ID, even after the GUI selects something
+else. Record arrival, deletion, or operating-state changes do not generate
+selection-change notifications. Use the state's normal synchronization when
+reading its mutable fields from a worker thread.
 
 The snapshot is immutable and read atomically. Keep the snapshot when using
 both fields together. `cab_selection.scope` and `cab_selection.tmcc_id` are

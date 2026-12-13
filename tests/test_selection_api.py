@@ -3,10 +3,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from threading import Barrier
-from unittest.mock import Mock
+from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 
+from pytrain.db.accessory_state import AccessoryState
+from pytrain.db.component_state import ComponentState, RouteState, SwitchState
+from pytrain.db.component_state_store import ComponentStateStore
+from pytrain.db.engine_state import EngineState, TrainState
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui import CabSelection, CabSelectionMonitor
 
@@ -126,3 +130,78 @@ def test_shutdown_wakes_worker_releases_callbacks_and_supports_a_new_session():
     monitor.report_selection("TRAIN", 8)
     callback.assert_called_once_with(CabSelection(CommandScope.ENGINE, 37, 1))
     assert monitor.current == CabSelection(CommandScope.TRAIN, 8, 2)
+
+
+@pytest.mark.parametrize(
+    "scope,state_type",
+    [
+        (CommandScope.ENGINE, EngineState),
+        (CommandScope.TRAIN, TrainState),
+        (CommandScope.SWITCH, SwitchState),
+        (CommandScope.ROUTE, RouteState),
+        (CommandScope.ACC, AccessoryState),
+    ],
+)
+def test_polling_and_callbacks_return_the_actual_component_state_subclass(monkeypatch, scope, state_type):
+    state = state_type(scope)
+    assert isinstance(state, ComponentState)
+    lookup = Mock(return_value=state)
+    monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
+    monitor = CabSelectionMonitor()
+    observed = []
+    monitor.subscribe(lambda selection: observed.append(selection.state))
+    monitor.report_selection(scope.name, 37)
+    assert observed == [state]
+    assert monitor.current.state is state
+    assert monitor.active_state is state
+    if scope in (CommandScope.ENGINE, CommandScope.TRAIN):
+        assert monitor.active_engine_state is state
+    else:
+        assert monitor.active_engine_state is None
+    assert all(call.args == (scope, 37) and call.kwargs == {"create": False} for call in lookup.call_args_list)
+
+
+def test_saved_selection_resolves_its_own_state_after_another_target_is_selected(monkeypatch):
+    engine = EngineState()
+    train = TrainState()
+    records = {(CommandScope.ENGINE, 37): engine, (CommandScope.TRAIN, 8): train}
+
+    def lookup(scope, address, *, create):
+        assert create is False
+        return records.get((scope, address))
+
+    monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
+    monitor = CabSelectionMonitor()
+    monitor.report_selection("ENGINE", 37)
+    saved = monitor.current
+    monitor.report_selection("TRAIN", 8)
+    assert saved.state is engine
+    assert monitor.current.state is train
+
+
+def test_selection_state_handles_missing_then_loaded_then_deleted_records_without_new_selection(monkeypatch):
+    lookup = Mock(return_value=None)
+    monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
+    monitor = CabSelectionMonitor()
+    notified = Mock()
+    monitor.subscribe(notified)
+    monitor.report_selection("ENGINE", 37)
+    selection = monitor.current
+    assert selection.state is None
+    state = EngineState()
+    lookup.return_value = state
+    assert selection.state is state
+    with patch.object(EngineState, "is_deleted", new_callable=PropertyMock, return_value=True):
+        assert selection.state is None
+    assert monitor.current is selection
+    assert selection.revision == 1
+    notified.assert_called_once_with(selection)
+    lookup.assert_called_with(CommandScope.ENGINE, 37, create=False)
+
+
+@pytest.mark.parametrize("selection", [CabSelection(), CabSelection(CommandScope.ENGINE)])
+def test_selection_without_a_target_has_no_state_and_never_queries_the_store(monkeypatch, selection):
+    lookup = Mock()
+    monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
+    assert selection.state is None
+    lookup.assert_not_called()

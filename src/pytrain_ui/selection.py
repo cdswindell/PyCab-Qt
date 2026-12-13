@@ -22,6 +22,19 @@ class CabSelection:
     tmcc_id: int | None = None
     revision: int = 0
 
+    @property
+    def state(self) -> ComponentState | None:
+        """Return this target's live state without creating a provisional record.
+
+        The scope/address snapshot is immutable; the referenced state remains
+        live. Missing and deleted records return None, including records loaded
+        or removed after this snapshot was published.
+        """
+        if self.scope is None or self.tmcc_id is None:
+            return None
+        state = ComponentStateStore.get_state(self.scope, self.tmcc_id, create=False)
+        return state if state is not None and not state.is_deleted else None
+
 
 class CabSelectionMonitor:
     """Observe committed selections without constructing a GUI or a PyTrain runtime.
@@ -62,10 +75,7 @@ class CabSelectionMonitor:
 
     @staticmethod
     def _state_for(target: CabSelection) -> ComponentState | None:
-        if target.scope is None or target.tmcc_id is None:
-            return None
-        state = ComponentStateStore.get_state(target.scope, target.tmcc_id, create=False)
-        return state if state is not None and not state.is_deleted else None
+        return target.state
 
     @property
     def active_engine_state(self) -> ComponentState | None:
