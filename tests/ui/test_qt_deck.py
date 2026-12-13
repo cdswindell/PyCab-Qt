@@ -2148,16 +2148,34 @@ ALL_STOP_POPUP_CHILD = (
     DECK_SETUP
     + r"""
 from contextlib import nullcontext
+from weakref import ref
+from pytrain_ui.qt.state_info_controller import StateInfoController
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import shutil
 import pytrain_ui.qt.app as qt_app
 from tests.ui.paint_receipts import PaintReceipts
+from tests.ui.native_deck_support import wait_for_native_layout
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
 
 # Only the controlled child copies QML and delays the existing capture callback.
 # The ordinary scenario loads production QML and remains fully automatic.
+held_info = len(sys.argv) > 1 and sys.argv[1] == "held-info-publication"
+# Only the separate control intercepts an already-completed actual read.
+info_gate = {"enabled": False, "owner": None, "generation": None, "held": [], "seen": []}
+original_info_apply = StateInfoController._apply_info
+if held_info:
+    def controlled_info_apply(owner, context):
+        if context is not None:
+            info_gate["seen"].append((id(owner), context))
+            if (info_gate["enabled"] and id(owner) == info_gate["owner"]
+                    and context.generation == info_gate["generation"]):
+                info_gate["held"].append(context)
+                return
+        return original_info_apply(owner, context)
+    StateInfoController._apply_info = controlled_info_apply
+
 delayed_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-help-capture"
 delayed_menu_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-menu-capture"
 if delayed_capture or delayed_menu_capture:
@@ -2200,12 +2218,12 @@ def factory(argv):
                     pane.workspace.setProperty("deckPane", False)
                     # Display previews are Mac-only; Linux must exercise its real Pi and Deck modes.
                     profiles = ("pi", "pycab", "deck") if sys.platform == "darwin" else ("pi", "deck")
-                    if delayed_menu_capture:
+                    if delayed_menu_capture or held_info:
                         profiles = ("deck",)
                     for profile in profiles:
                         pane.workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                         pane.workspace.setProperty("previewProfile", profile)
-                        scopes = ("ENGINE",) if delayed_menu_capture else (
+                        scopes = ("ENGINE",) if delayed_menu_capture or held_info else (
                             "ENGINE", "TRAIN", "SWITCH", "ACCESSORY", "ROUTE")
                         for scope in scopes:
                             pane.evaluate('window.changeScope("' + scope + '", false)')
@@ -2304,19 +2322,76 @@ def factory(argv):
                             if profile == "deck" and scope in ("ENGINE", "TRAIN", "ACCESSORY"):
                                 if scope in ("ENGINE", "TRAIN"):
                                     pane.workspace.setProperty("engineCatalogVisible", True)
-                                QTest.qWait(40)
+                                catalog = pane.workspace.property("controllerRoster")
+                                def catalog_ready():
+                                    return (pane.workspace.property("activeScope") == scope
+                                            and pane.workspace.property("controllerCatalogVisible")
+                                            and catalog.isVisible() and catalog.isEnabled()
+                                            and (scope == "ACCESSORY" or catalog.property("scope") == scope))
+                                wait_until(catalog_ready, "The current scope catalog must be active before Info opens")
                                 original = next(item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                                 if item.isVisible())
+                                wait_for_native_layout(window, lambda: [catalog, original])
                                 info_scope = "ACC" if scope == "ACCESSORY" else scope
                                 address = 12 if scope == "ACCESSORY" else 41 if scope == "TRAIN" else 1
+                                info = pane.controllers["stateInfoController"]
+                                expected = store.get_state(CommandScope[info_scope], address)
+                                if held_info:
+                                    previous = store.get_state(CommandScope.ENGINE, 2)
+                                    info.openFor("ENGINE", 2, False)
+                                    wait_until(lambda: info._record_state is previous and "identity" in info.model)
+                                    prior = next(context for owner, context in reversed(info_gate["seen"])
+                                                 if owner == id(info))
+                                    info.close()
+                                    info_gate.update(enabled=True, owner=id(info),
+                                                     generation=info._view_generation + 1, held=[])
+                                publications = []
+                                owner_ref = ref(info)
+                                def published():
+                                    owner = owner_ref()
+                                    if owner is not None and owner._record_state is not None and "identity" in owner.model:
+                                        publications.append((owner._view_generation, owner._read_revision,
+                                                             owner._scope.name, owner._id, owner._record_state))
+                                info.changed.connect(published)
                                 pane.evaluate('window.openStateInfo("'+info_scope+'",'+str(address)+',true)')
-                                QTest.qWait(80)
+                                selected_generation = info._view_generation
+                                selected_revision = info._read_revision
+                                def current_publication():
+                                    return any(generation == selected_generation and revision == selected_revision
+                                               and actual_scope == info_scope and actual_id == address and record is expected
+                                               for generation, revision, actual_scope, actual_id, record in publications)
+                                if held_info:
+                                    wait_until(lambda: bool(info_gate["held"]))
+                                    # Preserve the old sample as a control, not ordinary completion.
+                                    QTest.qWait(80)
+                                    assert pane.workspace.property("stateInfoVisible")
+                                    assert info.model["tmccId"] == address and "identity" not in info.model
+                                    assert not current_publication() and info._record_state is None
+                                    original_info_apply(info, prior)
+                                    assert not current_publication() and info._record_state is None
+                                    print("INFO_LOADING_AND_PRIOR_REJECTED", target, flush=True)
+                                    held = info_gate["held"][-1]
+                                    info_gate["enabled"] = False
+                                    original_info_apply(info, held)
+                                wait_until(current_publication, "The exact current Info read must publish its live record")
+                                info_view = pane.workspace.property("controllerInfo")
+                                def displayed_record():
+                                    record = info_view.property("record")
+                                    return record.toVariant() if hasattr(record, "toVariant") else record
+                                wait_until(lambda: info_view.isVisible() and info_view.property("controller") is info
+                                           and displayed_record() == info.model,
+                                           "The visible Info body must bind the published current model")
+                                assert info._record_state is expected and info._scope.name == info_scope and info._id == address
+                                assert info._view_generation == selected_generation
+                                assert "identity" in info.model and info.model["tmccId"] == address
                                 shown = [item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                          if item.isVisible()]
                                 assert shown == [original], "Roster Info must reuse its originating All Stop"
                                 assert original.isEnabled(), "Disabling a roster must never disable emergency halt"
                                 body = pane.workspace.findChild(QObject,
                                     "accessoryInformationPanel" if scope == "ACCESSORY" else "operatingCabView")
+                                wait_for_native_layout(window, lambda: [body, original, info_view])
+                                committed_paint()
                                 assert body.mapToScene(QPointF(0,0)).y() >= original.mapToScene(
                                     QPointF(0,original.height())).y()
                                 before = len(sent)
@@ -2326,9 +2401,21 @@ def factory(argv):
                                 assert sent[-1].command == TMCC1HaltCommandEnum.HALT
                                 assert pane.workspace.property("stateInfoVisible")
                                 pane.evaluate('window.closeStateInfo()')
+                                wait_until(lambda: not pane.workspace.property("stateInfoVisible")
+                                           and info._view_generation > selected_generation and not info.model
+                                           and info._record_state is None and catalog_ready(),
+                                           "Closing Info must invalidate its record and restore the current roster")
+                                restored_catalog = pane.workspace.property("controllerRoster")
+                                restored_stop = next(item for item in pane.workspace.findChildren(QObject, "allStopButton")
+                                                     if item.isVisible())
+                                wait_for_native_layout(window, lambda: [restored_catalog, restored_stop])
+                                committed_paint()
+                                info.changed.disconnect(published)
+                                assert restored_catalog is catalog and restored_stop is original
+                                if held_info:
+                                    print("INFO_CURRENT_PUBLICATION_AND_CLOSE", target, flush=True)
                                 if scope in ("ENGINE", "TRAIN"):
                                     pane.workspace.setProperty("engineCatalogVisible", False)
-                                QTest.qWait(30)
                     pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
                     pane.workspace.setProperty("deckPane", True)
                     pane.workspace.setProperty("previewProfile", "")
@@ -2412,6 +2499,15 @@ def test_menu_popups_observe_scope_capture_and_closed_before_next_open():
         for popup in ("cabMenu", "discardChanges"):
             assert f"MENU_OPENED_BEFORE_CAPTURE {target} {popup}" in result.stdout
             assert f"MENU_SCOPE_CAPTURE_AND_CLOSE_COMPLETED {target} {popup}" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_roster_info_waits_for_current_publication_and_rejects_a_prior_generation():
+    result = run_native_program(ALL_STOP_POPUP_CHILD, arguments=("held-info-publication",), timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for target in ("left", "right"):
+        assert f"INFO_LOADING_AND_PRIOR_REJECTED {target}" in result.stdout
+        assert f"INFO_CURRENT_PUBLICATION_AND_CLOSE {target}" in result.stdout
 
 
 # Scope keys navigate on the first release on every profile, retaining keypad gestures.
