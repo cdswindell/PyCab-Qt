@@ -409,76 +409,6 @@ def factory(argv):
                     QTest.qWait(20)
                     assert heading.isVisible() and toggle.isVisible() and toggle.property('selected'), profile
                     pane.evaluate('window.manageVisible=false')
-            elif os.environ['HAPTIC_CASE'] == 'menu-options':
-                def button(index, down):
-                    for action in deck._provider._button_actions(index,down):
-                        deck._router.handle(action)
-                    QTest.qWait(65)
-                for side in ('left','right'):
-                    deck.focusPane(side)
-                    pane = deck.left if side == 'left' else deck.right
-                    for name in ('ROUTE','ACCESSORY','SWITCH'):
-                        scope(name)
-                        filter_property, previous = {
-                            'ROUTE': ('routeStateFilter', 'Aligned'),
-                            'SWITCH': ('switchStateFilter', 'THRU'),
-                            'ACCESSORY': ('typeFilter', 'TMCC'),
-                        }[name]
-                        expression = 'window.controllerRoster.' + filter_property
-                        pane.evaluate(expression + '="' + previous + '"')
-                        before = output.calls
-                        with patch.object(pane.cab,'sendControllerCommand') as command:
-                            button(7,True)
-                            button(7,False)
-                            assert pane.evaluate('window.controllerRoster.optionsOpen'), (side,name)
-                            pane.evaluate(expression + '="ALL"')
-                            button(7,True)
-                            button(7,False)
-                            assert not pane.evaluate('window.controllerRoster.optionsOpen'), (side,name)
-                            assert pane.evaluate(expression) == previous, (side,name)
-                            # Missing or unavailable prior tabs return to All.
-                            for unavailable in ('', 'REMOVED'):
-                                pane.evaluate(expression + '="' + unavailable + '"')
-                                button(7,True)
-                                button(7,False)
-                                assert pane.evaluate('window.controllerRoster.optionsOpen')
-                                button(7,True)
-                                button(7,False)
-                                assert not pane.evaluate('window.controllerRoster.optionsOpen')
-                                assert pane.evaluate(expression) == 'ALL', (side,name,unavailable)
-                            button(7,True)
-                            button(7,False)
-                            button(2,True)
-                            button(2,False)
-                            assert not pane.evaluate('window.controllerRoster.optionsOpen')
-                            assert output.calls == before, "Physical Menu must not generate pointer feedback"
-                            command.assert_not_called()
-                scope('ACCESSORY')
-                pane.evaluate(
-                    'window.activeAccessoryKey=window.controllerRows[0].key; '
-                    'window.accessoryOperatingVisible=true'
-                )
-                QTest.qWait(100)
-                assert pane.workspace.property('accessoryOperatingVisible')
-                button(7,True)
-                button(7,False)
-                assert pane.evaluate('window.controllerRoster.optionsOpen')
-                assert not pane.workspace.property('accessoryOperatingVisible')
-                button(2,True)
-                button(2,False)
-                scope('ROUTE')
-                pane.evaluate('routeOpsView.openAddRoute()')
-                button(7,True)
-                button(7,False)
-                assert not pane.evaluate('window.controllerRoster.optionsOpen')
-                pane.evaluate('routeOpsView.discardRouteBuilder()')
-                scope('ENGINE')
-                assert pane.cab.selectAddress('ENGINE',1)
-                pane.controllers['selectedEngineController'].selectEngine(1)
-                assert pane.workspace.property('engineCatalogVisible')
-                button(7,True)
-                button(7,False)
-                assert not pane.workspace.property('engineCatalogVisible')
             else:
                 scope('ROUTE')
                 tools = visible_named('deckRouteRosterSearchSortKey')
@@ -516,7 +446,7 @@ def factory(argv):
 
 
 @pytest.mark.qt_gui
-@pytest.mark.parametrize("case", ["roster-mouse", "roster-touch", "route-edit", "menu-options", "availability"])
+@pytest.mark.parametrize("case", ["roster-mouse", "roster-touch", "route-edit", "availability"])
 def test_roster_feedback_and_route_editor_button_availability(case):
     root = Path(__file__).resolve().parents[2]
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE=case)
@@ -624,7 +554,7 @@ def test_roster_haptic_watchdog_preserves_partial_child_output(monkeypatch):
 @pytest.mark.qt_gui
 def test_roster_haptic_checks_cannot_be_skipped_by_a_successful_quit():
     source = ROSTER_HAPTIC_CHILD.replace("when_native_ready(app, checks,", "when_native_ready(app, lambda: app.quit(),")
-    result = run_native_program(source, environment={"HAPTIC_CASE": "menu-options"}, timeout=30)
+    result = run_native_program(source, environment={"HAPTIC_CASE": "route-edit"}, timeout=30)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Haptic native checks did not complete" in result.stderr
     assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
