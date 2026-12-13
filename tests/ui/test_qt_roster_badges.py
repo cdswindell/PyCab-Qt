@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
+from tests.ui.roster_accepted_state_diagnostic import instrument_layout_source
 
 
 # Reuse the real hardware-free cab scene; Qt identifiers keep their API spelling.
@@ -117,15 +118,18 @@ def app_factory(argv):
                                 if row is None:
                                     return None
                                 children = list(descendants(row))
-                                badge = next((item for item in children if item.isVisible() and item.objectName()==badge_name), None)
-                                name = next((item for item in children if item.isVisible() and item.objectName()==title_name), None)
+                                badge = next((item for item in children
+                                          if item.isVisible() and item.objectName()==badge_name), None)
+                                name = next((item for item in children
+                                         if item.isVisible() and item.objectName()==title_name), None)
                                 if badge is None or name is None:
                                     return None
                                 items = [row, badge, name]
                                 items.extend(item for item in descendants(badge)
                                              if item.objectName().startswith("rosterBadge"))
                                 if scope in ("SWITCH","ROUTE","ACCESSORY"):
-                                    edit = next((item for item in children if item.isVisible() and item.property("text")=="✎" and
+                                    edit = next((item for item in children if item.isVisible()
+                                                 and item.property("text")=="✎" and
                                                  item.metaObject().indexOfSignal("clicked()")>=0),None)
                                     items.append(edit)
                                 return items
@@ -135,7 +139,8 @@ def app_factory(argv):
                         for row_index in range(count):
                             row = rendered_row(row_index)
                             assert row.height()==expected_height, (profile,scope,size,row.height())
-                            badge = next(item for item in descendants(row) if item.isVisible() and item.objectName()==badge_name)
+                            badge = next(item for item in descendants(row)
+                                         if item.isVisible() and item.objectName()==badge_name)
                             inside(badge,row)
                             labels = {item.objectName():item for item in descendants(badge)
                                       if item.objectName().startswith("rosterBadge")}
@@ -176,11 +181,13 @@ def app_factory(argv):
                                         profile,size,edit.width(),align.width())
                                     assert align.width()>=48 and align.height()>=48
                                     inside(align,row)
-                            name = next(item for item in descendants(row) if item.isVisible() and item.objectName()==title_name)
+                            name = next(item for item in descendants(row)
+                                        if item.isVisible() and item.objectName()==title_name)
                             assert name.property("text")==title, "Keep the complete 32-character title"
                             if large_operations:
                                 align = next(item for item in descendants(row)
-                                             if item.isVisible() and item.property("text")==("Align" if scope=="ROUTE" else "Thru")
+                                             if item.isVisible()
+                                                 and item.property("text")==("Align" if scope=="ROUTE" else "Thru")
                                              and item.metaObject().indexOfSignal("clicked()")>=0)
                                 status = next(item for item in descendants(row)
                                               if item.objectName()=="largeOperationsAlignment")
@@ -252,7 +259,8 @@ def app_factory(argv):
                         rows = [rendered_row(0)]
                         # The existing small switch layout and compact badge must match the approved Pi preview.
                         if profile=="pi" and scope=="SWITCH" and size=="small":
-                            badge = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==badge_name)
+                            badge = next(item for item in descendants(rows[0])
+                                         if item.isVisible() and item.objectName()==badge_name)
                             assert (badge.width(),badge.height())==(68,64)
                             first_labels = {item.objectName():item for item in descendants(badge)
                                             if item.objectName().startswith("rosterBadge")}
@@ -268,7 +276,8 @@ def app_factory(argv):
                         workspace.setProperty("previewWidth",639)
                         rows = [rendered_row(0)]
                     # Check actual marquee travel after its initial pause, not just the overflow flag.
-                    name = next(item for item in descendants(rows[0]) if item.isVisible() and item.objectName()==title_name)
+                    name = next(item for item in descendants(rows[0])
+                                if item.isVisible() and item.objectName()==title_name)
                     if scope in ("SWITCH","ROUTE"):
                         flow = name.findChild(QObject,"wrappedRosterText")
                         start = flow.x()
@@ -300,16 +309,30 @@ def app_factory(argv):
 )
 
 
+ORIGINAL_BADGE_CHILD = BADGE_CHILD
+BADGE_CHILD = instrument_layout_source(BADGE_CHILD)
+
+
 @pytest.mark.qt_gui
 def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees():
-    result = subprocess.run(
-        [sys.executable, "-c", BADGE_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", BADGE_CHILD],
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        output, diagnostic = error.stdout or b"", error.stderr or b""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors="replace")
+        pytest.fail(f"Roster diagnostic watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
+    print(result.stdout, end="")
+    print(result.stderr, end="", file=sys.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: linux-qt-soak
+  group: linux-qt-roster-causal-diagnostic
   cancel-in-progress: false
 jobs:
   prepare:
