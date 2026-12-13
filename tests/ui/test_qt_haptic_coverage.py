@@ -82,7 +82,9 @@ ApplicationWindow {
     QtObject {
         id: rowPreferences
         property string preferredSize: "small"
-        function setPreferredSize(size) { preferredSize = size }
+        property bool pending: false
+        property string changeStatus: ""
+        function requestPreferredSize(size, owner) { preferredSize = size }
     }
     RosterRowHeightControl {
         x: 20; y: 210; objectPrefix: "coverage"; preferences: rowPreferences

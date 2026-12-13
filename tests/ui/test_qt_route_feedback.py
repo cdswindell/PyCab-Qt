@@ -143,6 +143,7 @@ ROUTE_FEEDBACK_CHILD = (
 from threading import Event, get_ident
 from time import monotonic
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
+from tests.ui.native_row_size_steps import row_size_step
 
 applications = []
 def app_factory(argv):
@@ -182,7 +183,7 @@ def app_factory(argv):
                     started.set()
                     release.wait(10)
                     finished.set()
-            evaluate('routeOpsView.rowPreferences.setPreferredSize("large")')
+            yield row_size_step(context.contextProperty("rowHeightPreferences"), "large")
             with patch.object(CommandReq,"send",send):
                 for profile,width,height in (("pi",720,1280),("pycab",720,1280),("deck",639,800)):
                     window.resize(width,height+44)

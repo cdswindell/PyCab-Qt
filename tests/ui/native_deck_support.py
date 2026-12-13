@@ -97,6 +97,7 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
     from tests.ui.native_mainloop_support import mainloop_admission
 
     admission = mainloop_admission(app)
+    step_runner = [None]
     timer = QTimer(app)
     timer.setInterval(10)
     registered_at = monotonic()
@@ -110,6 +111,9 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
         frames[0] += 1
 
     def stop():
+        if step_runner[0] is not None:
+            step_runner[0].close()
+            step_runner[0] = None
         if stopped[0]:
             return
         stopped[0] = True
@@ -147,8 +151,29 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
                 window.update()
                 if frames[0]:
                     stop()
-                    checks()
-                    registration.outcome = "completed"
+                    result = checks()
+                    from types import GeneratorType
+
+                    if isinstance(result, GeneratorType):
+                        from tests.ui.native_row_size_steps import NativeRowSizeSteps
+
+                        def completed_steps():
+                            registration.outcome = "completed"
+                            step_runner[0] = None
+                            # Keep the registered stop closure alive while steps run.
+                            assert stopped[0] and callable(stop)
+
+                        def failed_steps(error):
+                            step_runner[0] = None
+                            stack = "".join(traceback.format_list(traceback.extract_tb(error.__traceback__)))
+                            arguments = tuple(
+                                arg for arg in error.args if type(arg) in (str, int, float, bool, type(None))
+                            )
+                            report_failure(f"{stack}Native row-size steps failed: {type(error).__name__}: {arguments}")
+
+                        step_runner[0] = NativeRowSizeSteps(app, result, completed_steps, failed_steps)
+                    else:
+                        registration.outcome = "completed"
                     return
         if monotonic() >= deadline:
             detail = (
@@ -383,21 +408,42 @@ def run_deck_checks(checks, *, controller_profile=None):
     def create_application(argv):
         app = QGuiApplication(argv)
 
-        def run_checks():
-            # Capture any scenario failure so the event loop exits and teardown is verified.
+        def checked_steps(check_result):
+            # Only scenarios with explicit row-size yields take this path.
             # noinspection PyBroadException
             try:
-                window = next(window for window in app.allWindows() if window.property("leftPane") is not None)
-                context = QQmlEngine.contextForObject(window)
-                assert context is not None
-                controller = context.contextProperty("deckController")
-                checks(app, window, controller)
+                yield from check_result
                 completed.append(True)
             except Exception:
                 traceback.print_exc()
                 failures.append(True)
             finally:
                 app.quit()
+
+        def run_checks():
+            # Preserve the original ordinary-checks callback and timing. Merely
+            # supporting step generators must not reschedule unrelated scenarios.
+            steps = None
+            # noinspection PyBroadException
+            try:
+                window = next(window for window in app.allWindows() if window.property("leftPane") is not None)
+                context = QQmlEngine.contextForObject(window)
+                assert context is not None
+                controller = context.contextProperty("deckController")
+                check_result = checks(app, window, controller)
+                from types import GeneratorType
+
+                if isinstance(check_result, GeneratorType):
+                    steps = check_result
+                    return checked_steps(check_result)
+                completed.append(True)
+            except Exception:
+                traceback.print_exc()
+                failures.append(True)
+            finally:
+                if steps is None:
+                    app.quit()
+            return None
 
         when_native_ready(
             app,
@@ -468,6 +514,7 @@ from pytrain_ui.controls.steam_deck_input import DeckAction
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_deck
 from tests.ui.native_deck_support import native_window, populate_deck_store, visual_named, wait_until, when_native_ready
+from tests.ui.native_row_size_steps import row_size_step
 
 store = populate_deck_store()
 failures = []
