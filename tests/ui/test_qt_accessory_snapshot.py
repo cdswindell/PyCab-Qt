@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from typing import NoReturn
 from threading import Event, Thread, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from pytrain_ui.qt import accessory_snapshot as reads_module
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
 from pytrain_ui.qt.state_snapshot import detached_state
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
+from tests.ui.native_deck_support import run_native_program
 
 
 def wait_for(app, predicate):
@@ -189,12 +191,17 @@ def test_motor_feedback_never_invalidates_the_roster(operating, monkeypatch):
 OPERATING_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
+import faulthandler
+faulthandler.enable()
+faulthandler.dump_traceback_later(5, repeat=True)
+from tests.ui.native_deck_support import when_native_ready
 from threading import Event,Thread
 from time import monotonic,sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain_ui.qt import accessory_snapshot as reads_module
 from pytrain.pdi.pdi_req import PdiReq
 applications=[]
+completed=[]
 def wait_until(predicate):
     deadline=monotonic()+3
     while not predicate() and monotonic()<deadline:
@@ -206,10 +213,12 @@ def factory(argv):
     applications.append(app)
     held,release,entered,finished=Event(),Event(),Event(),Event()
     def checks():
-        window=next(w for w in app.allWindows() if w.isVisible())
+        print("ACCESSORY_CHECKS_STARTED", flush=True)
+        window=None
         holder=None
         original=reads_module.detached_state
         try:
+            window=next(w for w in app.allWindows() if w.property("leftPane") is not None)
             deck=QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane=deck.left
@@ -238,6 +247,7 @@ def factory(argv):
                 assert held.wait(1)
                 catalog._refresh_operating()
                 wait_until(entered.is_set)
+                print("ACCESSORY_CAPTURE_ENTERED", flush=True)
                 view=catalog.operatingView(key)
                 assert len(view["motors"])==2
                 point=on.mapToScene(on.boundingRect().center()).toPoint()
@@ -255,31 +265,71 @@ def factory(argv):
                 assert not window.grabWindow().isNull()
                 window.close()
                 assert not window.isVisible() and not finished.is_set()
+                print("ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED", flush=True)
                 release.set()
                 wait_until(finished.is_set)
+            completed.append(True)
+            print("ACCESSORY_CHECKS_COMPLETED", flush=True)
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
             release.set()
             if holder is not None: holder.join(1)
-            window.close()
+            if window is not None: window.close()
             app.quit()
-    QTimer.singleShot(200,checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: next((w for w in app.allWindows()
+                                                 if w.property("leftPane") is not None), None),
+                      on_failure=failures.append)
     return app
 """
-    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
+    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(
+        "assert result == 0",
+        'assert result == 0\nassert completed == [True], "Accessory native checks did not complete"',
+    )
 )
 
 
 @pytest.mark.qt_gui
 def test_native_deck_operating_snapshot_does_not_block_both_panes():
-    result = subprocess.run(
-        [sys.executable, "-c", OPERATING_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", OPERATING_CHILD],
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        _fail_child_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _fail_child_timeout(error) -> NoReturn:
+    def text(value):
+        return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+
+    pytest.fail(
+        f"Accessory native watchdog expired after {error.timeout}s\n{text(error.stdout)}\n{text(error.stderr)}",
+        pytrace=False,
+    )
+
+
+def test_operating_snapshot_watchdog_preserves_partial_child_output(monkeypatch):
+    def expire(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("native child", 20, output=b"capture phase", stderr=b"native stack")
+
+    monkeypatch.setattr(subprocess, "run", expire)
+    with pytest.raises(pytest.fail.Exception, match="capture phase\n.*native stack"):
+        test_native_deck_operating_snapshot_does_not_block_both_panes()
+
+
+@pytest.mark.qt_gui
+def test_operating_snapshot_checks_cannot_be_skipped_by_a_successful_quit():
+    source = OPERATING_CHILD.replace("when_native_ready(app, checks,", "when_native_ready(app, lambda: app.quit(),")
+    result = run_native_program(source, timeout=20)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Accessory native checks did not complete" in result.stderr
+    assert "ACCESSORY_CHECKS_COMPLETED" not in result.stdout
