@@ -61,9 +61,9 @@ def app_factory(argv):
             def inside(item, parent):
                 top = item.mapToItem(parent,QPointF(0,0))
                 bottom = item.mapToItem(parent,QPointF(item.width(),item.height()))
-                assert top.x() >= 1 and top.y() >= 1, (item.objectName(),top)
+                assert top.x() >= 1 and top.y() >= 1, (profile,scope,size,row_index,item.objectName(),top)
                 assert bottom.x() <= parent.width()-1 and bottom.y() <= parent.height()-1, (
-                    item.objectName(),bottom,parent.width(),parent.height())
+                    profile,scope,size,row_index,item.objectName(),bottom,parent.width(),parent.height())
 
             before_commands = command_sender.call_count
             profiles = [("pi", 720, 1280), ("deck", 639, 800)]

@@ -10,7 +10,8 @@ from tests.ui.native_deck_support import run_native_program
 CHILD = r'''
 import sys
 import traceback
-from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+from threading import get_ident
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
 from PySide6.QtQuick import QQuickItem
@@ -68,7 +69,7 @@ def resolve():
         return None
     child = window.property("current")
     observed.append((child.property("generation"), child.width()))
-    return [layout, child]
+    return [child] if mode.startswith("ancestor-") else [layout, child]
 
 if mode == "zero-child":
     window.property("current").setWidth(0)
@@ -84,22 +85,53 @@ elif mode == "bad-stable":
 elif mode == "disabled":
     layout.setEnabled(False)
 
-moving = lambda: layout.setX(layout.x() + 1)
-if mode == "unstable":
+painted_positions = []
+gui_thread = get_ident()
+def moving():
+    assert get_ident() == gui_thread, "Painted-frame mutation must execute on the GUI thread"
+    if mode == "ancestor-settles":
+        position = (100, 0, 80)[min(len(painted_positions), 2)]
+    else:
+        position = layout.x() + 1
+    layout.setX(position)
+    painted_positions.append(position)
+if mode in ("unstable", "ancestor-unstable", "ancestor-settles"):
     window.frameSwapped.connect(moving)
+if mode == "ancestor-unstable":
+    # Advance the helper deadline only after actual GUI-frame mutations. Missing
+    # exposure cannot pass as motion rejection; the outer subprocess watchdog bounds it.
+    import tests.ui.native_deck_support as support
+    support.monotonic = lambda: len(painted_positions) * .05
+if mode == "ancestor-bad-stable":
+    layout.setX(400)
 if mode != "hidden":
     window.show()
 try:
-    if mode in ("missing", "hidden", "unstable"):
+    if mode in ("missing", "hidden", "unstable", "ancestor-unstable"):
         try:
             wait_for_native_layout(window, resolve, timeout=.15)
         except AssertionError as error:
             assert "two painted frames" in str(error)
+            if mode == "ancestor-unstable":
+                assert len(painted_positions) >= 3, "A deadline requires actual painted-frame mutations"
+                assert len(set(painted_positions)) >= 3, "The unsampled ancestor must actually move"
         else:
             raise AssertionError("Missing, hidden, or changing layout must not be ready")
     else:
-        ready_layout, child = wait_for_native_layout(window, resolve)
-        assert ready_layout is layout
+        ready = wait_for_native_layout(window, resolve)
+        child = ready[-1]
+        if mode.startswith("ancestor-"):
+            assert len(ready) == 1 and ready[0] is window.property("current")
+            assert child.x() == 20 and child.y() == 20, "Only the unsampled ancestor moves"
+            if mode == "ancestor-settles":
+                assert painted_positions[:3] == [100, 0, 80], f"Ancestor movement sequence incomplete: {painted_positions}"
+                assert len(painted_positions) >= 4, "Observe stability after the ancestor's final movement"
+                assert child.mapToScene(QPointF(0, 0)).x() == 100
+            else:
+                assert child.mapToScene(QPointF(0, 0)).x() > window.width(), (
+                    "Readiness must return stable bad mapped bounds for the caller to reject")
+        else:
+            assert ready[0] is layout
         assert child.property("generation") == (2 if mode == "replacement" else 1)
         if mode == "zero-child":
             assert (1, 0) in observed and child.width() == 40
@@ -111,7 +143,7 @@ try:
         if mode == "disabled":
             assert not layout.isEnabled(), "Layout inspection must not force-enable a control"
 finally:
-    if mode == "unstable":
+    if mode in ("unstable", "ancestor-unstable", "ancestor-settles"):
         window.frameSwapped.disconnect(moving)
     window.close()
     engine.deleteLater()
@@ -124,7 +156,20 @@ print("NATIVE_LAYOUT_READY", mode)
 
 @pytest.mark.qt_gui
 @pytest.mark.parametrize(
-    "mode", ["ready", "zero-child", "replacement", "bad-stable", "missing", "unstable", "hidden", "disabled"]
+    "mode",
+    [
+        "ready",
+        "zero-child",
+        "replacement",
+        "bad-stable",
+        "missing",
+        "unstable",
+        "hidden",
+        "disabled",
+        "ancestor-unstable",
+        "ancestor-settles",
+        "ancestor-bad-stable",
+    ],
 )
 def test_layout_readiness_reacquires_complete_items_without_masking_bad_geometry(mode):
     result = run_native_program(CHILD, arguments=(mode,), timeout=12)
