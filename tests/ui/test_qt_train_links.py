@@ -459,7 +459,9 @@ from pytrain.protocol.sequence.labor_effect import LaborEffectUpReq, LaborEffect
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from pytrain_ui.qt.app import run_cab
-from tests.ui.native_deck_support import native_window, when_native_ready
+from tests.ui.native_deck_support import native_window, when_native_ready, wait_for_native_layout, wait_until
+from tests.ui.delivery_support import DeliveryRecorder
+from threading import Event, get_ident
 
 store = ComponentStateStore.build()
 for address, name, number in (
@@ -496,6 +498,15 @@ train.comp_data.consist_comps = [
 ]
 failures = []
 requests = []
+controlled_relative = len(sys.argv) > 2 and sys.argv[2] == "held-relative-transport"
+relative_observing = [False]
+relative_entered, relative_release = Event(), Event()
+relative_release.set()
+def record_command(request, *_args, **_kwargs):
+    if controlled_relative and relative_observing[0] and request.command == TMCC1EngineCommandEnum.RELATIVE_SPEED:
+        relative_entered.set()
+        assert relative_release.wait(3), "The controlled transport must be explicitly released"
+    requests.append(request)
 
 def pump_events(milliseconds):
     deadline = monotonic() + milliseconds / 1000
@@ -921,22 +932,99 @@ def factory(argv):
             deadline = monotonic() + 2
             while not cab.isCab1 and monotonic() < deadline:
                 pump_events(10)
+            assert cab.isCab1
+            wait_for_native_layout(window, lambda: [visible("targetSpeedThrottle"), visible("operatingCabView")])
+            controls = visible("operatingCabView")
             throttle = visible("targetSpeedThrottle")
-            assert throttle.property("springReturn")
+            assert throttle.property("springReturn") and throttle.isEnabled()
+            assert throttle.width() > 0 and throttle.height() > 0
+            assert QQmlEngine.contextForObject(controls).isValid()
+            assert QQmlEngine.contextForObject(throttle).isValid()
+            assert controls.property("keyCab") is cab and not workspace.property("stateInfoVisible")
+            selected_generation = cab._target_generation
+            command_port = cab._command_port
+            original_sender = cab.request_sender
+            recorder = DeliveryRecorder(original_sender)
+            cab.request_sender = recorder.submit
+            command_port._sender = recorder.submit
+            repeat_receipts = []
+            gui_thread = get_ident()
+            def repeated():
+                repeat_receipts.append(get_ident())
+            cab._relative_throttle_timer.timeout.connect(repeated)
+            assert not cab.relativePointerThrottleActive and not cab._relative_throttle_timer.isActive()
+            if controlled_relative:
+                # A completed prior real operation must not acknowledge the new hold.
+                command_port.set_relative_speed(0)
+                wait_until(lambda: recorder.admitted[0].completed.is_set())
+                assert recorder.admitted[0].error_type is None
+            checkpoint = len(recorder.admitted)
+            repeat_checkpoint = len(repeat_receipts)
             point = throttle.mapToScene(QPointF(throttle.width()/2, throttle.height()*0.1)).toPoint()
+            assert window.contentItem().contains(QPointF(point))
+            assert throttle.contains(throttle.mapFromScene(QPointF(point)))
+            ancestor = throttle.parentItem()
+            while ancestor is not None:
+                if ancestor.clip():
+                    assert ancestor.contains(ancestor.mapFromScene(QPointF(point)))
+                ancestor = ancestor.parentItem()
             before = len(requests)
+            relative_observing[0] = True
+            if controlled_relative:
+                relative_release.clear()
             QTest.mousePress(window, Qt.LeftButton, pos=point)
-            pump_events(230)
+            assert throttle.property("dragging") and cab._relative_throttle_owner is throttle
+            assert cab._relative_throttle_timer.isActive() and cab.relativeThrottleSpeed != 0
+            def current_records():
+                assert cab._target_generation == selected_generation and cab._command_port is command_port
+                assert cab.scope == "TRAIN" and cab.tmccId == 41
+                records = recorder.admitted[checkpoint:]
+                assert all(record.request.method == "set_relative_speed"
+                           and record.request.scope == CommandScope.TRAIN and record.request.address == 41
+                           and record.request.expected is train and record.request.args[0] != 0
+                           for record in records)
+                return records
+            def repeated_current():
+                return len(current_records()) >= 2 and len(repeat_receipts) > repeat_checkpoint
+            if controlled_relative:
+                wait_until(lambda: relative_entered.is_set() and repeated_current())
+                assert recorder.admitted[0].completed.is_set()
+                assert not any(record.completed.is_set() for record in current_records())
+                assert len(requests) == before
+                print("TRAIN_RELATIVE_CURRENT_BLOCKED", flush=True)
+                relative_release.set()
+            wait_until(lambda: repeated_current() and all(record.completed.is_set() for record in current_records()))
+            assert all(record.completion_count == 1 and record.error_type is None
+                       and record.callback_error_type is None for record in current_records())
+            assert all(thread == gui_thread for thread in repeat_receipts)
             assert len(requests) >= before + 2
             assert all(r.scope == CommandScope.TRAIN and r.address == 41 for r in requests[before:])
+            print("TRAIN_RELATIVE_CURRENT_COMPLETED", flush=True)
             assert QMetaObject.invokeMethod(
                 workspace, "changeScope", Q_ARG("QVariant", "ENGINE"), Q_ARG("QVariant", False)
             )
             app.processEvents()
+            assert not cab.relativePointerThrottleActive and cab._relative_throttle_owner is None
+            assert not cab._relative_throttle_timer.isActive()
             stopped = len(requests)
-            pump_events(230)
+            canceled_admissions = len(recorder.admitted)
+            canceled_receipts = len(repeat_receipts)
+            # An already-queued old timer callback and the physical release must
+            # not resurrect a canceled producer or enqueue another command.
+            assert QMetaObject.invokeMethod(cab._relative_throttle_timer, "timeout", Qt.QueuedConnection)
+            wait_until(lambda: len(repeat_receipts) > canceled_receipts)
             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+            release_processed = Event()
+            QTimer.singleShot(0, release_processed.set)
+            wait_until(release_processed.is_set)
+            assert len(recorder.admitted) == canceled_admissions
             assert len(requests) == stopped
+            assert not cab._relative_throttle_timer.isActive()
+            cab._relative_throttle_timer.timeout.disconnect(repeated)
+            cab.request_sender = original_sender
+            cab._command_port._sender = original_sender
+            command_port._sender = original_sender
+            print("TRAIN_RELATIVE_CANCELED", flush=True)
             train.comp_data.control_type = 2
             assert cab.selectAddress("TRAIN", 41)
             workspace.setProperty("activeScope", "TRAIN")
@@ -958,6 +1046,7 @@ def factory(argv):
         except Exception:
             failures.append(traceback.format_exc())
         finally:
+            relative_release.set()
             app.quit()
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'cab'),
@@ -969,7 +1058,7 @@ with (
     patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=Mock()),
     patch("pytrain_ui.qt.session.restore_engine", return_value=None),
     patch("pytrain_ui.qt.session.save_engine"),
-    patch.object(CommandReq, "send", lambda request, *args, **kwargs: requests.append(request)),
+    patch.object(CommandReq, "send", record_command),
     patch.object(RampSpeedReq, "send", lambda request, *args, **kwargs: requests.append(request)),
     patch.object(LaborEffectUpReq, "send", lambda request, *args, **kwargs: requests.append(request)),
     patch.object(LaborEffectDownReq, "send", lambda request, *args, **kwargs: requests.append(request)),
@@ -1000,6 +1089,22 @@ def test_train_link_controls_target_car_while_sliders_keep_train_target(tmp_path
     assert result.returncode == 0, result.stdout + result.stderr
     assert "TRAIN_LINK_OK" in result.stdout
     assert "Error:" not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+def test_train_link_relative_hold_waits_for_its_current_transport(tmp_path: Path):
+    from tests.ui.native_deck_support import run_native_program
+
+    result = run_native_program(TRAIN_LINK_CHILD, arguments=(str(tmp_path), "held-relative-transport"), timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Error:" not in result.stderr, result.stderr
+    for marker in (
+        "TRAIN_RELATIVE_CURRENT_BLOCKED",
+        "TRAIN_RELATIVE_CURRENT_COMPLETED",
+        "TRAIN_RELATIVE_CANCELED",
+        "TRAIN_LINK_OK",
+    ):
+        assert marker in result.stdout
 
 
 def test_train_scope_excludes_current_train_and_keeps_previous_trains_in_activity_order(active_selection):
