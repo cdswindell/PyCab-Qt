@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from threading import Event, current_thread, main_thread
 
 from pytrain.cli.pytrain import PyTrain
@@ -32,7 +33,10 @@ class QtCabGui(CabSelectionMonitor):
         row_height: str | None = None,
         initial_scope: str | None = None,
         startup_mode: str | None = None,
+        scale_by: float = 1.0,
     ) -> None:
+        if not isfinite(scale_by) or scale_by <= 0:
+            raise ValueError("The control scale must be finite and positive")
         if scope not in {CommandScope.ENGINE, CommandScope.TRAIN}:
             raise ValueError("Initial cab scope must be ENGINE or TRAIN")
         if tmcc_id is not None and not 1 <= tmcc_id <= 9999:
@@ -57,6 +61,7 @@ class QtCabGui(CabSelectionMonitor):
         self._deck = deck
         self._controller_profile = controller_profile
         self._row_height = row_height
+        self._scale_by = scale_by
         super().__init__()
         cab_selection._begin_session()
         self._started = False
@@ -96,6 +101,8 @@ class QtCabGui(CabSelectionMonitor):
                 )
             elif self._row_height is not None:
                 launch_options["row_height"] = self._row_height
+            if self._scale_by != 1.0:
+                launch_options["cab_scale_by"] = self._scale_by
             if self._initial_workspace_scope is not None:
                 launch_options["initial_scope"] = self._initial_workspace_scope
                 if self._startup_mode is not None:

@@ -70,7 +70,7 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("-row-height", choices=("small", "large"))
     parser.add_argument("-panels", action="append", help="comma-separated controls panels; repeat for additional panes")
     parser.add_argument("-first-screen", help="initial controls panel")
-    parser.add_argument("-scale", type=float, help="controls scale")
+    parser.add_argument("-scale", type=float, help="interface scale for PyCab or PyControls (default: 1)")
     parser.add_argument("-columns", type=int, help="controls tile columns (1–4)")
     parser.add_argument("-launch-id", type=int, help="Launch Pad address")
     parser.add_argument("-track-id", type=int, help="optional track address")

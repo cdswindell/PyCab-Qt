@@ -177,6 +177,8 @@ class QtCabCommand(CommandBase):
                 )
             row_height = getattr(options, "row_height", None)
             row_options = {"row_height": row_height} if isinstance(row_height, str) else {}
+            scale_by = getattr(options, "scale_by", 1.0)
+            scale_options = {"scale_by": scale_by} if scale_by != 1.0 else {}
             window_options = {"full_screen": False} if getattr(options, "windowed", False) else {}
             if getattr(options, "deck", False) is True:
                 from .app import run_deck
@@ -190,6 +192,7 @@ class QtCabCommand(CommandBase):
                     controller_profile=options.controller_profile,
                     **row_options,
                     **window_options,
+                    **scale_options,
                 )
             dimensions = {
                 key: value for key in ("width", "height") if isinstance(value := getattr(options, key, None), int)
@@ -200,7 +203,14 @@ class QtCabCommand(CommandBase):
             if isinstance(startup_mode, str):
                 startup["startup_mode"] = startup_mode
             return run_cab(
-                self._cli.scope, self._cli.tmcc_id, [], **dimensions, **row_options, **window_options, **startup
+                self._cli.scope,
+                self._cli.tmcc_id,
+                [],
+                **dimensions,
+                **row_options,
+                **window_options,
+                **scale_options,
+                **startup,
             )
         finally:
             cab_selection._finish_session()
@@ -267,7 +277,7 @@ class QtCabCli(CliBase):
             "-scale_by",
             type=_positive_scale,
             default=1.0,
-            help="Roster and motor/light control scale (default: 1.0)",
+            help="Interface scale; values above 1 enlarge controls (default: 1.0)",
         )
         parser.add_argument(
             "-columns",

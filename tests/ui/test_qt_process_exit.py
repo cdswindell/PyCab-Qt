@@ -26,7 +26,7 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1SyncCommandEnum as Sync
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
-from pytrain_ui.qt.pycab import QtCabCommand
+from pytrain_ui.qt.pycab import QtCabCli, QtCabCommand
 
 ComponentStateStore.build()
 previous_sigint = signal.getsignal(signal.SIGINT)
@@ -67,7 +67,8 @@ runtime._gui_admin_close = lambda: QtCabCommand._close_for_admin_action(command)
 command.pytrain = runtime
 # Supply the CLI normally installed by the constructor, without starting network services.
 # noinspection PyProtectedMember
-command._cli = Mock(scope=CommandScope.ENGINE, tmcc_id=1)
+command._cli = Mock(scope=CommandScope.ENGINE, tmcc_id=1,
+                    args=QtCabCli.command_parser().parse_args([]))
 
 def dispose_qml(engine):
     assert QGuiApplication.instance() is not None

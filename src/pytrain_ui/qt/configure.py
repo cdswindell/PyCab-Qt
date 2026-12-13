@@ -197,8 +197,8 @@ class ConfigurationDialog(QDialog):
         interface.addRow(QLabel("Display size: automatic. macOS keeps its default window dimensions."))
         self.add_text(interface, "width", "Width override (optional)", defaults.width)
         self.add_text(interface, "height", "Height override (optional)", defaults.height)
+        self.add_text(interface, "scale", "Interface scale", defaults.scale)
         for key, label in (
-            ("scale", "Control scale"),
             ("columns", "Tile columns"),
             ("launch_id", "Launch Pad address"),
             ("track_id", "Track address (optional)"),
@@ -480,7 +480,7 @@ class ConfigurationDialog(QDialog):
         self.serial_port_label.setEnabled(serial_enabled)
         self.serial_baudrate_label.setEnabled(serial_enabled)
         controls = self.fields["mode"].currentData() == "controls"
-        for key in ("panels", "scale", "columns", "launch_id", "track_id"):
+        for key in ("panels", "columns", "launch_id", "track_id"):
             self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
         for key in ("initial_scope", "startup_mode", "tmcc_id", "row_height"):

@@ -30,7 +30,8 @@ directory = Path.cwd()
 # A saved profile must not silently select a stale directory or Python environment.
 saved = paths()["config"]
 saved.write_text(json.dumps({"launch": {"panels": ["power,routes"],
-    "working_directory": "/old/directory", "interpreter": "/old/python", "connection": "base", "mode": "controls", "use_base": False}}))
+    "working_directory": "/old/directory", "interpreter": "/old/python",
+    "connection": "base", "mode": "controls", "use_base": False}}))
 dialog = ConfigurationDialog()
 dialog.show()
 app.processEvents()
@@ -178,8 +179,8 @@ dialog.fields["mode"].setCurrentIndex(1)
 dialog.tabs.setCurrentIndex(1)
 app.processEvents()
 cab_keys = ("initial_scope", "startup_mode", "tmcc_id", "row_height")
-controls_keys = ("scale", "columns", "launch_id", "track_id")
-shared_keys = ("width", "height")
+controls_keys = ("columns", "launch_id", "track_id")
+shared_keys = ("width", "height", "scale")
 assert advanced.isAncestorOf(dialog.fields["windowed"])
 for key in controls_keys:
     assert dialog.fields[key].isVisible()
@@ -196,6 +197,11 @@ app.processEvents()
 assert all(dialog.fields[key].isVisible() for key in cab_keys)
 assert dialog.cab_options_note.isVisible()
 assert not dialog.panel_configuration.isVisible()
+assert all(dialog.fields[key].isVisible() and dialog.fields[key].isEnabled() for key in shared_keys)
+assert dialog.fields["scale"].text() == "1.0"
+dialog.fields["scale"].setText("1.25")
+assert dialog.configuration().scale == 1.25
+assert "-scale-by" in dialog.configuration().command()
 for key in controls_keys:
     assert not dialog.fields[key].isVisible()
     assert not dialog.options_form.labelForField(dialog.fields[key]).isVisible()

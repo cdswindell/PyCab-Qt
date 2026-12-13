@@ -1,6 +1,6 @@
 import QtQuick
 
-CabWindow {
+ScaledCabWindow {
     id: host
     width: 720
     height: 1280
@@ -36,8 +36,8 @@ CabWindow {
         lcsConfigController: host.context_lcsConfigController
         showCatalogAtStartup: host.context_showCatalogAtStartup
         onWindowSizeRequested: (displayWidth, displayHeight) => {
-            host.width = displayWidth
-            host.height = displayHeight
+            host.width = Math.ceil(displayWidth * host.interfaceScale)
+            host.height = Math.ceil(displayHeight * host.interfaceScale)
         }
     }
 }

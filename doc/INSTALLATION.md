@@ -161,7 +161,9 @@ present. Review the tabs in this order:
    separate selections; an explicit ID overrides remembering for that launch.
    An unavailable target opens the roster. PyControls first asks for the number of
    side-by-side panels, then offers screen checkboxes and an initial-screen
-   choice for each panel. It also offers scaling, tile columns, and Launch Pad addresses. Width and
+   choice for each panel. It also offers tile columns and Launch Pad addresses.
+   **Interface scale** is available for both programs and defaults to **1**. Values
+   above 1 enlarge controls; values below 1 fit more on the display. Width and
    height overrides are available for either program; leave them blank to use
    automatic sizing. macOS keeps its default window dimensions.
 3. **Advanced:** normally leave **Launch from** on **Automatic**. The tool detects
@@ -280,6 +282,11 @@ For an initial Train target:
 ```sh
 pycab-qt 41 -scope train -startup target
 ```
+
+Use `-scale-by 1.25` to enlarge the PyCab interface, including popups, while keeping
+the same window or fullscreen display dimensions. The default is `1`; smaller
+values fit more controls on the screen. The same option is available in PyControls.
+From `buttons.py`, use `QtCabGui(scale_by=1.25)` or `QtControlsGui(scale_by=1.25)`.
 
 Use `-startup remember` to restore the last target in the chosen Engine/Train
 scope, or `-startup roster` to open its roster. `-echo` prints received commands;

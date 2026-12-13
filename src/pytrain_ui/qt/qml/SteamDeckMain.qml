@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 
-CabWindow {
+ScaledCabWindow {
     id: host
     width: deckWindowWidth
     height: deckWindowHeight

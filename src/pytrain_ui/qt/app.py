@@ -33,10 +33,13 @@ def run_cab(
     controller_profile: str | None = None,
     initial_scope: str | None = None,
     startup_mode: str | None = None,
+    scale_by: float = 1.0,
 ) -> int:
     """Run the Qt cab for an already-initialized PyTrain runtime."""
     from pytrain.utils.host_info import is_steam_deck
 
+    if not isfinite(scale_by) or scale_by <= 0:
+        raise ValueError("The control scale must be finite and positive")
     options = {
         key: value
         for key, value in {
@@ -51,7 +54,11 @@ def run_cab(
         if value is not None
     }
     if is_steam_deck():
+        if scale_by != 1.0:
+            options["scale_by"] = scale_by
         return run_deck(scope, tmcc_id, args, **options)
+    if scale_by != 1.0:
+        options["cab_scale_by"] = scale_by
     return _run(scope, tmcc_id, args, **options)
 
 
@@ -65,11 +72,22 @@ def run_deck(
     controller_profile: str | None = None,
     full_screen: bool = True,
     row_height: str | None = None,
+    scale_by: float = 1.0,
+    initial_scope: str | None = None,
+    startup_mode: str | None = None,
 ) -> int:
     """Run two independent cabs in one Steam Deck window and one Qt event loop."""
     if width <= 0 or height <= 0:
         raise ValueError("Steam Deck dimensions must be positive")
+    if not isfinite(scale_by) or scale_by <= 0:
+        raise ValueError("The control scale must be finite and positive")
     options = {} if row_height is None else {"row_height": row_height}
+    if scale_by != 1.0:
+        options["cab_scale_by"] = scale_by
+    if initial_scope is not None:
+        options["initial_scope"] = initial_scope
+    if startup_mode is not None:
+        options["startup_mode"] = startup_mode
     return _run(
         scope,
         tmcc_id,
@@ -183,7 +201,10 @@ def _run(
     row_height=None,
     standalone_panel=None,
     standalone_scale_by=1.0,
+    cab_scale_by=1.0,
 ) -> int:
+    if not isfinite(cab_scale_by) or cab_scale_by <= 0:
+        raise ValueError("The control scale must be finite and positive")
     if row_height is not None and row_height not in ("small", "large"):
         raise ValueError("The row height must be small or large")
     try:
@@ -396,6 +417,7 @@ def _run(
             context_name = side + name[0].upper() + name[1:] if side else name
             engine.rootContext().setContextProperty(context_name, controller)
     engine.rootContext().setContextProperty("startFullscreen", fullscreen)
+    engine.rootContext().setContextProperty("cabScaleBy", cab_scale_by)
     gamepad = None if deck or layout_panels or standalone_panel else QtGamepadInput(QtCabInputSink(cab), cab)
     if deck:
         from .deck import QtDeckController

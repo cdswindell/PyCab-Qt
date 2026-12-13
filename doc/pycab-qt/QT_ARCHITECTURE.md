@@ -99,6 +99,14 @@ Three QML hosts select the presentation:
 | [`SteamDeckMain.qml`](../../src/pytrain_ui/qt/qml/SteamDeckMain.qml) | One 1280 × 800 Deck window with two independent cab workspaces. |
 | [`LayoutMain.qml`](../../src/pytrain_ui/qt/qml/LayoutMain.qml) | PyControls, with one or more configured layout panes. |
 
+`Main.qml` and `SteamDeckMain.qml` share `ScaledCabWindow.qml`. Its content
+surface lays out in display dimensions divided by the requested scale, then
+scales back to the physical window. The popup overlay shares that transform and
+is anchored to the same logical surface, keeping menus, emergency keys, and
+pointer coordinates consistent. `-scale-by` and `QtCabGui(scale_by=...)` default
+to 1, which preserves the existing layout. PyControls retains its own control
+scaling through `LayoutController`.
+
 The application owns one engine/train catalog and one scope-state notification bridge. It supplies a controller bundle for each pane, including cab, active selection, Train Link, accessories, Switch operations, Route operations, Info, LCS, and Admin controllers. PyControls adds a `LayoutController` for each configured pane. These are application-created controllers; opening a QML tab does not construct a new PyTrain runtime.
 
 The catalog contains reusable presentation data. Each workspace owns its search, sort, category, highlighted row, active scope, editor navigation, and current operating target. Sharing the catalog therefore reduces duplicate captures without making a selection in one pane select the other pane's engine.
