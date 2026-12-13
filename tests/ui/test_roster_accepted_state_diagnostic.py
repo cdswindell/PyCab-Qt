@@ -135,7 +135,7 @@ def test_parent_watchdog_preserves_partial_bad_state_and_native_stack(monkeypatc
     assert "frozen bad state" in message and "native stack" in message
 
 
-def test_entire_healthy_inside_probe_retains_original_qobject_call_sequence():
+def test_entire_healthy_inside_probe_retains_original_framework_call_sequence():
     def calls_for(source):
         calls = []
         parent = SimpleNamespace()
