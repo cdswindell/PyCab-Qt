@@ -1,8 +1,12 @@
 """Real-window coverage of buttons-file startup and committed GUI selections."""
 
 import subprocess
+from time import monotonic
+from types import SimpleNamespace
 
 import pytest
+
+from tests.ui.native_liveness_support import NATIVE_PROCESS_WATCHDOG_SECONDS, record_native_elapsed
 
 from tests.ui.native_deck_support import run_native_program
 
@@ -25,7 +29,7 @@ phase("child-enter")
 import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from PySide6.QtCore import QTimer, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QTimer, QPointF, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickItem
@@ -36,6 +40,7 @@ from pytrain.db.components import ConsistComponent
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import QtCabGui
 from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_liveness_support import guard_selected_mainloop
 
 phase("qt-imports-complete")
 store = ComponentStateStore.build()
@@ -409,10 +414,10 @@ def factory(argv):
     start_checks()
     def quit_timer():
         phase("startup-quit-timer-fired")
-        app.quit()
+        QCoreApplication.quit()
 
-    phase("startup-readiness-armed", 15000)
-    QTimer.singleShot(15000, quit_timer)
+    phase("startup-readiness-registered", 15000)
+    guard_selected_mainloop(app, quit_timer, interval_ms=15000)
     return app
 
 
@@ -445,10 +450,11 @@ phase("python-tail")
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
 @pytest.mark.parametrize("mode", ["cab", "deck"])
-def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode):
+def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode, request):
     pytest.importorskip("PySide6")
+    started_at = monotonic()
     try:
-        result = run_native_program(WINDOW_CHECK, arguments=(mode,), timeout=20)
+        result = run_native_program(WINDOW_CHECK, arguments=(mode,), timeout=NATIVE_PROCESS_WATCHDOG_SECONDS)
     except subprocess.TimeoutExpired as error:
         output = error.stdout or b""
         diagnostic = error.stderr or b""
@@ -457,6 +463,8 @@ def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode):
         if isinstance(diagnostic, bytes):
             diagnostic = diagnostic.decode(errors="replace")
         pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
+    finally:
+        record_native_elapsed(request.node.user_properties, started_at, reference_seconds=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STARTUP_GUI_OK" in result.stdout
     assert "Error:" not in result.stderr, result.stderr
@@ -468,7 +476,9 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
 
     monkeypatch.setitem(globals(), "run_native_program", expired)
     with pytest.raises(pytest.fail.Exception) as failure:
-        test_startup_window_preserves_runtime_selection_and_cab_key_geometry("cab")
+        test_startup_window_preserves_runtime_selection_and_cab_key_geometry(
+            "cab", SimpleNamespace(node=SimpleNamespace(user_properties=[]))
+        )
     message = str(failure.value)
     assert "watchdog expired after 20s" in message
     assert "last phase" in message
@@ -476,7 +486,7 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
 
 
 @pytest.mark.qt_gui
-def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
+def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks(request):
     pytest.importorskip("PySide6")
     # Arm the intentional early quit only when the selected main executor runs.
     # Constructor event dispatch must not consume it before the real main loop.
@@ -492,7 +502,11 @@ def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
     assert WINDOW_CHECK.count("    start_checks()") == 1
     source = WINDOW_CHECK.replace("    start_checks()", replacement)
     assert source != WINDOW_CHECK
-    result = run_native_program(source, arguments=("cab",), timeout=20)
+    started_at = monotonic()
+    try:
+        result = run_native_program(source, arguments=("cab",), timeout=NATIVE_PROCESS_WATCHDOG_SECONDS)
+    finally:
+        record_native_elapsed(request.node.user_properties, started_at, reference_seconds=20)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "STARTUP_NEGATIVE_EXEC_ENTER" in result.stdout
     assert "Startup native checks did not complete" in result.stderr, result.stdout + result.stderr
