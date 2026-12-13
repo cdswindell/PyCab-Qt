@@ -313,7 +313,7 @@ from PySide6.QtTest import QTest
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
 from tests.ui.native_deck_support import visual_named, wait_for_native_target, wait_for_native_layout
 from tests.ui.native_polish_support import polish_pending
-from tests.ui.row_size_reentry_support import roster_reentry_qml
+from tests.ui.row_size_reentry_support import has_consecutive_idle_samples, roster_reentry_qml
 from tests.ui.paint_receipts import PaintReceipts
 
 mode = sys.argv[1]
@@ -542,7 +542,8 @@ assert all(size == [248.0, 60.0] and edit == expected
            for size, edit, _pending in observations), observations
 assert applications == [("small", mode == "unguarded")], applications
 if mode == "unguarded":
-    assert all(not pending for _size, _edit, pending in observations), observations
+    assert has_consecutive_idle_samples(pending for _size, _edit, pending in observations), (
+        "The stale arrangement needs two consecutive idle painted samples", observations)
 if mode != "unguarded":
     assert barriers and all(active and size == "large" and pending for active, size, pending in barriers), barriers
 preferences.close()

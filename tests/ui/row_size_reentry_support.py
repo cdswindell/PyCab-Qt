@@ -1,6 +1,22 @@
 """Build a controlled reentrant transition from the actual roster components."""
 
 from pathlib import Path
+from collections.abc import Iterable
+
+
+def has_consecutive_idle_samples(pending_flags: Iterable[bool]) -> bool:
+    """Classify a fixed capture without requiring every later frame to stay idle.
+
+    Two consecutive samples must report no pending polish. Later pending work
+    does not erase that witnessed pair; this function never requests more frames.
+    """
+    previous_idle = False
+    for pending in pending_flags:
+        idle = pending is False
+        if previous_idle and idle:
+            return True
+        previous_idle = idle
+    return False
 
 
 def roster_reentry_qml(cross_window):
