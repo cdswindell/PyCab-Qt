@@ -35,6 +35,7 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.components import ConsistComponent
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import QtCabGui
+from tests.ui.native_deck_support import when_native_ready
 
 phase("qt-imports-complete")
 store = ComponentStateStore.build()
@@ -397,12 +398,20 @@ def factory(argv):
             gui.close()
             phase("gui-close-return")
 
-    QTimer.singleShot(400, check)
+    def start_checks():
+        when_native_ready(
+            app, check,
+            window_query=lambda: next((window for window in app.allWindows()
+                                       if window.property("activeTarget") is not None), None),
+            on_failure=failures.append,
+        )
+
+    start_checks()
     def quit_timer():
         phase("startup-quit-timer-fired")
         app.quit()
 
-    phase("startup-timers-scheduled", 400, 15000)
+    phase("startup-readiness-armed", 15000)
     QTimer.singleShot(15000, quit_timer)
     return app
 
@@ -469,7 +478,7 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
 @pytest.mark.qt_gui
 def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
     pytest.importorskip("PySide6")
-    source = WINDOW_CHECK.replace("QTimer.singleShot(400, check)", "QTimer.singleShot(0, app.quit)")
+    source = WINDOW_CHECK.replace("    start_checks()", "    QTimer.singleShot(0, app.quit)")
     assert source != WINDOW_CHECK
     result = run_native_program(source, arguments=("cab",), timeout=20)
     assert result.returncode == 1, result.stdout + result.stderr
