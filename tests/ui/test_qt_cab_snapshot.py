@@ -310,7 +310,7 @@ def factory(argv):
             state=store.get_state(CommandScope.ENGINE,1)
             original=cab_snapshot.detached_state
             def capture(value,copies):
-                if value is state: entered.set()
+                if value is state and receipts.current is not None: entered.set()
                 return original(value,copies)
             def hold():
                 with state.synchronizer:
