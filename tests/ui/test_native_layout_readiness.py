@@ -10,6 +10,7 @@ from tests.ui.native_deck_support import run_native_program
 CHILD = r'''
 import sys
 import traceback
+from threading import get_ident
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
@@ -85,7 +86,9 @@ elif mode == "disabled":
     layout.setEnabled(False)
 
 painted_positions = []
+gui_thread = get_ident()
 def moving():
+    assert get_ident() == gui_thread, "Painted-frame mutation must execute on the GUI thread"
     if mode == "ancestor-settles":
         position = (100, 0, 80)[min(len(painted_positions), 2)]
     else:
