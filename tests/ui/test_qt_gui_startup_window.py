@@ -478,9 +478,22 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
 @pytest.mark.qt_gui
 def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks():
     pytest.importorskip("PySide6")
-    source = WINDOW_CHECK.replace("    start_checks()", "    QTimer.singleShot(0, app.quit)")
+    # Arm the intentional early quit only when the selected main executor runs.
+    # Constructor event dispatch must not consume it before the real main loop.
+    replacement = r"""    from PySide6.QtCore import QCoreApplication
+    original_exec = app.exec
+    def quit_without_checks():
+        print("STARTUP_NEGATIVE_EXEC_ENTER", flush=True)
+        QTimer.singleShot(0, QCoreApplication.quit)
+        return original_exec()
+    app.exec = quit_without_checks
+    app.processEvents()
+"""
+    assert WINDOW_CHECK.count("    start_checks()") == 1
+    source = WINDOW_CHECK.replace("    start_checks()", replacement)
     assert source != WINDOW_CHECK
     result = run_native_program(source, arguments=("cab",), timeout=20)
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "STARTUP_NEGATIVE_EXEC_ENTER" in result.stdout
     assert "Startup native checks did not complete" in result.stderr, result.stdout + result.stderr
     assert "STARTUP_GUI_OK" not in result.stdout

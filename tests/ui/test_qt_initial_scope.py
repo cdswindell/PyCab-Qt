@@ -29,7 +29,7 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, 'cab')
             workspace = window.property("workspace")
             assert window.property("activeScope") == scope_name.upper()
             if scope_name in {"engine", "train"}:
@@ -48,7 +48,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(400, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 """
         + DECK_RUN.replace(

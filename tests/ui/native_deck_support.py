@@ -62,6 +62,27 @@ def visual_named(parent, name):
     return None
 
 
+def native_window(app, kind):
+    """Resolve the visible scenario owner without admitting an unrelated popup."""
+    markers = {"deck": "leftPane", "cab": "workspace", "layout": "focusedPane"}
+    if kind not in (*markers, "standalone"):
+        raise ValueError(f"Unknown native scenario window kind: {kind}")
+    matches = []
+    for window in app.allWindows():
+        if not window.isVisible():
+            continue
+        matches_kind = (
+            window.objectName() == "standalonePanelWindow"
+            if kind == "standalone"
+            else window.property(markers[kind]) is not None
+        )
+        if matches_kind:
+            matches.append(window)
+    if len(matches) > 1:
+        raise AssertionError(f"Multiple visible {kind} scenario owners")
+    return matches[0] if matches else None
+
+
 def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
     """Schedule checks after the real window is exposed and has painted.
 
@@ -446,7 +467,7 @@ from pytrain.db.components import ConsistComponent
 from pytrain_ui.controls.steam_deck_input import DeckAction
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_deck
-from tests.ui.native_deck_support import populate_deck_store, visual_named, wait_until, when_native_ready
+from tests.ui.native_deck_support import native_window, populate_deck_store, visual_named, wait_until, when_native_ready
 
 store = populate_deck_store()
 failures = []

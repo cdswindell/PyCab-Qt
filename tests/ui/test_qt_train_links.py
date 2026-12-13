@@ -459,6 +459,7 @@ from pytrain.protocol.sequence.labor_effect import LaborEffectUpReq, LaborEffect
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from pytrain_ui.qt.app import run_cab
+from tests.ui.native_deck_support import native_window, when_native_ready
 
 store = ComponentStateStore.build()
 for address, name, number in (
@@ -506,7 +507,7 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.property("workspace") is not None)
+            window = native_window(app, "cab")
             window.resize(720, 1280)
             workspace = window.property("workspace")
             context = QQmlEngine.contextForObject(window)
@@ -958,7 +959,9 @@ def factory(argv):
             failures.append(traceback.format_exc())
         finally:
             app.quit()
-    QTimer.singleShot(200, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 
 with (

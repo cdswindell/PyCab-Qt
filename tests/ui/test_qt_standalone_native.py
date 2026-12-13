@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, QMetaObject, QTimer, Qt, qInstallMessageHand
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from pytrain_ui.qt.app import run_standalone
-from tests.ui.native_deck_support import populate_deck_store, wait_until
+from tests.ui.native_deck_support import native_window, populate_deck_store, wait_until, when_native_ready
 
 panel, width, height, scale_by = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
 store = populate_deck_store()
@@ -38,7 +38,7 @@ def create_application(argv):
     application = QGuiApplication(argv)
     def checks():
         try:
-            window = next(w for w in application.allWindows() if w.isVisible())
+            window = native_window(application, 'standalone')
             assert window.objectName() == 'standalonePanelWindow'
             assert window.width() == width and window.height() == height
             context = QQmlEngine.contextForObject(window)
@@ -85,7 +85,9 @@ def create_application(argv):
                 if window.objectName() == 'standalonePanelWindow':
                     window.setProperty('discardOnClose', True)
             application.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(application, checks,
+                      window_query=lambda: native_window(application, 'standalone'),
+                      on_failure=failures.append)
     return application
 
 with patch('PySide6.QtGui.QGuiApplication', side_effect=create_application), \
@@ -109,7 +111,9 @@ print('STANDALONE_OK')
 @pytest.mark.parametrize("panel", ["routes", "lcs"])
 @pytest.mark.parametrize("dimensions", [(720, 1280), (800, 480)])
 @pytest.mark.parametrize("scale_by", [1.0, 1.25])
-def test_standalone_panels_keep_existing_editors_and_protect_unsaved_changes(panel, dimensions, scale_by):
+def test_standalone_panels_keep_existing_editors_and_protect_unsaved_changes(
+    panel: str, dimensions: tuple[int, int], scale_by: float
+):
     result = run_native_program(STANDALONE_PROGRAM, arguments=(panel, *map(str, dimensions), str(scale_by)), timeout=45)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STANDALONE_OK" in result.stdout

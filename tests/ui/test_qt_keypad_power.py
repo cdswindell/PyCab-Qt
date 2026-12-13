@@ -126,7 +126,7 @@ def factory(argv):
     def checks():
         try:
             from PySide6.QtQml import QQmlEngine
-            window = next(w for w in app.allWindows() if w.isVisible())
+            window = native_window(app, ("deck" if mode == "deck" else "cab"))
             context = QQmlEngine.contextForObject(window)
             if mode == "deck":
                 deck = context.contextProperty("deckController")
@@ -297,7 +297,9 @@ def factory(argv):
             failures.append(True)
         finally:
             app.quit()
-    QTimer.singleShot(250, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, ("deck" if mode == "deck" else "cab")),
+                      on_failure=failures.append)
     return app
 """
     + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]

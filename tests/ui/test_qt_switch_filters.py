@@ -35,6 +35,7 @@ from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum, TMCC1SwitchCommandEnum
 from pytrain_ui.qt.app import run_cab
+from tests.ui.native_deck_support import native_window, when_native_ready
 
 store = ComponentStateStore.build()
 engine = store.get_state(CommandScope.ENGINE, 1)
@@ -104,7 +105,7 @@ def app_factory(argv):
 
     def checks():
         try:
-            window = next(w for w in app.allWindows() if w.property("activeScope") is not None)
+            window = native_window(app, "cab")
             window.resize(720, 1280)
 
             def evaluate(source, target=window):
@@ -665,7 +666,9 @@ def app_factory(argv):
         finally:
             app.exit(1 if failures else 0)
 
-    QTimer.singleShot(150, checks)
+    when_native_ready(app, checks,
+                      window_query=lambda: native_window(app, 'cab'),
+                      on_failure=failures.append)
     return app
 
 
