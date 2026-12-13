@@ -197,7 +197,7 @@ import os
 import faulthandler
 faulthandler.enable()
 faulthandler.dump_traceback_later(5, repeat=True)
-from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target
 completed = []
 from PySide6.QtCore import QSettings, QTemporaryDir
 from pytrain_ui.qt import haptics as haptics_module
@@ -250,6 +250,21 @@ def factory(argv):
                 else:
                     QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, position)
                 QTest.qWait(65)
+            def accessory_row_target():
+                workspace = pane.workspace
+                if workspace.property('activeScope') != 'ACCESSORY' or workspace.property('accessoryOperatingVisible'):
+                    return None
+                view = workspace.findChild(QObject, 'accessoryRoster')
+                if view is None or not view.isVisible():
+                    return None
+                keys = {row['key'] for row in pane.controllers['accessoryCatalogController'].rows}
+                names = {'accessoryRosterRow-' + key for key in keys}
+                return next((item for item in descendants(view)
+                             if item.isVisible() and item.objectName() in names), None)
+            def current_accessory_row():
+                row, _point = ready_accessory_target(window, accessory_row_target)
+                assert row is accessory_row_target(), "Native readiness substituted a stale or other-pane accessory row"
+                return row
             def scope(name):
                 pane.evaluate('window.changeScope("' + name + '",false); window.engineCatalogVisible=true')
                 QTest.qWait(150)
@@ -283,8 +298,7 @@ def factory(argv):
                             action.assert_called_once_with(12)
                         assert output.calls == before + 2, (name,profile,output.calls,before)
                     scope('ACCESSORY')
-                    row = next(item for item in descendants(pane.workspace)
-                               if item.isVisible() and item.objectName().startswith('accessoryRosterRow-'))
+                    row = current_accessory_row()
                     before = output.calls
                     tap(row)
                     assert output.calls == before + 1, ('Accessory roster',profile,output.calls,before)
@@ -461,6 +475,47 @@ def test_roster_feedback_and_route_editor_button_availability(case):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ReferenceError" not in result.stderr
     assert "Binding loop" not in result.stderr
+
+
+@pytest.mark.qt_gui
+def test_accessory_haptic_input_requires_an_actual_current_delegate_receipt():
+    anchor = (
+        "from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target"
+    )
+    assert ROSTER_HAPTIC_CHILD.count(anchor) == 1
+    source = ROSTER_HAPTIC_CHILD.replace(
+        anchor,
+        anchor
+        + "\n"
+        + r"""
+_original_ready_accessory_target = ready_accessory_target
+def withhold_accessory_target(window, resolve):
+    observed = []
+    def withheld():
+        if resolve() is not None and not observed:
+            observed.append(True)
+            print("WITHHELD_REAL_ACCESSORY_DELEGATE", flush=True)
+        return None
+    return _original_ready_accessory_target(window, withheld)
+ready_accessory_target = withhold_accessory_target
+""",
+    )
+    root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", source],
+            cwd=root,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE="roster-mouse"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        _fail_roster_timeout(error)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "WITHHELD_REAL_ACCESSORY_DELEGATE" in result.stdout
+    assert "Native pointer target did not acquire positive visible hit geometry" in result.stderr
+    assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
 
 
 def _fail_roster_timeout(error) -> NoReturn:
