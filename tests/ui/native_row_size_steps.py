@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from types import GeneratorType
+from typing import Callable
 from weakref import ref
 
 from PySide6.QtCore import QObject, QTimer, Qt, Slot
@@ -19,6 +20,16 @@ def row_size_step(preferences, size):
     return RowSizeStep(ref(preferences), size)
 
 
+@dataclass(frozen=True)
+class RowSizeUiStep(RowSizeStep):
+    activate: Callable[[], object]
+
+
+def row_size_ui_step(preferences, size, activate):
+    """Perform the real UI action once, then await its own issued intent."""
+    return RowSizeUiStep(ref(preferences), size, activate)
+
+
 class NativeRowSizeSteps(QObject):
     def __init__(self, application, steps, completed, failed):
         super().__init__(application)
@@ -27,6 +38,8 @@ class NativeRowSizeSteps(QObject):
         self._failed = failed
         self._current = None
         self._request_issued = False
+        self._ui_revision = None
+        self._ui_tokens = set()
         self._connection = None
         self._closed = False
         self._timer = QTimer(self)
@@ -39,6 +52,9 @@ class NativeRowSizeSteps(QObject):
             QObject.disconnect(self._connection)
             self._connection = None
 
+    # This test-only observer uses the existing private primitive revision,
+    # rather than adding a production generation API solely for the harness.
+    # noinspection PyProtectedMember
     @Slot()
     def _state_changed(self):
         if self._closed or self._current is None or not self._request_issued:
@@ -46,6 +62,10 @@ class NativeRowSizeSteps(QObject):
         try:
             preferences = self._current.preferences()
             assert preferences is not None and isValid(preferences), "The row-size transition owner was retired"
+            if isinstance(self._current, RowSizeUiStep):
+                assert preferences._guard._revision == self._ui_revision, (
+                    "The current native row-size intent was replaced"
+                )
             if preferences.pending:
                 return
             assert not preferences.changeStatus, preferences.changeStatus
@@ -65,16 +85,31 @@ class NativeRowSizeSteps(QObject):
         self.close()
         failed(error)
 
+    # Existing private token/revision primitives witness retirement/admission;
+    # the test driver never forces retirement or publishes a replacement intent.
+    # noinspection PyProtectedMember
     @Slot()
     def _advance(self):
         if self._closed:
             return
         try:
             if self._current is None:
-                step = next(self._steps)
+                try:
+                    step = next(self._steps)
+                except StopIteration:
+                    completed = self._completed
+                    self.close()
+                    completed()
+                    return
                 assert isinstance(step, RowSizeStep), "Native checks yielded an unsupported transition"
                 self._current = step
                 self._request_issued = False
+                self._ui_revision = None
+                self._ui_tokens = set()
+                if isinstance(step, RowSizeUiStep):
+                    preferences = step.preferences()
+                    assert preferences is not None and isValid(preferences), "The row-size transition owner was retired"
+                    self._ui_tokens = set(preferences._guard._tokens)
                 # Let the generator's construction/assertion callback RETURN
                 # before initiating the intent in its own short dispatcher turn.
                 self._timer.start(0)
@@ -82,14 +117,29 @@ class NativeRowSizeSteps(QObject):
             step = self._current
             preferences = step.preferences()
             assert preferences is not None and isValid(preferences), "The row-size transition owner was retired"
-            self._request_issued = True
-            self._connection = preferences.guardChanged.connect(self._state_changed, Qt.ConnectionType.QueuedConnection)
-            preferences.setPreferredSize(step.size)
+            if isinstance(step, RowSizeUiStep):
+                # A previous long test callback can retain the bounded observer
+                # backlog until its deferred retirements run normally. Do not
+                # click a disabled/busy selector, retry the action, or force DD.
+                guard = preferences._guard
+                if guard._saturated or self._ui_tokens.intersection(guard._tokens):
+                    self._timer.start(0)
+                    return
+                revision = guard._revision
+                self._connection = preferences.guardChanged.connect(
+                    self._state_changed, Qt.ConnectionType.QueuedConnection
+                )
+                step.activate()
+                assert guard._revision == revision + 1, "The native row-size action did not issue exactly one intent"
+                self._ui_revision = guard._revision
+                self._request_issued = True
+            else:
+                self._request_issued = True
+                self._connection = preferences.guardChanged.connect(
+                    self._state_changed, Qt.ConnectionType.QueuedConnection
+                )
+                preferences.setPreferredSize(step.size)
             self._state_changed()
-        except StopIteration:
-            completed = self._completed
-            self.close()
-            completed()
         except Exception as error:
             self._report(error)
         except BaseException:

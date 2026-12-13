@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
 
 from tests.ui.native_deck_support import when_native_ready
-from tests.ui.native_row_size_steps import NativeRowSizeSteps, row_size_step
+from tests.ui.native_row_size_steps import NativeRowSizeSteps, row_size_step, row_size_ui_step
 
 
 # This graphics-free double implements Qt's exact readiness method names.
@@ -219,5 +219,142 @@ def test_previous_publication_cannot_complete_a_yielded_but_unissued_step(native
         runner._state_changed()
         assert runner._current is not None and not runner._request_issued
         assert events == ["requested", "first-completed"] and not failures
+    finally:
+        runner.close()
+
+
+# The narrow UI adapter observes the private real-guard admission revision;
+# this plain double deliberately exposes only those primitive observations.
+# noinspection PyProtectedMember
+def ui_preferences(context, events):
+    preferences = Preferences(context.application, events, False)
+    preferences._guard = SimpleNamespace(_revision=0, _saturated=False, _tokens=set())
+    context.owners.append(preferences)
+    return preferences
+
+
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("complete_before_return", [False, True])
+def test_ui_step_awaits_its_single_real_action_without_resubmitting_setter(native_steps, complete_before_return):
+    application = native_steps.application
+    events, failures = [], []
+    preferences = ui_preferences(native_steps, events)
+
+    def activate():
+        events.append("native-action")
+        # The picker click can pump an old queued change before its option
+        # actually issues a request. Neither notification can resume the step.
+        preferences.guardChanged.emit()
+        application.processEvents()
+        assert "after" not in events and not failures
+        preferences._guard._revision += 1
+        preferences.pending = True
+        preferences.guardChanged.emit()
+
+        def commit():
+            events.append("ui-committed")
+            preferences.preferredSize = "small"
+            preferences.pending = False
+            preferences.guardChanged.emit()
+
+        if complete_before_return:
+            commit()
+            application.processEvents()
+            assert "after" not in events and not failures
+        else:
+            QTimer.singleShot(0, commit)
+        events.append("action-return")
+
+    def checks():
+        try:
+            events.append("before")
+            yield row_size_ui_step(preferences, "small", activate)
+            events.append("after")
+        finally:
+            events.append("closed")
+            application.quit()
+
+    schedule(native_steps, checks, failures)
+    assert application.exec() == 0
+    assert not failures
+    middle = ["ui-committed", "action-return"] if complete_before_return else ["action-return", "ui-committed"]
+    assert events == ["before", "native-action", *middle, "after", "closed"]
+
+
+@pytest.mark.parametrize("missing_target", [False, True])
+def test_ui_step_without_admission_fails_instead_of_completing(native_steps, missing_target):
+    application = native_steps.application
+    events, failures = [], []
+    preferences = ui_preferences(native_steps, events)
+    if not missing_target:
+        preferences.preferredSize = "small"  # An old matching value is not new UI admission.
+
+    def activate():
+        events.append("native-action")
+        if missing_target:
+            raise StopIteration("missing native selector")
+
+    def checks():
+        try:
+            yield row_size_ui_step(preferences, "small", activate)
+            events.append("unexpected-resumption")
+        finally:
+            events.append("closed")
+
+    schedule(native_steps, checks, failures)
+    assert application.exec() == 1
+    assert len(failures) == 1
+    assert ("missing native selector" if missing_target else "did not issue exactly one intent") in failures[0]
+    assert events == ["native-action", "closed"]
+
+
+# Queued prior signals and saturation retirement cannot initiate/retry the actual
+# UI action or acknowledge it before the current request has been observed.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("saturated", [False, True])
+def test_ui_step_waits_for_retirement_and_rejects_prior_publication(native_steps, replaced, saturated):
+    events, failures = [], []
+    preferences = ui_preferences(native_steps, events)
+    preferences._guard._saturated = saturated
+    preferences._guard._tokens = {31}
+
+    def activate():
+        events.append("native-action")
+        preferences._guard._revision += 1
+        preferences.pending = True
+
+    def steps():
+        yield row_size_ui_step(preferences, "small", activate)
+        events.append("after")
+
+    runner = NativeRowSizeSteps(native_steps.application, steps(), lambda: events.append("completed"), failures.append)
+    try:
+        runner._advance()
+        runner._timer.stop()
+        runner._advance()
+        runner._timer.stop()
+        runner._state_changed()
+        assert not events and not runner._request_issued
+        preferences._guard._saturated = False
+        # A new dispatch token cannot be mistaken for the still-active prior
+        # callback, nor must it prevent the current UI action from initiating.
+        preferences._guard._tokens = {32}
+        runner._advance()
+        runner._timer.stop()
+        runner._state_changed()
+        assert events == ["native-action"] and runner._current is not None
+        preferences.preferredSize = "small"
+        preferences.pending = False
+        if replaced:
+            preferences._guard._revision += 1
+        runner._state_changed()
+        runner._timer.stop()
+        runner._advance()
+        if replaced:
+            assert events == ["native-action"] and len(failures) == 1
+            assert "current native row-size intent was replaced" in str(failures[0])
+        else:
+            assert events == ["native-action", "after", "completed"] and not failures
     finally:
         runner.close()
