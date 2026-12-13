@@ -32,6 +32,10 @@ def test_deck_rejects_invalid_window_dimensions(width: int, height: int) -> None
 DECK_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_deck_support import wait_for_native_target as ready_sort_target
+from tests.ui.native_sort_activation import click_native_sort_and_wait
+
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -138,8 +142,10 @@ def factory(argv):
                 search_field.forceActiveFocus()
                 QTest.keyClick(window, Qt.Key_8)
                 name_sort = next(item for item in sort_controls.childItems() if item.property("text") == "Name")
-                click_control(name_sort)
-                QTest.qWait(430)
+                click_native_sort_and_wait(
+                    window, id(pane), name_sort, sort_controls,
+                    ready=ready_sort_target, click=click_control, wait=wait_until,
+                    disconnect=QObject.disconnect)
                 assert pane.evaluate('engineCatalog.sortMode') == "name"
                 assert pane.evaluate('engineCatalog.filteredTargets().length') == 1
                 done = tools.findChild(QObject, "deckRosterSearchSortDone")
@@ -2255,14 +2261,16 @@ def factory(argv):
                                 if delayed_menu_capture:
                                     wait_until(lambda: panel.property("opened") and popup_scope.property("engaged"))
                                     committed_paint()
-                                    assert not popup_ready(), "Opened and painted must not acknowledge pending scope capture"
+                                    assert not popup_ready(), (
+                                        "Opened and painted must not acknowledge pending scope capture")
                                     content = panel.property("contentItem")
                                     initial_top = content.mapToScene(QPointF(0, -panel.property("topPadding"))).y()
                                     initial_bottom = stop.mapToScene(QPointF(0, stop.height())).y()
                                     print("MENU_OPENED_BEFORE_CAPTURE", target, popup, initial_top, initial_bottom,
                                           "initial_gap_satisfied", initial_top >= initial_bottom + 8, flush=True)
                                     popup_scope.setProperty("diagnosticHoldMenuCapture", False)
-                                wait_until(popup_ready, "Popup opening and its existing Deck scope capture must complete")
+                                wait_until(
+                                    popup_ready, "Popup opening and its existing Deck scope capture must complete")
                                 committed_paint()
                                 assert [item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                         if item.isVisible()] == [stop], "Popups must not add another All Stop key"
@@ -2389,7 +2397,8 @@ def factory(argv):
 """
     + DECK_RUN.replace(
         'with patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
-        'with (patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml) if delayed_capture or delayed_menu_capture else nullcontext()), '
+        'with (patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml) '
+        "if delayed_capture or delayed_menu_capture else nullcontext()), "
         'patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
     )
 )
@@ -2563,6 +2572,33 @@ def test_deck_workspaces_and_profile_targets_are_independent(scenario: str) -> N
     assert "Binding loop detected" not in result.stderr, result.stderr
 
 
+@pytest.mark.qt_gui
+def test_native_workspace_sort_cannot_pass_without_current_name_activation_receipt():
+    anchor = "from tests.ui.native_sort_activation import click_native_sort_and_wait"
+    assert DECK_CHILD.count(anchor) == 1
+    # The real click, production 400 ms timer, selected signal, and model update
+    # still execute. Only this control withholds the new activation observation.
+    source = DECK_CHILD.replace(
+        anchor,
+        anchor
+        + "\n"
+        + r"""
+from tests.ui.native_sort_activation import SortActivationReceipt
+_original_observe = SortActivationReceipt.observe
+def withhold_activation(self, event, *args, **kwargs):
+    if event == "activated":
+        print("WITHHELD_CURRENT_NAME_ACTIVATION", flush=True)
+        return
+    return _original_observe(self, event, *args, **kwargs)
+SortActivationReceipt.observe = withhold_activation
+""",
+    )
+    result = run_native_program(source, timeout=60)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "WITHHELD_CURRENT_NAME_ACTIVATION" in result.stdout
+    assert "The current native Name sort activation did not complete" in result.stderr
+
+
 # Exercise real TCP waits, command dependencies, and state feedback; only the
 # hardware-facing application setup is borrowed from the native Deck fixture.
 # noinspection SpellCheckingInspection
@@ -2637,7 +2673,8 @@ def factory(argv):
                         and not pane.cab._state_update_timer.isActive())
             wait_until(drained)
             reset, point = wait_for_native_target(window, lambda: visual_named(pane.workspace, "cabResetButton"))
-            bell, bell_point = wait_for_native_target(window, lambda: visual_named(pane.workspace, "actionControl_bell"))
+            bell, bell_point = wait_for_native_target(
+                window, lambda: visual_named(pane.workspace, "actionControl_bell"))
             assert pane.cab.speed == 7
             initial_frame = pane.cab._state_port.frame
             selected_generation = pane.cab._target_generation
