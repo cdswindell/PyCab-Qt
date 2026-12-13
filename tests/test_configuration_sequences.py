@@ -203,7 +203,10 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     flow.calls.getsignal.return_value = original_handler
     flow.calls.dialog.return_value = view
     flow.calls.signal_timer_factory.return_value = flow.calls.signal_timer
-    application = SimpleNamespace(exec=flow.calls.event_loop, exit=flow.calls.application_exit)
+    application = SimpleNamespace(
+        exec=flow.calls.event_loop, exit=flow.calls.application_exit, setWindowIcon=flow.calls.application_icon
+    )
+    view.windowIcon = flow.calls.window_icon
     application_factory = Mock()
     application_factory.instance.return_value = application
 
@@ -238,6 +241,8 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     final_shutdown = shutdown + [call.executor.shutdown(wait=False, cancel_futures=True)]
     assert flow.calls.mock_calls == [
         call.dialog(),
+        call.window_icon(),
+        call.application_icon(flow.calls.window_icon.return_value),
         call.getsignal(configure.signal.SIGINT),
         call.signal(configure.signal.SIGINT, ANY),
         call.signal_timer_factory(view),

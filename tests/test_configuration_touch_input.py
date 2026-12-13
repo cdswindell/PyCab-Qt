@@ -60,7 +60,7 @@ app = QApplication([])
 dialog = ConfigurationDialog(touch_mode=True)
 dialog.resize(720,1180)
 dialog.show()
-dialog.tabs.setCurrentIndex(2)
+dialog.tabs.setCurrentIndex(1)
 startup = dialog.fields["startup_mode"]
 startup.setCurrentIndex(startup.findData("target"))
 app.processEvents()
@@ -109,7 +109,7 @@ QTest.mouseMove(target,QPoint(100,10))
 QTest.mouseRelease(target,Qt.MouseButton.LeftButton,pos=QPoint(100,10))
 app.processEvents()
 assert dialog.touch_input is None
-dialog.tabs.setCurrentIndex(1)
+dialog.tabs.setCurrentIndex(0)
 app.processEvents()
 tap(dialog.fields["address"])
 assert dialog.touch_input.kind == "address"
@@ -117,7 +117,7 @@ key("Clear")
 for character in "192.0.2.10": key(character)
 key("Done")
 assert dialog.fields["address"].text() == "192.0.2.10"
-dialog.tabs.setCurrentIndex(4)
+dialog.tabs.setCurrentIndex(2)
 app.processEvents()
 tap(dialog.fields["display_fallback"])
 assert dialog.touch_input.kind == "text"

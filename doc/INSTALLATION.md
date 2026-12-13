@@ -148,31 +148,36 @@ From the working directory, open the configuration GUI:
 The tool loads saved choices from `.pycab-launch.json` in that directory when
 present. Review the tabs in this order:
 
-1. **Installation:** confirm the working directory, installation type, and Python
-   interpreter. The default interpreter is the one running the configuration tool.
-   Use **Browse** if you intentionally need another environment with the required
-   dependencies installed.
-2. **Connection:** choose **PyTrain Client** to connect to an existing PyTrain
-   server, or **PyTrain Server** to connect directly to a Lionel Base 3 and/or LCS
-   SER2. A client can specify the server's IP address; a server can specify the
-   Base 3 IP address. Leave the address blank for discovery. For SER2, enable its
-   connection and choose the serial port and baud rate. The tool generates the
-   appropriate `-client`, `-server`, `-base`, and serial arguments.
-3. **Interface:** select **Cab** or **Layout controls**. For Cab, choose an initial
-   scope: Route, Accessory, Switch, Engine, or Train. Engine/Train can **Remember
-   last selection**, **Open roster**, or **Open a specified ID**. The remembered
-   Engine and Train selections are separate; a specified ID overrides remembering
-   for that launch. An unavailable target opens the roster. Other scopes open
-   their roster. Display dimensions are automatic on the Pi; leave optional width
-   and height blank unless an override is needed. macOS keeps its default window
-   size. Choose Small or Large roster rows and any layout-control options.
-4. **Startup:** select **Install desktop shortcut** if wanted. On Linux, select
-   **Start when I sign in to the Linux desktop** to enable autostart. This tab
-   reports the installed state and whether changes are awaiting installation.
-5. **Advanced:** set optional command echo/debug logging, environment variables,
-   or a custom `buttons.py` file. Normal Qt launches do not need `buttons.py`.
-   GPIO customization can use one. The Linux `DISPLAY` fallback defaults to `:0`
-   and is applied only when neither `DISPLAY` nor `WAYLAND_DISPLAY` is already set.
+1. **Setup:** choose **PyCab** or **PyControls** under Application. Under
+   Connection, choose **PyTrain Client** to connect to an existing PyTrain Server,
+   or **PyTrain Server** to connect directly to Base 3. Leave the IP blank for
+   auto-discovery. Server setup always includes Base 3; optionally enable LCS SER2
+   and choose its serial port and baud rate. Under Startup, choose the desktop
+   shortcut and desktop-login autostart options. Both default to checked on Linux;
+   the status message distinguishes installed autostart from a requested change.
+2. **Options:** only settings for the selected program appear. PyCab offers the
+   initial scope (Accessory, Engine, Route, Switch, or Train), startup behavior,
+   initial Engine/Train ID, and roster row height. Engine and Train remember
+   separate selections; an explicit ID overrides remembering for that launch.
+   An unavailable target opens the roster. PyControls first asks for the number of
+   side-by-side panels, then offers screen checkboxes and an initial-screen
+   choice for each panel. It also offers scaling, tile columns, and Launch Pad addresses. Width and
+   height overrides are available for either program; leave them blank to use
+   automatic sizing. macOS keeps its default window dimensions.
+3. **Advanced:** normally leave **Launch from** on **Automatic**. The tool detects
+   a source checkout from its working directory; an override can select a source
+   checkout or installed package explicitly. The Python interpreter defaults to
+   the interpreter running the tool; use **Browse** only when another environment
+   is intended. **Windowed** remains checked and disabled on macOS and Windows;
+   Linux users can choose windowed operation. This tab also holds command echo,
+   debugging, environment overrides, and optional custom `buttons.py` integration.
+   Normal Qt launches do not need `buttons.py`; GPIO customization can use one.
+   The Linux `DISPLAY` fallback defaults to `:0` and is applied only when neither
+   `DISPLAY` nor `WAYLAND_DISPLAY` is set.
+4. **Configuration preview:** review the application, Client/Server role, IP or
+   auto-discovery selection, working directory, and launcher script path. The
+   working directory is fixed to where you ran the tool; cache, logs, history,
+   and the saved profile stay there. Press **Preview** for the full launch details.
 
 Tap an editable field on a Pi to use its numeric keypad, IP keypad, or text
 keyboard. **Done** applies the entry; **Cancel** leaves the value unchanged.

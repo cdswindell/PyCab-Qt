@@ -8,6 +8,7 @@ import sys
 from threading import Event
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QFont, QTextCharFormat
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,11 +26,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QScroller,
     QTabWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from .app_icon import tools_icon
 from .configuration_input import TouchEntryFilter, TouchInputDialog, validate_entry
+from .panel_configuration import PanelConfiguration
 from ..launch_config import (
     LaunchConfig,
     check_environment,
@@ -70,6 +74,7 @@ class ConfigurationDialog(QDialog):
                 "QComboBox QAbstractItemView::item { min-height: 56px; }"
             )
         self.setWindowTitle("Configure PyCab-Qt")
+        self.setWindowIcon(tools_icon())
         self.working_directory = Path.cwd()
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.pending = None
@@ -89,66 +94,84 @@ class ConfigurationDialog(QDialog):
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
-        installation = self.add_tab("Installation")
-        self.directory_label = QLabel(str(self.working_directory))
-        self.directory_label.setWordWrap(True)
-        self.directory_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        installation.addRow("Working directory", self.directory_label)
-        note = QLabel(
-            "Cache, logs, history, and the saved profile stay in this directory.\n"
-            "To use another directory, close this tool and run it from there."
-        )
-        note.setWordWrap(True)
-        installation.addRow(note)
+        installation = self.add_tab("Setup")
+        application_heading = QLabel("Application")
+        application_heading.setStyleSheet("font-weight: bold;")
+        application_heading.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        application_heading.setIndent(0)
+        installation.addRow(application_heading)
         self.add_choice(
             installation,
-            "installation",
-            "Installation type",
-            [("GitHub source checkout", "source"), ("PyPI package", "package")],
-            "source" if defaults.source_install else "package",
+            "mode",
+            "Program",
+            [("PyCab", "cab"), ("PyControls", "controls")],
+            "controls" if defaults.mode == "controls" else "cab",
         )
-        self.add_text(installation, "interpreter", "Python interpreter", defaults.interpreter, browse=True)
-        installation.addRow(QLabel(f"Running Python {sys.version.split()[0]}; the active interpreter is the default."))
-        connection = self.add_tab("Connection")
+        connection_heading = QLabel("Connection")
+        connection_heading.setStyleSheet("font-weight: bold; margin-top: 12px;")
+        connection_heading.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        connection_heading.setIndent(0)
+        installation.addRow(connection_heading)
+        connection = installation
         self.add_choice(
             connection,
             "connection",
-            "Operating mode",
+            "Run As",
             [("PyTrain Client", "client"), ("PyTrain Server", "base")],
             "base" if defaults.connection == "base" else "client",
         )
-        self.address_label = QLabel()
+        self.address_label = QLabel("PyTrain Server IP")
         self.add_text(connection, "address", self.address_label, defaults.address)
+        if not self.touch_mode:
+            # The shorter Base 3 caption must not shift the shared form column.
+            self.address_label.setMinimumWidth(self.address_label.sizeHint().width())
         self.discovery_note = QLabel()
         self.discovery_note.setWordWrap(True)
-        connection.addRow(self.discovery_note)
-        self.add_check(connection, "use_base", "Connect to Lionel Base 3", defaults.use_base)
+        note_font = self.discovery_note.font()
+        note_font.setItalic(True)
+        self.discovery_note.setFont(note_font)
+        self.discovery_note.setIndent(10)
+        address_field = self.fields["address"]
+        address_row, _role = connection.getWidgetPosition(address_field)
+        connection.removeWidget(address_field)
+        address_group = QVBoxLayout()
+        address_group.setContentsMargins(0, 0, 0, 0)
+        address_group.setSpacing(2)
+        address_group.addWidget(address_field)
+        address_group.addWidget(self.discovery_note)
+        connection.setLayout(address_row, QFormLayout.ItemRole.FieldRole, address_group)
+        connection.setAlignment(self.address_label, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         self.add_check(connection, "ser2", "Connect to LCS SER2", defaults.ser2)
-        self.add_text(connection, "port", "SER2 serial port", defaults.port)
+        self.serial_port_label = QLabel("SER2 serial port")
+        self.serial_baudrate_label = QLabel("SER2 baud rate")
+        self.add_text(connection, "port", self.serial_port_label, defaults.port)
         self.add_choice(
             connection,
             "baudrate",
-            "SER2 baud rate",
+            self.serial_baudrate_label,
             [(str(rate), rate) for rate in (9600, 19200, 38400, 57600, 115200)],
             defaults.baudrate,
         )
-        interface = self.add_tab("Interface")
-        self.add_choice(
-            interface,
-            "mode",
-            "Interface",
-            [("Cab", "cab"), ("Layout controls", "controls")],
-            "controls" if defaults.mode == "controls" else "cab",
-        )
+        interface = self.add_tab("Options")
+        self.options_form = interface
+        try:
+            self.panel_configuration = PanelConfiguration(
+                defaults.panels, defaults.first_screen, touch_mode=self.touch_mode
+            )
+        except ValueError as exc:
+            self.load_warning = f"Could not load the saved panel assignments: {exc}"
+            self.panel_configuration = PanelConfiguration(LaunchConfig().panels, touch_mode=self.touch_mode)
+        self.fields["panels"] = self.panel_configuration
+        interface.addRow(self.panel_configuration)
         self.add_choice(
             interface,
             "initial_scope",
             "Initial scope",
             [
-                ("Route", "route"),
                 ("Accessory", "accessory"),
-                ("Switch", "switch"),
                 ("Engine", "engine"),
+                ("Route", "route"),
+                ("Switch", "switch"),
                 ("Train", "train"),
             ],
             defaults.initial_scope or ("train" if defaults.train else "engine"),
@@ -166,8 +189,8 @@ class ConfigurationDialog(QDialog):
             "An unavailable target opens the roster. Other scopes always open their roster."
         )
         target_note.setWordWrap(True)
+        self.cab_options_note = target_note
         interface.addRow(target_note)
-        self.add_check(interface, "windowed", "Windowed", defaults.windowed)
         self.add_choice(
             interface, "row_height", "Roster row height", [("Small", "small"), ("Large", "large")], defaults.row_height
         )
@@ -175,33 +198,53 @@ class ConfigurationDialog(QDialog):
         self.add_text(interface, "width", "Width override (optional)", defaults.width)
         self.add_text(interface, "height", "Height override (optional)", defaults.height)
         for key, label in (
-            ("panels", "Panels per pane (separate panes with ;)"),
-            ("first_screen", "First controls panel (optional)"),
             ("scale", "Control scale"),
             ("columns", "Tile columns"),
             ("launch_id", "Launch Pad address"),
             ("track_id", "Track address (optional)"),
         ):
-            value = ";".join(defaults.panels) if key == "panels" else getattr(defaults, key)
+            value = getattr(defaults, key)
             self.add_text(interface, key, label, value)
-        integration = self.add_tab("Startup")
-        integration.addRow("Launcher", QLabel(str(paths()["launcher"])))
+        startup_heading = QLabel("Startup")
+        startup_heading.setStyleSheet("font-weight: bold; margin-top: 12px;")
+        startup_heading.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        startup_heading.setIndent(0)
+        installation.addRow(startup_heading)
+        integration = installation
         integration.addRow(QLabel("Use this same script manually or at Linux desktop login."))
         self.desktop = QCheckBox("Install desktop shortcut")
         self.desktop.setChecked(sys.platform.startswith("linux"))
         self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
         self.autostart_installed = paths()["autostart"].is_file()
-        self.autostart.setChecked(sys.platform.startswith("linux") and self.autostart_installed)
+        self.autostart.setChecked(sys.platform.startswith("linux"))
         for widget in (self.desktop, self.autostart):
             widget.setEnabled(sys.platform.startswith("linux"))
             integration.addRow(widget)
         self.autostart_status = QLabel()
         self.autostart_status.setWordWrap(True)
         integration.addRow(self.autostart_status)
-        integration.addRow(QLabel("Press Install launcher to install the script and apply these startup options."))
+        integration.addRow(
+            QLabel("Press <b>Install launcher</b> to install the script and apply these startup options.")
+        )
         self.autostart.toggled.connect(self.update_autostart_status)
         self.update_autostart_status()
         advanced = self.add_tab("Advanced")
+        desktop_window_only = sys.platform == "darwin" or sys.platform.startswith("win")
+        self.add_check(advanced, "windowed", "Windowed", defaults.windowed or desktop_window_only)
+        self.fields["windowed"].setEnabled(not desktop_window_only)
+        self.add_choice(
+            advanced,
+            "installation",
+            "Launch from",
+            [
+                ("Automatic (recommended)", "auto"),
+                ("GitHub source checkout", "source"),
+                ("Installed Python package", "package"),
+            ],
+            defaults.installation,
+        )
+        self.add_text(advanced, "interpreter", "Python interpreter", defaults.interpreter, browse=True)
+        advanced.addRow(QLabel(f"Running Python {sys.version.split()[0]}; the active interpreter is the default."))
         self.add_text(advanced, "custom_buttons", "Custom buttons.py (optional)", defaults.custom_buttons, browse=True)
         advanced.addRow(QLabel("Leave blank for a normal Qt launch. Custom Python is for GPIO or other customization."))
         self.add_check(advanced, "debug", "Debug logging", defaults.debug)
@@ -214,10 +257,16 @@ class ConfigurationDialog(QDialog):
         self.fields["environment"] = environment
         self.enable_touch_entry("environment", environment, "Environment overrides", "multiline")
         advanced.addRow("Environment overrides", environment)
-        self.output = QPlainTextEdit()
+        layout.addWidget(QLabel("Configuration preview"))
+        self.directory_summary = (
+            f"Working directory: {self.working_directory}\n"
+            "Cache, logs, history, and the saved profile stay in this directory.\n"
+            "To use another directory, close this tool and run it from there."
+        )
+        self.output = QTextEdit()
         self.output.setReadOnly(True)
         self.output.setMaximumHeight(120 if self.touch_mode else 180)
-        self.output.setPlainText(self.load_warning or "Preview the settings before saving. Nothing has been changed.")
+        self.update_preview_summary()
         layout.addWidget(self.output)
         actions = QGridLayout() if self.touch_mode else QHBoxLayout()
         for index, title in enumerate(("Preview", "Test launch", "Install launcher", "Remove launcher", "Close")):
@@ -231,8 +280,12 @@ class ConfigurationDialog(QDialog):
         layout.addLayout(actions)
         for key in ("connection", "mode", "initial_scope", "startup_mode"):
             self.fields[key].currentIndexChanged.connect(self.update_options)
-        for key in ("ser2", "use_base"):
-            self.fields[key].toggled.connect(self.update_options)
+        self.fields["ser2"].toggled.connect(self.update_options)
+        for key in ("mode", "connection"):
+            self.fields[key].currentIndexChanged.connect(self.update_preview_summary)
+        self.fields["address"].textChanged.connect(self.update_preview_summary)
+        self.fields["ser2"].toggled.connect(self.update_preview_summary)
+        self.panel_configuration.changed.connect(self.update_preview_summary)
         self.update_options()
         self.timer = QTimer(self)
         self.timer.setInterval(50)
@@ -241,11 +294,74 @@ class ConfigurationDialog(QDialog):
         if self.touch_mode:
             for label in self.findChildren(QLabel):
                 label.setWordWrap(True)
-            self.tabs.setTabText(0, "Install")
-            self.tabs.setTabText(1, "Connect")
             self.resize(geometry.width(), geometry.height())
         else:
             self.resize(min(760, geometry.width()), min(820, geometry.height()))
+
+    def preview_identity(self):
+        application = "PyControls" if self.fields["mode"].currentData() == "controls" else "PyCab"
+        server = self.fields["connection"].currentData() == "base"
+        role = "PyTrain Server" if server else "PyTrain Client"
+        destination = self.fields["address"].text().strip() or "Auto-discover"
+        if server and self.fields["ser2"].isChecked():
+            destination += "; SER2"
+        return f"Application: {application}\nRun as: {role} ({destination})\n{self.directory_summary}"
+
+    def update_preview_summary(self):
+        self.set_preview(
+            self.preview_identity()
+            + f"\nLauncher: {paths(working_directory=self.working_directory)['launcher']}\n"
+            + (self.load_warning or "Press Preview below to review what will be configured. Nothing has been changed.")
+        )
+
+    def set_preview(self, text):
+        """Decorate the directory summary while preserving literal, copyable text."""
+        self.output.setPlainText(text)
+        document = self.output.document()
+        heading_format = QTextCharFormat()
+        heading_format.setFontWeight(QFont.Weight.Bold)
+        section_gap = self.output.fontMetrics().lineSpacing() / 2
+        for label in (
+            "Application:",
+            "Run as:",
+            "Working directory:",
+            "Launch from:",
+            "Python:",
+            "Autostart:",
+            "Launcher:",
+            "Profile:",
+            "Output:",
+        ):
+            heading = document.find(label)
+            if not heading.isNull():
+                heading.mergeCharFormat(heading_format)
+                block_format = heading.blockFormat()
+                block_format.setTopMargin(0 if label == "Application:" else section_gap)
+                heading.mergeBlockFormat(block_format)
+        instruction = document.find("Press Preview below")
+        if not instruction.isNull():
+            preview_word = document.find("Preview", instruction.selectionStart())
+            preview_word.mergeCharFormat(heading_format)
+            block_format = instruction.blockFormat()
+            block_format.setTopMargin(section_gap)
+            instruction.mergeBlockFormat(block_format)
+        script = document.find("#!/bin/sh")
+        if not script.isNull():
+            block_format = script.blockFormat()
+            block_format.setTopMargin(section_gap)
+            script.mergeBlockFormat(block_format)
+        note_format = QTextCharFormat()
+        note_format.setFontItalic(True)
+        note_format.setFontPointSize(max(1.0, self.output.fontInfo().pointSizeF() - 2))
+        for index, line in enumerate(self.directory_summary.splitlines()[1:]):
+            note = document.find(line)
+            if note.isNull():
+                continue
+            note.mergeCharFormat(note_format)
+            block_format = note.blockFormat()
+            block_format.setLeftMargin(10)
+            block_format.setTopMargin(2 if index == 0 else 0)
+            note.mergeBlockFormat(block_format)
 
     def add_tab(self, title):
         scroll = QScrollArea()
@@ -355,18 +471,21 @@ class ConfigurationDialog(QDialog):
 
     def update_options(self):
         server = self.fields["connection"].currentData() == "base"
-        self.address_label.setText("Base 3 IP address (optional)" if server else "PyTrain server IP address (optional)")
-        self.discovery_note.setText(
-            "Leave the address blank to discover the " + ("Base 3." if server else "PyTrain server.")
-        )
-        for key in ("ser2", "use_base"):
-            self.fields[key].setEnabled(server)
-        self.fields["address"].setEnabled(not server or self.fields["use_base"].isChecked())
+        self.address_label.setText("Base 3 IP" if server else "PyTrain Server IP")
+        self.discovery_note.setText("Leave blank to discover the " + ("Base 3." if server else "PyTrain Server."))
+        self.fields["ser2"].setEnabled(server)
+        serial_enabled = server and self.fields["ser2"].isChecked()
         for key in ("port", "baudrate"):
-            self.fields[key].setEnabled(server and self.fields["ser2"].isChecked())
+            self.fields[key].setEnabled(serial_enabled)
+        self.serial_port_label.setEnabled(serial_enabled)
+        self.serial_baudrate_label.setEnabled(serial_enabled)
         controls = self.fields["mode"].currentData() == "controls"
-        for key in ("panels", "first_screen", "scale", "columns", "launch_id", "track_id"):
+        for key in ("panels", "scale", "columns", "launch_id", "track_id"):
+            self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
+        for key in ("initial_scope", "startup_mode", "tmcc_id", "row_height"):
+            self.options_form.setRowVisible(self.fields[key], not controls)
+        self.options_form.setRowVisible(self.cab_options_note, not controls)
         for key in ("initial_scope", "row_height"):
             self.fields[key].setEnabled(not controls)
         engine_scope = not controls and self.fields["initial_scope"].currentData() in {"engine", "train"}
@@ -376,7 +495,9 @@ class ConfigurationDialog(QDialog):
     def configuration(self):
         values = {}
         for key, widget in self.fields.items():
-            if isinstance(widget, QComboBox):
+            if key == "panels":
+                value = widget.assignments(validate=self.fields["mode"].currentData() == "controls")
+            elif isinstance(widget, QComboBox):
                 value = widget.currentData()
             elif isinstance(widget, QCheckBox):
                 value = widget.isChecked()
@@ -400,13 +521,12 @@ class ConfigurationDialog(QDialog):
                     value = int(value) if value else None
                 elif key == "scale":
                     value = float(value)
-                elif key == "panels":
-                    value = tuple(pane.strip() for pane in value.split(";") if pane.strip())
             values[key] = value
+        values["first_screen"] = self.panel_configuration.initial_screen()
+        # The GUI always configures Base 3 for server mode, including older profiles.
+        values["use_base"] = True
         if values["connection"] != "base":
             values["ser2"] = False
-        elif not values["use_base"]:
-            values["address"] = ""
         values["train"] = values["initial_scope"] == "train"
         if (
             values["initial_scope"] not in {"engine", "train"}
@@ -442,12 +562,15 @@ class ConfigurationDialog(QDialog):
                     self.output.setMaximumHeight(240)
                 destinations = paths(working_directory=config.directory)
                 summary = (
-                    f"Working directory: {config.directory}\nPython: {config.interpreter}\n"
+                    f"{self.preview_identity()}\n"
+                    "Launch from: "
+                    f"{'GitHub source checkout' if config.source_install else 'Installed Python package'}\n"
+                    f"Python: {config.interpreter}\n"
                     f"Autostart: {'enabled' if self.autostart.isChecked() else 'disabled'}\n"
                     f"Launcher: {destinations['launcher']}\nProfile: {destinations['config']}\n"
-                    "Output: stdout and stderr\n\n"
+                    "Output: stdout and stderr\n"
                 )
-                self.output.setPlainText(summary + preview(config))
+                self.set_preview(summary + preview(config))
                 return
             self.output.setPlainText("Checking the selected Python environment…")
             worker = check_environment if action == "Install launcher" else test_launch
@@ -518,6 +641,7 @@ def main(args: list[str] | None = None) -> int:
         return command_main(arguments)
     app = QApplication.instance() or QApplication([sys.argv[0]])
     dialog = ConfigurationDialog()
+    app.setWindowIcon(dialog.windowIcon())
 
     def interrupt(_signum, _frame):
         dialog.shutdown()

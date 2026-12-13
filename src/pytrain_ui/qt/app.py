@@ -234,15 +234,20 @@ def _run(
         app.primaryScreen(), width, height, layout=bool(layout_panels), deck=deck, fullscreen=fullscreen
     )
 
-    icon = QIcon()
-    for size in ("small", "large"):
-        artwork = gui_resource(f"images/en-US_pycab_{size}.png")
-        try:
-            pixmap = QPixmap()
-            if pixmap.loadFromData(artwork.read_bytes(), "PNG"):
-                icon.addPixmap(pixmap)
-        except OSError as exc:
-            log.warning("Unable to load PyCab app icon: %s", exc)
+    if standalone_panel:
+        from .app_icon import tools_icon
+
+        icon = tools_icon()
+    else:
+        icon = QIcon()
+        for size in ("small", "large"):
+            artwork = gui_resource(f"images/en-US_pycab_{size}.png")
+            try:
+                pixmap = QPixmap()
+                if pixmap.loadFromData(artwork.read_bytes(), "PNG"):
+                    icon.addPixmap(pixmap)
+            except OSError as exc:
+                log.warning("Unable to load PyCab app icon: %s", exc)
     if not icon.isNull():
         app.setWindowIcon(icon)
 

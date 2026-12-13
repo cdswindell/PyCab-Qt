@@ -13,6 +13,7 @@ import traceback
 from unittest.mock import Mock, patch
 from PySide6.QtCore import QObject, QMetaObject, QTimer, Qt, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
+from pytrain_ui.qt.app_icon import tools_icon
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from pytrain_ui.qt.app import run_standalone
 from tests.ui.native_deck_support import native_window, populate_deck_store, wait_until, when_native_ready
@@ -40,6 +41,9 @@ def create_application(argv):
         try:
             window = native_window(application, 'standalone')
             assert window.objectName() == 'standalonePanelWindow'
+            expected_icon = tools_icon()
+            assert not expected_icon.isNull()
+            assert application.windowIcon().pixmap(64, 64).toImage() == expected_icon.pixmap(64, 64).toImage()
             assert window.width() == width and window.height() == height
             context = QQmlEngine.contextForObject(window)
             assert context.contextProperty('standalonePanel') == panel
