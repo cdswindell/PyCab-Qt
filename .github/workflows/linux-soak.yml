@@ -22,7 +22,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: linux-qt-soak
+  # Diagnostic-only branch: do not block or replace the ongoing acceptance soak.
+  group: linux-qt-roster-cold-diagnostic
   cancel-in-progress: false
 jobs:
   prepare:
