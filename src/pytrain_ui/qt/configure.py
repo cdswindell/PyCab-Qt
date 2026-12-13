@@ -40,11 +40,11 @@ from .configuration_input import TouchEntryFilter, TouchInputDialog, validate_en
 from .configuration_notes import field_with_note, note_label
 from .configuration_processes import running_application
 from .panel_configuration import PanelConfiguration
+from ..launcher_defaults import load_gui_defaults
 from ..launch_config import (
     LaunchConfig,
     check_environment,
     install,
-    load_configuration,
     paths,
     preview,
     remove,
@@ -94,12 +94,11 @@ class ConfigurationDialog(QDialog):
         self.input_filters = []
         self.touch_input = None
         self.action_buttons = []
-        defaults = LaunchConfig()
-        self.load_warning = ""
-        try:
-            defaults = load_configuration(self.working_directory)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            self.load_warning = f"Could not load the saved profile: {exc}"
+        loaded = load_gui_defaults(self.working_directory)
+        defaults = loaded.config
+        self.working_directory = defaults.directory
+        self.defaults_source = loaded.launcher
+        self.load_warning = "\n".join(loaded.warnings)
         self.defaults = defaults
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
@@ -240,10 +239,12 @@ class ConfigurationDialog(QDialog):
         startup_options.setContentsMargins(0, 0, 0, 0)
         startup_options.setSpacing(1)
         self.desktop = QCheckBox("Install desktop shortcut")
-        self.desktop.setChecked(sys.platform.startswith("linux"))
+        self.desktop.setChecked(loaded.desktop if loaded.desktop is not None else sys.platform.startswith("linux"))
         self.autostart = QCheckBox("Start when I sign in to the Linux desktop")
         self.autostart_installed = paths()["autostart"].is_file()
-        self.autostart.setChecked(sys.platform.startswith("linux"))
+        self.autostart.setChecked(
+            loaded.autostart if loaded.autostart is not None else sys.platform.startswith("linux")
+        )
         for widget in (self.desktop, self.autostart):
             widget.setEnabled(sys.platform.startswith("linux"))
             startup_options.addWidget(widget)
@@ -319,7 +320,11 @@ class ConfigurationDialog(QDialog):
         self.directory_summary = (
             f"Working directory: {self.working_directory}\n"
             "Cache, logs, history, and the saved profile stay in this directory.\n"
-            "To use another directory, close this tool and run it from there."
+            + (
+                "The working directory was read from the existing launcher."
+                if self.defaults_source
+                else "To use another directory, close this tool and run it from there."
+            )
         )
         self.output = QTextEdit()
         self.output.setReadOnly(True)
@@ -373,7 +378,8 @@ class ConfigurationDialog(QDialog):
         destination = self.fields["address"].text().strip() or "Auto-discover"
         if server and self.fields["ser2"].isChecked():
             destination += "; SER2"
-        return f"Application: {application}\nRun as: {role} ({destination})\n{self.directory_summary}"
+        source = f"\nDefaults from: {self.defaults_source}" if self.defaults_source else ""
+        return f"Application: {application}\nRun as: {role} ({destination})\n{self.directory_summary}{source}"
 
     def execution_summary(self):
         config = replace(self.defaults, installation="auto", working_directory=str(self.working_directory))
@@ -391,6 +397,8 @@ class ConfigurationDialog(QDialog):
 
     def set_preview(self, text):
         """Decorate the directory summary while preserving literal, copyable text."""
+        if self.load_warning and self.load_warning not in text:
+            text += "\nLauncher notes: " + self.load_warning
         self.output.setPlainText(text)
         document = self.output.document()
         heading_format = QTextCharFormat()
@@ -401,6 +409,7 @@ class ConfigurationDialog(QDialog):
             "Run as:",
             "Working directory:",
             "Execution environment:",
+            "Defaults from:",
             "Python:",
             "Autostart:",
             "Launcher:",

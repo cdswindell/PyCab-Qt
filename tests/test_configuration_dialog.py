@@ -731,3 +731,72 @@ print("DISPLAY_DEFAULTS_OK")
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "DISPLAY_DEFAULTS_OK" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_home_launcher_populates_fields_and_keeps_parse_notes_in_preview(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    # Framework names in the isolated native child retain their API spelling.
+    # noinspection SpellCheckingInspection
+    program = r"""
+from pathlib import Path
+import shlex
+import sys
+from PySide6.QtWidgets import QApplication
+from src.pytrain_ui.launch_config import paths
+from src.pytrain_ui.qt.configure import ConfigurationDialog
+home = Path.home()
+work = Path.cwd() / "saved runtime"
+work.mkdir()
+source = work / "src/pytrain_ui/qt/pycab.py"
+source.parent.mkdir(parents=True)
+source.touch()
+gpio = work / "gpio.py"
+gpio.write_text("pass")
+home.mkdir(parents=True)
+locations = paths(home, work)
+locations["autostart"].parent.mkdir(parents=True)
+locations["autostart"].touch()
+locations["launcher"].write_text(
+    "cd -- " + shlex.quote(str(work)) + " || exit 1\n"
+    + "exec " + shlex.quote(sys.executable)
+    + " -m src.pytrain_ui.qt.pycab -layout -panels routes,power -columns 3"
+    + " -launch-id 52 -width 920 -height 660 -windowed -scale-by 1.5"
+    + " -server 192.0.2.9 -buttons_file gpio.py -echo -debug -unrecognized value\n")
+app = QApplication([])
+dialog = ConfigurationDialog(touch_mode=False)
+assert dialog.working_directory == work
+assert dialog.fields["mode"].currentData() == "controls"
+assert dialog.fields["address"].text() == "192.0.2.9"
+assert dialog.fields["width"].text() == "920" and dialog.fields["height"].text() == "660"
+assert dialog.fields["scale"].text() == "1.5"
+assert dialog.fields["columns"].text() == "3" and dialog.fields["launch_id"].text() == "52"
+assert dialog.fields["custom_buttons"].text() == str(gpio)
+assert dialog.fields["echo"].isChecked() and dialog.fields["debug"].isChecked()
+assert dialog.panel_configuration.assignments() == ("routes,power",)
+assert dialog.autostart.isChecked() and not dialog.desktop.isChecked()
+assert "unrecognized" in dialog.output.toPlainText()
+assert str(locations["launcher"]) in dialog.output.toPlainText()
+dialog.perform("Preview")
+assert "unrecognized" in dialog.output.toPlainText()
+assert "Execution environment: GitHub source checkout" in dialog.output.toPlainText()
+dialog.close()
+print("HOME_LAUNCHER_DEFAULTS_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PYTHONPATH=str(root),
+            QT_QPA_PLATFORM="offscreen",
+            HOME=str(tmp_path / "home"),
+            XDG_CONFIG_HOME=str(tmp_path / "config"),
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "HOME_LAUNCHER_DEFAULTS_OK" in result.stdout

@@ -145,8 +145,14 @@ From the working directory, open the configuration GUI:
 | Python package | `make_pycab` |
 | GitHub checkout | `python cli/make_pycab.py` |
 
-The tool loads saved choices from `.pycab-launch.json` in that directory when
-present. Review the tabs in this order:
+If `~/launch_pycab.bash` exists, the GUI reads its settings without executing it.
+Readable launcher settings take precedence over saved choices, including its
+Python interpreter and working directory. Startup checkboxes reflect the existing
+desktop and autostart entries. Unrecognized or malformed parts appear as notes in
+Preview; the GUI still opens with the settings it can recover. Without a home
+launcher, it loads `.pycab-launch.json` from the current directory when present.
+CLI mode continues to use the current directory and active Python interpreter.
+Review the tabs in this order:
 
 1. **Setup:** choose **PyCab** or **PyControls** under Application. Under
    Connection, choose **PyTrain Client** to connect to an existing PyTrain Server,
@@ -172,9 +178,9 @@ present. Review the tabs in this order:
    to **1**. Values above 1 enlarge controls; values below 1 fit more on the
    display. The tool detects a source checkout from its working directory;
    otherwise it configures an installed Python package. **Execution environment**
-   in Preview shows the detected environment. The Python interpreter defaults to
-   the interpreter running the tool; use **Browse** only when another environment
-   is intended. This tab also holds command echo, debugging, additional environment variables, and optional custom `buttons.py`
+   in Preview shows the detected environment. The Python interpreter comes from
+   the home launcher when readable, or from the interpreter running the tool;
+   use **Browse** when another environment is intended. This tab also holds command echo, debugging, additional environment variables, and optional custom `buttons.py`
    integration. Enable **Echo received commands** before enabling **Debug logging**
    in the GUI.
    Normal Qt launches do not need `buttons.py`; GPIO customization can use one.
@@ -182,8 +188,8 @@ present. Review the tabs in this order:
    `DISPLAY` nor `WAYLAND_DISPLAY` is set.
 4. **Configuration preview:** review the application, Client/Server role, IP or
    auto-discovery selection, working directory, and launcher script path. The
-   working directory is fixed to where you ran the tool; cache, logs, history,
-   and the saved profile stay there. Press **Preview** for the full launch details.
+   working directory comes from the home launcher when readable, or from where
+   you ran the tool otherwise; cache, logs, history, and the saved profile stay there. Press **Preview** for the full launch details.
 
 Tap an editable field on a Pi to use its numeric keypad, IP keypad, or text
 keyboard. **Done** applies the entry; **Cancel** leaves the value unchanged.
