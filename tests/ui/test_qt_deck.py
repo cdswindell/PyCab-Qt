@@ -2433,7 +2433,10 @@ TCP_FEEDBACK_CHILD = (
     + r"""
 import socketserver
 from threading import Event, Thread
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
+from tests.ui.paint_receipts import PaintReceipts
+from tests.ui.native_deck_support import wait_for_native_target
+from pytrain_ui.qt.state_change_bridge import QtStateChangeBridge
 from pytrain.comm.comm_buffer import CommBuffer, CommBufferProxy
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum as Engine
@@ -2443,6 +2446,8 @@ from pytrain_ui.qt.deck import QtDeckPane
 
 real_send = CommandReq.send
 mode = sys.argv[1]
+hold_publication = len(sys.argv) > 2 and sys.argv[2] == "hold-publication"
+duplicate_publication = len(sys.argv) > 2 and sys.argv[2] == "duplicate-publication"
 started, unblock, timed_out, bell_received = (Event() for _ in range(4))
 packets = []
 # Seed a known direction so Reset changes speed, while its direction echo is redundant.
@@ -2469,6 +2474,7 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         sender = None
+        paints = None
         try:
             from PySide6.QtQml import QQmlEngine
             window = next(w for w in app.allWindows() if w.isVisible())
@@ -2483,27 +2489,57 @@ def factory(argv):
             sender = pane.cab.request_sender.__self__
             assert isinstance(sender, QueuedCommandSender), "Every Qt profile must keep transport off the GUI thread"
             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-            QTest.qWait(150)
+            cache = pane.cab.presentation_cache
+            bridge, = app.findChildren(QtStateChangeBridge)
+            def drained():
+                # Observe actual pipeline ownership, never desired model values.
+                loader = cache._loader
+                return (bridge._subscription.pending_count == 0 and not loader._pending
+                        and not loader._dirty and not loader._timer.isActive()
+                        and not pane.cab._state_update_timer.isActive())
+            wait_until(drained)
+            reset, point = wait_for_native_target(window, lambda: visual_named(pane.workspace, "cabResetButton"))
+            bell, bell_point = wait_for_native_target(window, lambda: visual_named(pane.workspace, "actionControl_bell"))
             assert pane.cab.speed == 7
-            reset = visual_named(pane.workspace, "cabResetButton")
-            bell = visual_named(pane.workspace, "actionControl_bell")
+            initial_frame = pane.cab._state_port.frame
+            selected_generation = pane.cab._target_generation
+            live_state = store.get_state(CommandScope.ENGINE, 1)
+            publications = []
+            def capture_published(snapshot):
+                frame = snapshot.frames.get((CommandScope.ENGINE, 1))
+                if frame is not None:
+                    publications.append(frame)
+            cache._loader.ready.connect(capture_published)
+            if hold_publication:
+                # Negative control: transport/cache may complete without selected model delivery.
+                cache.changed.disconnect(pane.cab._apply_cab_cache)
+            paints = PaintReceipts()
+            # Render-thread callbacks perform locked primitive bookkeeping only.
+            window.afterSynchronizing.connect(paints.synchronized, Qt.ConnectionType.DirectConnection)
+            window.frameSwapped.connect(paints.swapped, Qt.ConnectionType.DirectConnection)
+            def paint_committed(generation):
+                window.update()
+                wait_until(lambda: paints.complete(generation), "The committed input must synchronize and paint")
             updates, configurations = [], []
             pane.cab.stateChanged.connect(lambda: updates.append(pane.cab.speed))
             pane.cab.configurationChanged.connect(lambda: configurations.append(True))
             proxy = CommBufferProxy("127.0.0.1", server.server_address[1])
             touch = QTest.createTouchDevice()
-            point = reset.mapToScene(reset.boundingRect().center()).toPoint()
             corner = reset.mapToScene(QPointF(0, 0)).toPoint()
             rectangle = QRect(corner.x(), corner.y(), round(reset.width()), round(reset.height()))
             with patch.object(CommandReq, "send", real_send), patch.object(CommBuffer, "build", return_value=proxy):
                 QTest.touchEvent(window, touch).press(0, point, window).commit()
+                generation = paints.commit()
+                assert reset.property("visualPressed"), "Reset must react when native input returns"
                 assert started.wait(1)
                 assert not timed_out.is_set(), "Reset's socket wait must not block the press handler"
-                QTest.qWait(20)
+                paint_committed(generation)
                 down = window.grabWindow().copy(rectangle)
                 assert reset.property("visualPressed")
                 QTest.touchEvent(window, touch).release(0, point, window).commit()
-                QTest.qWait(30)
+                generation = paints.commit()
+                assert not reset.property("visualPressed"), "Reset must release when native input returns"
+                paint_committed(generation)
                 up = window.grabWindow().copy(rectangle)
                 assert not reset.property("visualPressed")
                 assert not reset.findChild(QObject, "buttonBevel").property("depressed")
@@ -2512,17 +2548,52 @@ def factory(argv):
                 assert visual_named(pane.workspace, "actionControl_bell") is bell, (
                     "Numeric feedback must retain action delegates"
                 )
-                bell_point = bell.mapToScene(bell.boundingRect().center()).toPoint()
                 QTest.touchEvent(window, touch).press(0, bell_point, window).commit()
                 QTest.touchEvent(window, touch).release(0, bell_point, window).commit()
                 assert not bell_received.is_set(), "Bell must preserve normal command order behind Reset"
                 unblock.set()
-                for _ in range(100):
-                    QTest.qWait(10)
-                    if bell_received.is_set():
-                        break
-                assert bell_received.is_set()
-                QTest.qWait(100)
+                # Preserve the original one-second transport receipt watchdog.
+                def transport_receipt(predicate, message):
+                    deadline = monotonic() + 1
+                    while not predicate() and monotonic() < deadline:
+                        QTest.qWait(10)
+                    assert predicate(), message
+                transport_receipt(bell_received.is_set, "Bell must reach TCP after Reset")
+                transport_done, transport_errors = Event(), []
+                class DeliveryFence:
+                    def send(self):
+                        pass
+                def transport_complete(error):
+                    transport_errors.append(error)
+                    transport_done.set()
+                sender.submit(DeliveryFence(), on_complete=transport_complete)
+                transport_receipt(transport_done.is_set, "All preceding TCP acknowledgments must complete")
+                assert transport_errors == [None]
+                def feedback_published():
+                    frame = cache.get(CommandScope.ENGINE, 1)
+                    return (frame is not initial_frame and frame.live is live_state
+                            and frame.state.speed == 0 and any(receipt is frame for receipt in publications)
+                            and drained())
+                wait_until(feedback_published, "Automatic Reset snapshot publication must finish")
+                if duplicate_publication:
+                    # This control recaptures only after genuine automatic feedback.
+                    # Ordinary profiles never force feedback refresh/application.
+                    selected_before = pane.cab._state_port.frame
+                    cache_before = cache.get(CommandScope.ENGINE, 1)
+                    cache.refresh()
+                    wait_until(lambda: cache.get(CommandScope.ENGINE, 1) is not cache_before and drained())
+                    latest = cache.get(CommandScope.ENGINE, 1)
+                    assert selected_before is pane.cab._state_port.frame
+                    assert selected_before is not latest and selected_before == latest
+                    print("TCP_EQUAL_RECAPTURE retained earlier equal published frame", flush=True)
+                print("TCP_RESET_PUBLICATION", mode, "pane_speed", pane.cab.speed, flush=True)
+                assert pane.cab._target_generation == selected_generation
+                assert pane.cab.scope == "ENGINE" and pane.cab.tmccId == 1
+                selected_frame = pane.cab._state_port.frame
+                assert any(receipt is selected_frame and receipt is not initial_frame
+                           and receipt.live is live_state and receipt.state.speed == 0
+                           for receipt in publications), (
+                    "Published Reset feedback must reach the selected cab")
                 assert len(packets) >= 6, "The real Reset dependencies and Bell must all reach TCP"
                 assert pane.cab.speed == 0 and "FORWARD" in pane.cab.direction
                 assert updates == [0], (
@@ -2530,11 +2601,15 @@ def factory(argv):
                     updates,
                 )
                 assert configurations == [], "Reset must not rebuild the engine's configuration and action models"
+                print("TCP_RESET_PRESENTATION_OK", mode, flush=True)
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
             unblock.set()
+            if paints is not None:
+                window.afterSynchronizing.disconnect(paints.synchronized)
+                window.frameSwapped.disconnect(paints.swapped)
             if sender is not None:
                 sender.close()
             app.quit()
@@ -2554,6 +2629,24 @@ def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mo
     result = run_native_program(TCP_FEEDBACK_CHILD, arguments=(mode,), timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
+    assert "TCP_RESET_PRESENTATION_OK" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation():
+    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=("deck", "hold-publication"), timeout=20)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "TCP_RESET_PUBLICATION deck pane_speed 7" in result.stdout
+    assert "Published Reset feedback must reach the selected cab" in result.stderr
+    assert "TCP_RESET_PRESENTATION_OK" not in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_equal_snapshot_recapture_accepts_the_earlier_selected_publication():
+    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=("single", "duplicate-publication"), timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TCP_EQUAL_RECAPTURE retained earlier equal published frame" in result.stdout
+    assert "TCP_RESET_PRESENTATION_OK single" in result.stdout
 
 
 @pytest.mark.qt_gui
