@@ -1,9 +1,5 @@
 """Diagnostic-only instrumentation; never merge as a layout repair."""
 
-from tests.ui.native_deck_support import run_native_program
-from tests.ui.test_qt_roster_badges import BADGE_CHILD
-
-
 # Embedded framework identifiers retain their public API spelling.
 # noinspection SpellCheckingInspection
 _GEOMETRY_PROBE = r"""
@@ -52,9 +48,9 @@ _GEOMETRY_PROBE = r"""
 """
 
 
-def run_layout_diagnostic():
-    """Run the unchanged scenario prefix with bound-preserving geometry probes."""
-    source = BADGE_CHILD.replace(
+def instrument_layout_source(source: str) -> str:
+    """Add failure-preserving probes without changing normal scenario outcomes."""
+    source = source.replace(
         "                assert top.x() >= 1", _GEOMETRY_PROBE + "\n                assert top.x() >= 1"
     )
     source = source.replace(
@@ -74,14 +70,4 @@ def run_layout_diagnostic():
         "                diagnostic_frames[0] += 1\n"
         "            window.frameSwapped.connect(diagnostic_painted)",
     )
-    source = source.replace(
-        '                                inside(edit,row)\n                                if scope=="ROUTE":',
-        "                                inside(edit,row)\n"
-        '                                if profile=="pi" and scope=="SWITCH" and size=="small" and row_index==6:\n'
-        '                                    print("ROW6_PREFIX_COMPLETE", flush=True)\n'
-        "                                    return\n"
-        '                                if scope=="ROUTE":',
-    )
-    # Keep CPython's documented environment key exact for the failing hash seed.
-    # noinspection SpellCheckingInspection
-    return run_native_program(source, environment={"PYTHONHASHSEED": "12102"}, timeout=180)
+    return source.replace("if row_index == 6 or bad:", "if bad:")

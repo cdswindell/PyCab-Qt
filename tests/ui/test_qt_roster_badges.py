@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from tests.ui.roster_layout_diagnostic import instrument_layout_source
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
 
 
@@ -298,6 +299,10 @@ def app_factory(argv):
 """
     + FILTER_CHILD[FILTER_CHILD.index('with (\n    patch("PySide6.QtGui.QGuiApplication"') :]
 )
+
+
+# Diagnostic-only branch: preserve the full scenario, hash seed, and sampled bounds.
+BADGE_CHILD = instrument_layout_source(BADGE_CHILD)
 
 
 @pytest.mark.qt_gui
