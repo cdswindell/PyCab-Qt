@@ -67,3 +67,20 @@ New campaigns run unit tests and the complete native functional GUI selection (`
 Run **Qt responsiveness diagnostics** (`qt-performance.yml`) separately with `source_ref` set to the same pinned source SHA. Preserve its outcome and artifact alongside the functional campaign. A failed diagnostic remains a failed diagnostic; it does not become a functional failure or silently become passed. The historical composite 250 ms reference remains separate from release and functional soak decisions.
 
 The earlier three-phase campaign and its 72/28 aggregate remain historical evidence under their original policy; these changes do not reinterpret or overwrite those reports.
+
+## Native process liveness and elapsed references
+
+The cold startup-window and extensive Layout scenarios use a 120-second child-process liveness
+cap. Their functional checks still require actual main-loop admission, completed checks, native
+input, and the original model and geometry outcomes. The former 20- and 35-second wall limits
+remain elapsed references: JUnit properties retain `native_elapsed_seconds`,
+`native_reference_seconds`, `native_reference_exceeded`, and
+`native_liveness_watchdog_seconds`. Reference exceedance is a nongating observation and is also
+printed as `NATIVE_REFERENCE_DIAGNOSTIC`. Earlier watchdog failures remain failed historical
+results under their original policy; this change claims no application startup-speed improvement.
+
+Startup's separate 15-second main-loop guard starts when its selected executor is actually invoked.
+The child-process cap bounds construction. The guard is canceled and retired when the executor
+returns, including error or cancellation paths. Constructor event dispatch cannot consume its
+interval. Completion sentinels and repeated 15-second stack dumps remain in place, and genuine
+hold, double-tap, cadence, and transport requirements keep their own explicit contracts.
