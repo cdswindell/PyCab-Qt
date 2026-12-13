@@ -125,6 +125,7 @@ jobs:
           python -m pip check
       - name: Run units and functional GUI; performance is a separate diagnostic
         env:
+          PYTEST_ADDOPTS: "-o junit_logging=all -o junit_log_passing_tests=true"
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
           ITERATION: ${{ matrix.iteration }}
