@@ -237,7 +237,7 @@ def wait_for_native_target(window, resolve_item, *, timeout=3):
 
 
 def wait_for_native_layout(window, resolve_items, *, timeout=3):
-    """Reacquire positive layout items and observe their geometry over two frames.
+    """Reacquire positive layout items and observe local and scene geometry over two frames.
 
     Bounds, gaps, and expected dimensions belong to the caller's assertions. A
     stable bad layout is returned for inspection rather than waited into passing.
@@ -273,9 +273,23 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
                     for item in items
                 )
             if ready:
-                geometry = tuple(
-                    (getCppPointer(item)[0], item.x(), item.y(), item.width(), item.height()) for item in items
-                )
+                geometry = []
+                for item in items:
+                    scene = item.mapRectToScene(item.boundingRect())
+                    geometry.append(
+                        (
+                            getCppPointer(item)[0],
+                            item.x(),
+                            item.y(),
+                            item.width(),
+                            item.height(),
+                            scene.x(),
+                            scene.y(),
+                            scene.width(),
+                            scene.height(),
+                        )
+                    )
+                geometry = tuple(geometry)
                 detail = {"geometry": geometry, "frames": frames[0]}
                 if frames[0] > 0 and frames[0] != sampled_frame:
                     sampled_frame = frames[0]
