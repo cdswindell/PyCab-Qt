@@ -80,6 +80,7 @@ RosterPanel {
         else return false
         return true
     }
+    property bool cabMenuEnabled: true
     property bool deckLayout: false
     readonly property string deckObjectPrefix: (controller && controller.scope === "SWITCH" ? "deckSwitchRoster" : "deckRouteRoster")
     readonly property bool hasSearch: directTmccId > 0 || searchField.text.trim().length > 0
@@ -755,6 +756,7 @@ RosterPanel {
             }
             RosterSearchTitle {
                 id: rosterTitle
+                menuEnabled: root.cabMenuEnabled
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.leftMargin: root.deckLayout ? Math.max(0, deckToolsKey.width + pageAllStop.width + rosterHeader.spacing - headerActions.width) : 0
@@ -889,7 +891,7 @@ RosterPanel {
             clip: true
             spacing: 6
             model: rosterModel
-            ScrollBar.vertical: ListScrollBar { id: rosterScrollBar; hideWhenNotNeeded: root.deckLayout; gutterGap: root.deckLayout ? 2 : 6 }
+            ScrollBar.vertical: ListScrollBar { id: rosterScrollBar; objectName: "operationsRosterScrollBar"; hideWhenNotNeeded: true; gutterGap: root.deckLayout ? 2 : 6 }
 
             delegate: Rectangle {
                 id: row

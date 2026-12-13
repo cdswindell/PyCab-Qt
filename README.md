@@ -50,7 +50,7 @@ options, `-deck` for two cabs, `-client` for discovery, `-server IP` for a speci
 PyTrain server, or `-base [IP]` for direct Base3 operation. `pycab` remains Tk.
 
 `pyroutes-qt` opens the existing Qt Routes roster and Route Builder in its own
-window; `lcs-qt` opens the Qt LCS module configuration and My Modules interface.
+window; `pylcs-qt` opens the Qt LCS module configuration and My Modules interface.
 These commands retain the PyTrain Tk commands `pyroutes`, `lcs`, and `pylcs`.
 Both Qt utilities accept the same connection, logging, and serial options as the
 Cab, including `-client`, `-server IP`, `-base [IP]`, `-ser2`, `-port`,

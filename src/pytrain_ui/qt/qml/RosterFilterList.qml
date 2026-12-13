@@ -11,6 +11,8 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
 
     ScrollBar.horizontal: ListScrollBar {
+        objectName: "rosterFilterScrollBar"
+        hideWhenNotNeeded: true
         width: root.width
         height: 10
     }

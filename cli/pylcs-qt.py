@@ -14,7 +14,7 @@ if __name__ == "__main__":
     if __package__ is None:
         # Module startup makes the checkout root importable without patching sys.path.
         # Invoke this source launcher from the repository root.
-        os.execv(sys.executable, [sys.executable, "-m", "cli.lcs-qt", *sys.argv[1:]])
+        os.execv(sys.executable, [sys.executable, "-m", "cli.pylcs-qt", *sys.argv[1:]])
 
     from src.pytrain_ui.qt.lcs import main
 

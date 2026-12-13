@@ -6,6 +6,7 @@ ColumnLayout {
     id: root
     required property string title
     property string identity: ""
+    property alias menuEnabled: menuTitle.menuEnabled
     property bool compact: false
     property bool deckLayout: false
     property bool hasSearch: false

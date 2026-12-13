@@ -49,9 +49,42 @@ def create_application(argv):
             if panel == 'routes':
                 view = evaluate(window, 'routesView')
                 assert view.objectName() == 'standaloneRoutesView'
+                title = view.findChild(QObject, 'cabMenuTitleLabel')
+                assert title is not None and title.property('text') == 'Routes'
+                assert view.property('cabMenuEnabled') is False
+                assert not title.parentItem().parentItem().isEnabled()
                 controller = context.contextProperty('routeOpsController')
                 wait_until(lambda: len(controller.rows) > 0)
                 assert any(row['tmccId'] == 12 for row in controller.rows)
+                roster = window.findChild(QObject, 'operationsRoster')
+                scroll_bar = roster.findChild(QObject, 'operationsRosterScrollBar')
+                tabs = window.findChild(QObject, 'routeFilterTabs')
+                tab_bar = tabs.findChild(QObject, 'rosterFilterScrollBar')
+                assert roster is not None and scroll_bar is not None
+                assert tabs is not None and tab_bar is not None
+                overflows = roster.property('contentHeight') > roster.height()
+                wait_until(lambda: scroll_bar.isVisible() == overflows)
+                if overflows:
+                    evaluate(window, 'routesView.inputRoster.positionViewAtEnd()')
+                    wait_until(lambda: roster.property('atYEnd'))
+                    assert roster.property('contentY') > 0
+                else:
+                    assert scroll_bar.property('gutterWidth') == 0
+                # Test both fitting and overflowing tabs independently of UI scaling.
+                window.setWidth(1200)
+                wait_until(lambda: tabs.property('contentWidth') <= tabs.width()
+                           and not tab_bar.isVisible())
+                assert not tab_bar.isVisible(), 'Fitting Route tabs must hide their scrollbar'
+                # Narrowing the actual host must reveal the tab bar below the tabs.
+                window.setWidth(400)
+                wait_until(lambda: tabs.property('contentWidth') > tabs.width()
+                           and tab_bar.isVisible()
+                           and tab_bar.y() >= tabs.property('tabHeight'))
+                assert tabs.height() >= tabs.property('tabHeight') + tab_bar.height()
+                window.setWidth(1200)
+                wait_until(lambda: tabs.property('contentWidth') <= tabs.width()
+                           and not tab_bar.isVisible())
+                window.setWidth(width)
                 evaluate(window, 'routesView.openAddRoute()')
                 field = window.findChild(QObject, 'routeNameField')
                 assert field is not None

@@ -62,6 +62,7 @@ ApplicationWindow {
             sourceComponent: Component {
                 OpsView {
                     objectName: "standaloneRoutesView"
+                    cabMenuEnabled: false
                     controller: routeOpsController
                     lcsController: lcsConfigController
                     onRouteCloseRequested: host.requestExit(function() { routeLoader.item.cancelTransientPanels() })

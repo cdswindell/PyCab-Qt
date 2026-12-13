@@ -47,7 +47,7 @@ class StandalonePanelCli(CliBase):
             raise ValueError("The standalone panel must be routes or lcs")
         self._panel = panel
         parser = self.command_parser()
-        parser.prog = "pyroutes-qt" if panel == "routes" else "lcs-qt"
+        parser.prog = "pyroutes-qt" if panel == "routes" else "pylcs-qt"
         super().__init__(arg_parser=parser, cmd_line=cmd_line, do_fire=do_fire)
         if (self._args.ser2 or self._args.base is not None) and (self._args.client or self._args.server):
             raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
@@ -73,5 +73,5 @@ def main_for_panel(panel: str, args: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        command = "pyroutes-qt" if panel == "routes" else "lcs-qt"
+        command = "pyroutes-qt" if panel == "routes" else "pylcs-qt"
         raise SystemExit(f"{command}: error: {exc}\n") from exc

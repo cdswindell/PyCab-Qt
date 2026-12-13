@@ -52,7 +52,7 @@ The package installs these commands from `pyproject.toml`:
 | `pycab-qt` | The cab |
 | `pycontrols` | Layout control panels |
 | `pyroutes-qt` | Routes roster and Route Builder |
-| `lcs-qt` | LCS configuration and My Modules |
+| `pylcs-qt` | LCS configuration and My Modules |
 | `make_pycab` | Launcher configuration; accepts terminal options too |
 
 For example, connect to a discovered PyTrain server:
@@ -66,7 +66,7 @@ Run the other interfaces similarly:
 ```sh
 pycontrols -client
 pyroutes-qt -client
-lcs-qt -client
+pylcs-qt -client
 ```
 
 Activate this environment again in a new terminal before using these command
@@ -109,7 +109,7 @@ Run the source launchers from the checkout root:
 python cli/pycab-qt.py -client
 python cli/pycontrols.py -client
 python cli/pyroutes-qt.py -client
-python cli/lcs-qt.py -client
+python cli/pylcs-qt.py -client
 python cli/make_pycab.py
 ```
 

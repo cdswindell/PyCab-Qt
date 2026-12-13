@@ -116,7 +116,7 @@ def test_standalone_console_scripts_preserve_legacy_command_ownership():
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
     scripts = project["project"]["scripts"]
     assert scripts["pyroutes-qt"] == "pytrain_ui.qt.routes:main"
-    assert scripts["lcs-qt"] == "pytrain_ui.qt.lcs:main"
+    assert scripts["pylcs-qt"] == "pytrain_ui.qt.lcs:main"
     assert "pyroutes" not in scripts and "lcs" not in scripts and "pylcs" not in scripts
 
 
@@ -132,7 +132,7 @@ def test_serial_runtime_uses_the_utility_connection_options(panel):
     )
 
 
-@pytest.mark.parametrize("command", ["pyroutes-qt", "lcs-qt"])
+@pytest.mark.parametrize("command", ["pyroutes-qt", "pylcs-qt"])
 @pytest.mark.parametrize("source", [False, True])
 def test_standalone_restart_registration_retains_original_application(command, source, monkeypatch):
     invocation = (

@@ -64,7 +64,7 @@ The installed entry points are declared in [`pyproject.toml`](../../pyproject.to
 | `pycab-qt` | Enters [`qt/pycab.py`](../../src/pytrain_ui/qt/pycab.py) for the cab. |
 | `pycontrols` | Enters [`qt/pycontrols.py`](../../src/pytrain_ui/qt/pycontrols.py) for layout controls. |
 | `pyroutes-qt` | Enters [`qt/routes.py`](../../src/pytrain_ui/qt/routes.py) for the Routes roster and Route Builder. |
-| `lcs-qt` | Enters [`qt/lcs.py`](../../src/pytrain_ui/qt/lcs.py) for LCS configuration and My Modules. |
+| `pylcs-qt` | Enters [`qt/lcs.py`](../../src/pytrain_ui/qt/lcs.py) for LCS configuration and My Modules. |
 | `make_pycab` | Enters [`qt/configure.py`](../../src/pytrain_ui/qt/configure.py) for GUI or command-line launcher setup. |
 
 GitHub installations use the corresponding Python files in [`cli/`](../../cli)
