@@ -2129,17 +2129,47 @@ def factory(argv):
 ALL_STOP_POPUP_CHILD = (
     DECK_SETUP
     + r"""
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import shutil
+import pytrain_ui.qt.app as qt_app
+from tests.ui.paint_receipts import PaintReceipts
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
+
+# Only the controlled child copies QML and delays the existing capture callback.
+# The ordinary scenario loads production QML and remains fully automatic.
+delayed_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-help-capture"
+if delayed_capture:
+    qml_directory = TemporaryDirectory(prefix="pycab-help-capture-")
+    diagnostic_qml = Path(qml_directory.name) / "qml"
+    shutil.copytree(Path(qt_app.__file__).parent / "qml", diagnostic_qml)
+    scope_path = diagnostic_qml / "PanePopupScope.qml"
+    qml = scope_path.read_text().replace("    property bool engaged: false",
+        "    property bool engaged: false\n    property bool diagnosticHoldHelpCapture: true")
+    qml = qml.replace("    function captureGeometry() {",
+        "    function captureGeometry() {\n"
+        "        if (diagnosticHoldHelpCapture && popup && popup.objectName === 'deckControlsHelp') return")
+    scope_path.write_text(qml)
 
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
+        paints = None
         try:
             from PySide6.QtQml import QQmlEngine
             window = next(w for w in app.allWindows() if w.isVisible())
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
+            paints = PaintReceipts()
+            # Direct render callbacks perform primitive locked bookkeeping only.
+            window.afterSynchronizing.connect(paints.synchronized, Qt.ConnectionType.DirectConnection)
+            window.frameSwapped.connect(paints.swapped, Qt.ConnectionType.DirectConnection)
+            def committed_paint():
+                generation = paints.commit()
+                window.update()
+                wait_until(lambda: paints.complete(generation), "Help scope geometry must synchronize and paint")
             touch = QTest.createTouchDevice()
             sent = []
             with patch.object(CommandReq, "send", lambda request, **_kwargs: sent.append(request)):
@@ -2251,15 +2281,37 @@ def factory(argv):
                         item for item in pane.workspace.findChildren(QObject, "allStopButton") if item.isVisible()
                     )
                     point = stop.mapToScene(stop.boundingRect().center()).toPoint()
-                    deck.showControls()
-                    QTest.qWait(60)
                     help_panel = window.findChild(QObject, "deckControlsHelp")
+                    help_scope = next(item for item in help_panel.findChildren(QObject)
+                                      if item.metaObject().className().startswith("PanePopupScope"))
+                    if delayed_capture:
+                        help_scope.setProperty("diagnosticHoldHelpCapture", True)
+                    deck.showControls()
+                    def help_ready():
+                        return help_panel.property("opened") and help_scope.property("geometryActive")
+                    if delayed_capture:
+                        wait_until(lambda: help_panel.property("opened") and help_scope.property("engaged"))
+                        committed_paint()
+                        assert not help_ready(), "Opened alone must not acknowledge deferred scope capture"
+                        content = help_panel.property("contentItem")
+                        initial_top = content.mapToScene(QPointF(0, -help_panel.property("topPadding"))).y()
+                        control_stops = [next(item for item in other.workspace.findChildren(QObject, "allStopButton")
+                                              if item.isVisible()) for other in (deck.left, deck.right)]
+                        bottoms = [existing.mapToScene(QPointF(0, existing.height())).y()
+                                   for existing in control_stops]
+                        assert any(initial_top < bottom + 8 for bottom in bottoms), (
+                            "The control must expose the unscoped overlap before capture")
+                        print("HELP_OPENED_BEFORE_CAPTURE", target, flush=True)
+                        help_scope.setProperty("diagnosticHoldHelpCapture", False)
+                    wait_until(help_ready, "Help must finish its existing deferred geometry capture")
+                    committed_paint()
                     content = help_panel.property("contentItem")
                     top = content.mapToScene(QPointF(0, -help_panel.property("topPadding"))).y()
                     for other in (deck.left, deck.right):
                         existing = next(item for item in other.workspace.findChildren(QObject, "allStopButton")
                                         if item.isVisible())
                         assert top >= existing.mapToScene(QPointF(0, existing.height())).y() + 8
+                    print("HELP_SCOPE_READY", target, flush=True)
                     before = len(sent)
                     QTest.mouseClick(window, Qt.LeftButton, pos=point)
                     wait_until(lambda: len(sent) == before + 1)
@@ -2270,12 +2322,28 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
+            if paints is not None:
+                window.afterSynchronizing.disconnect(paints.synchronized)
+                window.frameSwapped.disconnect(paints.swapped)
             app.quit()
     QTimer.singleShot(250, checks)
     return app
 """
-    + DECK_RUN
+    + DECK_RUN.replace(
+        'with patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
+        'with (patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml) if delayed_capture else nullcontext()), '
+        'patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
+    )
 )
+
+
+@pytest.mark.qt_gui
+def test_help_popup_observes_deferred_scope_capture_before_asserting_all_stop_gap():
+    result = run_native_program(ALL_STOP_POPUP_CHILD, arguments=("delayed-help-capture",), timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for target in ("left", "right"):
+        assert f"HELP_OPENED_BEFORE_CAPTURE {target}" in result.stdout
+        assert f"HELP_SCOPE_READY {target}" in result.stdout
 
 
 # Scope keys navigate on the first release on every profile, retaining keypad gestures.
