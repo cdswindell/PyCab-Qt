@@ -38,6 +38,8 @@ from pytrain_ui.qt import QtCabGui
 from tests.ui.native_deck_support import when_native_ready
 
 phase("qt-imports-complete")
+from tests.ui.startup_load_profile import instrument_startup_load
+instrument_startup_load()
 store = ComponentStateStore.build()
 for scope, address in (
     (CommandScope.ENGINE, 37),

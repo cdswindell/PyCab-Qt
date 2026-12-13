@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 gdb
       - run: python -m pip install -r tests/requirements.txt
       - run: python scripts/build_nogpio.py
       - name: Install GUI wheel and selected Qt version
@@ -82,6 +82,7 @@ jobs:
           QT_QUICK_BACKEND: software
           QV4_FORCE_INTERPRETER: ${{ inputs.qml_interpreter && '1' || '' }}
           QV4_GC_TIMELIMIT: ${{ inputs.qml_gc_nonincremental && '0' || '' }}
+          PYCAB_STARTUP_LOAD_DIAGNOSTICS: ${{ runner.temp }}/startup-load-diagnostic
           GUI_FILTER: ${{ inputs.gui_filter }}
         run: pytest -o addopts= -m qt_smoke -n 4 --dist=loadfile -vv -x --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
       - name: Full native Qt scenarios
@@ -96,3 +97,13 @@ jobs:
         run: |
           marker="qt_gui and not qt_performance"
           pytest -o addopts= -m "$marker" -n 4 --dist=loadfile -vv --tb=short -o faulthandler_timeout=120 -k "$GUI_FILTER"
+      - name: Finish bounded post-test diagnostic evidence collection
+        if: always()
+        run: python tests/ui/startup_load_profile.py --drain "${{ runner.temp }}/startup-load-diagnostic"
+      - name: Preserve synchronous startup diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-load-diagnostic-${{ matrix.python }}
+          path: ${{ runner.temp }}/startup-load-diagnostic
+          if-no-files-found: ignore
