@@ -1,8 +1,12 @@
 """Exercise the real single-pane and widescreen Qt layout host at Pi resolution."""
 
+import ast
+from collections.abc import Callable
 import os
 import subprocess
 import sys
+from typing import Any
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -186,9 +190,14 @@ def app_factory(argv):
                 # is not a required positive target when only its header is tested.
                 def current_items():
                     items = [window.contentItem(), pane]
-                    for target in targets:
-                        current = named(target, pane) if isinstance(target, str) else target()
-                        items.extend(current if isinstance(current, (list, tuple)) else [current])
+                    try:
+                        for target in targets:
+                            current = named(target, pane) if isinstance(target, str) else target()
+                            items.extend(current if isinstance(current, (list, tuple)) else [current])
+                    except StopIteration:
+                        # A required delegate may still be incubating; never accept
+                        # the remaining subset as a completed geometry receipt.
+                        return None
                     return items
                 wait_for_native_layout(window, current_items, timeout=2)
 
@@ -1128,3 +1137,51 @@ def test_native_watchdog_keeps_partial_phase_and_stack_output(monkeypatch):
     assert "watchdog expired after 20s" in message
     assert "last phase" in message
     assert "native stack" in message
+
+
+def geometry_boundary(namespace: dict[str, Any]) -> Callable[..., None]:
+    definition = next(
+        node
+        for node in ast.walk(ast.parse(LAYOUT_CHILD))
+        if isinstance(node, ast.FunctionDef) and node.name == "settle_geometry"
+    )
+    # Exercise the exact child helper, replacing only the graphics boundary.
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<geometry sequence>", "exec"), namespace)
+    return namespace["settle_geometry"]
+
+
+def test_geometry_boundary_retries_an_absent_required_delegate_without_accepting_the_subset():
+    owner, pane, target = object(), object(), object()
+    window = Mock()
+    window.contentItem.return_value = owner
+    named = Mock(side_effect=[StopIteration, target])
+    calls = []
+
+    def wait(actual_window, resolve, *, timeout):
+        calls.append("wait")
+        assert actual_window is window and timeout == 2
+        assert resolve() is None
+        calls.append("required absent")
+        assert resolve() == [owner, pane, target]
+        calls.append("required present")
+
+    boundary = geometry_boundary({"window": window, "pane": pane, "named": named, "wait_for_native_layout": wait})
+    boundary("required")
+    assert named.call_args_list == [call("required", pane), call("required", pane)]
+    assert calls == ["wait", "required absent", "required present"]
+
+
+def test_geometry_boundary_preserves_unrelated_context_errors():
+    error = AttributeError("retired context")
+    window = Mock()
+
+    def wait(_window, resolve, *, timeout):
+        assert timeout == 2
+        resolve()
+
+    boundary = geometry_boundary(
+        {"window": window, "pane": object(), "named": Mock(side_effect=error), "wait_for_native_layout": wait}
+    )
+    with pytest.raises(AttributeError) as caught:
+        boundary("required")
+    assert caught.value is error
