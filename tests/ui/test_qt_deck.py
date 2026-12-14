@@ -1124,6 +1124,80 @@ def factory(argv):
 ADMIN_SCROLL_CHILD = (
     DECK_SETUP
     + r"""
+from threading import Event
+from PySide6.QtCore import QThread, Slot
+from pytrain_ui.qt import admin_controller as admin_module
+from pytrain_ui.qt import network_monitor as network_module
+
+# Control external inputs, retaining the real queued producer/application paths.
+ADMIN_READING = ("PyTrain Server fixture", "Admin fixture layout", True, False)
+ADMIN_UPDATE = "Controlled PyCab update information\nPublished fixture status\nCurrent release\nLocal device\nReady"
+ADMIN_NETWORK = network_module.NetworkReading(address="192.0.2.10")
+admin_publications, network_publications = {}, {}
+admin_update_gates = {}
+original_status_apply = admin_module.AdminController._apply_status
+original_update_apply = admin_module.AdminController._apply_update_status
+original_network_apply = network_module.NetworkMonitor._apply
+
+
+@Slot(object)
+def apply_admin_status(owner, reading):
+    assert QThread.currentThread() is owner.thread(), "Admin results must apply on the GUI owner thread"
+    original_status_apply(owner, reading)
+    if not owner._closed and owner._reading == reading:
+        admin_publications.setdefault(id(owner), {})["status"] = reading
+
+
+@Slot(object, object)
+def apply_admin_update(owner, result, error):
+    assert QThread.currentThread() is owner.thread(), "Admin results must apply on the GUI owner thread"
+    original_update_apply(owner, result, error)
+    if not owner._closed and error is None and owner.updateStatus == result:
+        admin_publications.setdefault(id(owner), {})["update"] = result
+
+
+@Slot(int, object)
+def apply_admin_network(owner, generation, reading):
+    assert QThread.currentThread() is owner.thread(), "Admin results must apply on the GUI owner thread"
+    original_network_apply(owner, generation, reading)
+    if (not owner._closed.is_set() and owner._owners and generation == owner._generation
+            and owner.reading == reading.as_map()):
+        network_publications[id(owner)] = (generation, reading.as_map())
+
+
+def held_admin_update(gate, owner_key, work):
+    # This worker closure holds only detached work, an Event and a scalar owner key.
+    assert gate.wait(10), f"Admin {owner_key} initial panel layout did not release its update result"
+    return work()
+
+
+def release_admin_updates():
+    for gate in tuple(admin_update_gates.values()):
+        gate.set()
+
+
+class ObservedAdminController(admin_module.AdminController):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        gate, owner_key, check = Event(), id(self), self._update_check
+        admin_update_gates[owner_key] = gate
+        self._update_check = lambda: held_admin_update(gate, owner_key, check)
+
+    @Slot(object)
+    def _apply_status(self, reading):
+        apply_admin_status(self, reading)
+
+    @Slot(object, object)
+    def _apply_update_status(self, result, error):
+        apply_admin_update(self, result, error)
+
+
+class ObservedNetworkMonitor(network_module.NetworkMonitor):
+    @Slot(int, object)
+    def _apply(self, generation, reading):
+        apply_admin_network(self, generation, reading)
+
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -1143,21 +1217,83 @@ def factory(argv):
                     return None
                 names = {"panel": "managePyTrainPanel", "scroll": "managePyTrainScroll",
                          "hint": "managePyTrainScrollHint", "bar": "managePyTrainScrollBar",
-                         "close": "managePyTrainCloseButton"}
+                         "close": "managePyTrainCloseButton", "body": "managePyTrainBody",
+                         "update": "managePyCabUpdateStatus", "version": "managePyTrainVersion",
+                         "network": "networkCard"}
                 graph = {key: workspace.findChild(QObject, name) for key, name in names.items()}
                 if any(item is None for item in graph.values()) or graph["panel"].property("admin") is not controller:
                     return None
                 graph["flick"] = graph["scroll"].property("contentItem")
                 return graph if graph["flick"] is not None else None
 
+            def admin_map(value):
+                if not isinstance(value, dict):
+                    value = value.toVariant()
+                assert isinstance(value, dict), "Admin network binding must expose an actual map"
+                return value
+
+            def current_admin_publication(pane, workspace, controller):
+                graph = admin_graph(pane, workspace, controller)
+                if graph is None:
+                    return None
+                published = admin_publications.get(id(controller), {})
+                network = controller.network
+                current_network = network_publications.get(id(network))
+                if (published.get("status") != ADMIN_READING or published.get("update") != ADMIN_UPDATE
+                        or current_network != (network._generation, ADMIN_NETWORK.as_map())):
+                    return None
+                # The shared network has its own notify path; panel.revision is NOT its generation.
+                if (graph["panel"].property("revision") <= 0
+                        or graph["version"].property("text") != controller.versionSummary
+                        or graph["update"].property("text") != ADMIN_UPDATE
+                        or admin_map(graph["network"].property("reading")) != ADMIN_NETWORK.as_map()):
+                    return None
+                return graph
+
+            def publish_after_admin_layout(pane, workspace, controller):
+                gate = admin_update_gates[id(controller)]
+                assert not gate.is_set(), "Each Admin producer result is released once after its own initial layout"
+                observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                initial = admin_graph(pane, workspace, controller)
+                assert initial is not None
+                previous_revision = initial["panel"].property("revision")
+                initial_extent = (initial["body"].property("implicitHeight"),
+                                  initial["flick"].property("contentHeight"))
+                assert "update" not in admin_publications.get(id(controller), {})
+                gate.set()
+                wait_until(lambda: current_admin_publication(pane, workspace, controller) is not None,
+                           "Current Admin producer results must reach their originating panel bindings")
+                observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                current = current_admin_publication(pane, workspace, controller)
+                assert current is not None and current["panel"].property("revision") > previous_revision
+                published_extent = (current["body"].property("implicitHeight"),
+                                    current["flick"].property("contentHeight"))
+                assert published_extent[0] > initial_extent[0], (
+                    "The controlled multi-line status must change real body size")
+                assert published_extent[1] > initial_extent[1], "The real scroll extent must reflect that publication"
+                print("ADMIN_UPDATE_TRANSITION", id(controller), initial_extent, published_extent, flush=True)
+
+            def admin_extent(pane, workspace, controller):
+                graph = current_admin_publication(pane, workspace, controller)
+                assert graph is not None, "Current Admin producer data must be bound before measuring its extent"
+                scroll, flick = graph["scroll"], graph["flick"]
+                flick_range = flick.property("contentHeight") - flick.height()
+                hint_range = scroll.property("contentHeight") - scroll.property("availableHeight")
+                assert abs(flick_range - hint_range) <= .5, "Admin scroll and hint ranges must describe the same view"
+                return (graph["panel"].property("revision"), graph["body"].property("implicitHeight"),
+                        flick.property("contentHeight"), flick.height(), flick.property("originY"),
+                        scroll.property("contentHeight"), scroll.property("availableHeight"),
+                        network_publications[id(controller.network)][0])
+
             def admin_layout_items(pane, workspace, controller):
                 graph = admin_graph(pane, workspace, controller)
                 if graph is None:
                     return None
-                return [workspace, *[graph[key] for key in ("panel", "scroll", "flick", "close")],
+                return [workspace, *[graph[key] for key in ("panel", "scroll", "flick", "close", "body")],
                         *[graph[key] for key in ("hint", "bar") if graph[key].isVisible()]]
 
             def position_admin(pane, workspace, controller, flick, value):
+                extent = admin_extent(pane, workspace, controller)
                 before, changed, issued = flick.property("contentY"), [], [False]
                 def observed():
                     if issued[0]:
@@ -1171,6 +1307,8 @@ def factory(argv):
                     observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
                     graph = admin_graph(pane, workspace, controller)
                     assert graph is not None and graph["flick"] is flick
+                    assert admin_extent(pane, workspace, controller) == extent, (
+                        "Admin content changed after the one scroll action; do not retarget a stale extent")
                 except BaseException as primary:
                     try:
                         assert flick.contentYChanged.disconnect(observed) is not False
@@ -1212,7 +1350,7 @@ def factory(argv):
                 workspace = pane.workspace
                 controller = pane.controllers["managePyTrainController"]
                 workspace.setProperty("manageVisible", True)
-                observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                publish_after_admin_layout(pane, workspace, controller)
                 graph = admin_graph(pane, workspace, controller)
                 assert graph is not None
                 scroll, flick = graph["scroll"], graph["flick"]
@@ -1328,6 +1466,7 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
+            release_admin_updates()
             app.quit()
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
@@ -1335,7 +1474,20 @@ def factory(argv):
     return app
 
 """
-    + DECK_RUN
+    + r"""
+with patch.object(admin_module, "check_gui_update", return_value=ADMIN_UPDATE), \
+     patch.object(admin_module, "installed_flatpak_tag", return_value=None), \
+     patch.object(admin_module.AdminController, "_read_status", return_value=ADMIN_READING), \
+     patch.object(admin_module, "AdminController", ObservedAdminController), \
+     patch.object(network_module, "read_network", return_value=ADMIN_NETWORK), \
+     patch.object(network_module, "NetworkMonitor", ObservedNetworkMonitor):
+    try:
+"""
+    + "\n".join("        " + line for line in DECK_RUN.splitlines())
+    + r"""
+    finally:
+        release_admin_updates()
+"""
 )
 
 
