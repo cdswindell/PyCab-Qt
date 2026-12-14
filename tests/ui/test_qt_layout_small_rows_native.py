@@ -10,9 +10,12 @@ import pytest
 
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
-@pytest.mark.parametrize("row_size,show_tabs", [("small", True), ("small", False), ("large", True)])
+@pytest.mark.parametrize(
+    "row_size,show_tabs,scale",
+    [("small", True, 1.0), ("small", False, 1.0), ("small", False, 0.5), ("large", True, 1.0)],
+)
 def test_landscape_controls_row_size_keeps_live_tiles_and_halt_usable(
-    tmp_path: Path, row_size: str, show_tabs: bool
+    tmp_path: Path, row_size: str, show_tabs: bool, scale: float
 ) -> None:
     root = Path(__file__).resolve().parents[2]
     # The isolated native program uses the framework's literal API names.
@@ -35,18 +38,19 @@ from pytrain_ui.qt.app import run_layout
 from tests.ui.native_deck_support import native_window, visual_named, when_native_ready, wait_for_native_layout
 store = ComponentStateStore.build()
 base = store.get_state(CommandScope.BASE, 0)
-for address in range(1, 7):
+for address in range(1, 13):
     state = store.get_state(CommandScope.ACC, address)
     state.initialize(CommandScope.ACC, address)
     state.update(Bpc2Req(address, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
     state.comp_data.road_name = f"Snow Plow Power District {address}"
     state.comp_data.road_number = f"{address:05}"
-unnamed = store.get_state(CommandScope.ACC, 7)
-unnamed.initialize(CommandScope.ACC, 7)
-unnamed.update(Bpc2Req(7, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
+unnamed = store.get_state(CommandScope.ACC, 13)
+unnamed.initialize(CommandScope.ACC, 13)
+unnamed.update(Bpc2Req(13, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
 failures = []
 row_size = sys.argv[1]
 show_tabs = sys.argv[2] == "True"
+scale = float(sys.argv[3])
 
 def app_factory(argv):
     application = QGuiApplication(argv)
@@ -62,7 +66,7 @@ def app_factory(argv):
                 second = visual_named(pane, "layoutTile:ACC:2")
                 return [pane, grid, stop, first, second] if first is not None and second is not None else None
             wait_for_native_layout(window, required_items)
-            assert grid.property("count") == 6
+            assert grid.property("count") == 12
             assert pane.property("smallRows") == (row_size == "small")
             assert stop.isVisible() and stop.isEnabled()
             assert stop.width() >= 64 and stop.height() >= 64
@@ -71,7 +75,20 @@ def app_factory(argv):
             first = visual_named(pane, "layoutTile:ACC:1")
             if row_size == "small":
                 assert grid.height() >= 200, "Compact headers must leave room for at least two rows"
-                assert grid.property("cellHeight") <= 120
+                assert grid.property("cellHeight") <= 52
+                if not show_tabs:
+                    def current_last_row():
+                        last = visual_named(pane, "layoutTile:ACC:12")
+                        return [grid, last] if last is not None else None
+                    grid, last = wait_for_native_layout(window, current_last_row)
+                    assert grid.property("columns") == 2
+                    assert grid.height() >= 6 * grid.property("cellHeight"), "Six rows must fit at scale 1"
+                    assert last.mapToItem(grid, QPointF(last.width(), last.height())).y() <= grid.height()
+                badge = visual_named(first, "layoutTileBadge:ACC:1")
+                number = visual_named(badge, "layoutTileNumber:ACC:1")
+                assert number.property("text") == "1"
+                assert badge.childItems() == [number]
+                assert number.y() >= 0 and number.y() + number.height() <= badge.height() + 1
                 second = visual_named(pane, "layoutTile:ACC:2")
                 assert second.mapToItem(grid, QPointF(0, second.height())).y() <= grid.height(), (
                     "Two complete rows must fit without scrolling")
@@ -103,7 +120,7 @@ def app_factory(argv):
                 point = show_unnamed.mapToScene(show_unnamed.boundingRect().center())
                 QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
                 wait_for_native_layout(window, lambda: [grid, options_content])
-                assert grid.property("count") == 7
+                assert grid.property("count") == 13
                 point = picker.mapToScene(picker.boundingRect().center())
                 QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
                 def current_option():
@@ -132,7 +149,7 @@ def app_factory(argv):
                 QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
                 assert not options.property("visible")
                 assert grid.isEnabled() and grid.opacity() == 1
-                assert grid.property("count") == 7 and grid.property("columns") == 2
+                assert grid.property("count") == 13 and grid.property("columns") == 2
                 entry = visual_named(pane, "layoutOptionsButton") if show_tabs else options_tab
                 point = entry.mapToScene(entry.boundingRect().center())
                 QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
@@ -144,7 +161,7 @@ def app_factory(argv):
                 assert visual_named(pane, "layoutOptionsButton").isVisible() != show_tabs
                 options_tab.closeOptions()
             else:
-                assert grid.property("cellHeight") > 120
+                assert grid.property("cellHeight") >= 106
             print("LAYOUT_ROW_SIZE_OK")
         except Exception as error:
             traceback.print_exc()
@@ -170,11 +187,12 @@ with (
     patch.object(CommandReq, "send"), patch.object(PdiReq, "send"),
 ):
     code = run_layout([("power", "switches", "routes")], width=800, height=480,
-                      full_screen=False, columns=1, row_height=row_size, show_tabs=show_tabs)
+                      full_screen=False, columns=1 if show_tabs else 2, row_height=row_size,
+                      show_tabs=show_tabs, scale_by=scale)
 assert code == 0 and not failures, failures
 """
     result = subprocess.run(
-        [sys.executable, "-c", program, row_size, str(show_tabs)],
+        [sys.executable, "-c", program, row_size, str(show_tabs), str(scale)],
         cwd=tmp_path,
         env=dict(
             os.environ,

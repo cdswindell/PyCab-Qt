@@ -44,17 +44,13 @@ ColumnLayout {
     FontMetrics { id: baseNameMetrics; font.pixelSize: 22 * root.sizeScale }
     FontMetrics { id: nameMetrics; font.pixelSize: root.roadNameSize }
     FontMetrics { id: badgeNumberMetrics; font.pixelSize: 38 * root.sizeScale; font.bold: true }
-    FontMetrics { id: badgeScopeMetrics; font.pixelSize: 18 * root.sizeScale }
-    readonly property var badgeStates: panel === "routes" ? ["Aligned", "Unset", "Unknown"]
-        : panel === "switches" ? ["Thru", "Out", "Unknown"] : ["On", "Off", "Unknown"]
-    readonly property real badgeWidth: Math.max(80 * sizeScale,
-        Math.max(...badgeStates.map(text => badgeScopeMetrics.advanceWidth(text))) + 12 * sizeScale,
+    readonly property real badgeWidth: Math.max(48 * sizeScale,
         controller.rows.length ? Math.max(...controller.rows.map(row => badgeNumberMetrics.advanceWidth(String(row.tmccId)))) + 16 * sizeScale : 0)
     FontMetrics { id: stateMetrics; font.pixelSize: root.stateLabelSize }
     readonly property bool thumbnails: ["accessories", "operating"].includes(panel)
         && controller.rows.some(row => !!row.imageSource)
     readonly property real measuredNameWidth: controller.rows.length
-        ? Math.max(...controller.rows.map(row => baseNameMetrics.advanceWidth((row.name || "Unnamed").slice(0,32) + " #9999")))
+        ? Math.max(...controller.rows.map(row => baseNameMetrics.advanceWidth((row.name || "Unnamed").slice(0,31) + " #9999")))
         : baseNameMetrics.advanceWidth("North Passenger Terminal to Yard #9999")
     readonly property real minimumTileWidth: measuredNameWidth / 2 + badgeWidth + 20 * sizeScale + 9
     // Calculate capacity and text metrics with a possible gutter, avoiding overflow feedback loops.
@@ -62,14 +58,12 @@ ColumnLayout {
         Math.max(1, Math.floor((width - 14) / (minimumTileWidth + 6))))
     readonly property int columnCount: Math.min(controller.tileView.preferredColumns, maximumColumns)
     readonly property real nominalTileWidth: (width - 14) / columnCount - 6
-    readonly property bool stackedThumbnails: thumbnails && columnCount > 1
+    readonly property bool stackedThumbnails: thumbnails && columnCount > 1 && !smallRows
     readonly property real readability: Math.max(0, Math.min(1, (nominalTileWidth / sizeScale - 340) / 280))
-    readonly property int roadNameSize: Math.round((smallRows ? 28 : 22 + 16.5 * readability) * sizeScale)
+    readonly property int roadNameSize: Math.round((smallRows ? 24 : 22 + 16.5 * readability) * sizeScale)
     readonly property int stateLabelSize: Math.round((18 + 6 * readability) * sizeScale)
-    readonly property real nameTextHeight: 2 * Math.ceil(nameMetrics.height) + 2 * sizeScale
-    readonly property real stateTextHeight: Math.ceil(stateMetrics.height)
-    readonly property real badgeContentHeight: Math.ceil(badgeScopeMetrics.height)
-        + Math.ceil(badgeNumberMetrics.height) + stateTextHeight + 18 * sizeScale
+    readonly property real nameTextHeight: (smallRows ? 1 : 2) * Math.ceil(nameMetrics.height) + 2 * sizeScale
+    readonly property real badgeContentHeight: Math.ceil(badgeNumberMetrics.height) + (smallRows ? 4 : 12) * sizeScale
     Item {
         id: summaryMeasurements
         visible: false
@@ -86,8 +80,10 @@ ColumnLayout {
     }
     readonly property real summaryTextHeight: Math.max(0,
         ...Array.from(summaryMeasurements.children).map(item => item.implicitHeight))
-    readonly property real tileCellHeight: Math.ceil(Math.max(106 * sizeScale,
-        Math.max(nameTextHeight + (stackedThumbnails ? 56 * sizeScale : 0), badgeContentHeight) + 26 * sizeScale)
+    readonly property real tileCellHeight: Math.ceil(Math.max(
+        smallRows ? 44 + 6 * sizeScale : 106 * sizeScale,
+        Math.max(nameTextHeight + (stackedThumbnails ? 56 * sizeScale : 0), badgeContentHeight)
+            + (smallRows ? 8 : 26) * sizeScale)
         + (summaryTextHeight > 0 ? summaryTextHeight + 6 * sizeScale : 0))
     readonly property bool contentOverflows: Math.ceil(rows.length / columnCount) * tileCellHeight
         - 6 * sizeScale > list.height + 0.5
@@ -228,7 +224,7 @@ ColumnLayout {
             }
             onPressedChanged: if (!pressed) releaseHold()
             Component.onDestruction: releaseHold()
-            topPadding: 10 * root.sizeScale
+            topPadding: (root.smallRows ? 4 : 10) * root.sizeScale
             bottomPadding: topPadding
             leftPadding: topPadding
             rightPadding: topPadding
@@ -258,28 +254,13 @@ ColumnLayout {
                     radius: 6
                     color: tile.modelData.state === 1 ? "#116947" : tile.modelData.state === 0 ? "#79511c" : "#142631"
                     border.color: "#91a7b5"
-                    Column {
-                        anchors.top: parent.top
-                        anchors.topMargin: 6 * root.sizeScale
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: tile.modelData.scope === "SWITCH" ? "SW" : tile.modelData.scope === "ROUTE" ? "RTE" : tile.modelData.scope === "TRAIN" ? "TRN" : "ACC"; color: "#c0d2e0"; font.pixelSize: 18 * root.sizeScale }
-                        Text { objectName: "layoutTileNumber:" + tile.modelData.key; anchors.horizontalCenter: parent.horizontalCenter; text: tile.modelData.tmccId; color: "#ffffff"; font.pixelSize: 38 * root.sizeScale; font.bold: true }
-                    }
                     Text {
-                        objectName: "layoutTileStatus:" + tile.modelData.key
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 6 * root.sizeScale
-                        height: root.stateTextHeight
-                        visible: tile.modelData.showState !== false
-                        text: tile.stateText
-                        color: "#d4e3ee"
-                        font.pixelSize: root.stateLabelSize
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPixelSize: Math.round(18 * root.sizeScale)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                        objectName: "layoutTileNumber:" + tile.modelData.key
+                        anchors.centerIn: parent
+                        text: tile.modelData.tmccId
+                        color: "#ffffff"
+                        font.pixelSize: 38 * root.sizeScale
+                        font.bold: true
                     }
                 }
                 Image {
@@ -307,8 +288,8 @@ ColumnLayout {
                     text: root.controller.objectLabel(tile.modelData.name, String(tile.modelData.roadNumber || ""))
                     color: "white"
                     font.pixelSize: root.roadNameSize
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
+                    wrapMode: root.smallRows ? Text.NoWrap : Text.Wrap
+                    maximumLineCount: root.smallRows ? 1 : 2
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
                 }

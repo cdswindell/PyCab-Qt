@@ -44,7 +44,9 @@ For short landscape displays such as an 800 × 480 Pi, use small rows:
 pycontrols -client -row-height small
 ```
 
-Small rows reduce tile text, badges, and spacing, and use a shorter layout header,
+With two columns and filter tabs hidden, Small rows target six rows (12 entries)
+on an 800 × 480 display at interface scale 1.0. Names use one line and the ID badge
+contains only the TMCC ID. Small rows reduce tile text, badges, and spacing, and use a shorter layout header,
 sort controls, and filters so more entries fit on screen. All Stop stays visible.
 Use `-row-height large` for the original larger presentation. If omitted, direct
 PyControls launches keep the original presentation. In **make_pycab → Options**,
@@ -87,7 +89,7 @@ to use the saved local choice. The chosen preference is still limited by availab
 space and can be changed at runtime.
 
 The maximum is calculated from panel width, font measurements, road names up to
-32 characters plus ` #9999`, ID badges, thumbnails, and padding. Small panels
+31 characters plus ` #9999`, ID badges, thumbnails, and padding. Small panels
 offer at most two columns; wider panels can offer up to four. Resizing temporarily
 reduces the displayed count when necessary and restores the preferred count when
 space returns. Fewer columns enlarge road names up to approximately 75% over the
@@ -95,8 +97,8 @@ base size, enlarge status text, and provide two-line names in taller tiles. The
 scrollbar and its gutter appear only when the tiles overflow. State feedback
 updates tiles in place, retaining the active tile and scroll position. Show
 Unnamed appears only on Track Power, Switches, and Accessories. Operating
-Accessories always shows the Columns selector. ID badges use larger numbers and
-widen to fit four-digit IDs. Launch Pad status messages use a 60-pixel base font
+Accessories always shows the Columns selector. ID badges show only the TMCC ID and widen to fit four-digit IDs. Tile and badge
+colors show the current state; the state remains available to accessibility tools. Launch Pad status messages use a 60-pixel base font
 and wrap within a reserved status area.
 
 The roster retains larger touch targets and separated sort and filter rows. Its

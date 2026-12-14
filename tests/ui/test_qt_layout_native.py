@@ -358,16 +358,14 @@ def app_factory(argv):
             assert first_name.property("text") == "North Passenger Terminal to Yard #9999", first_name.property("text")
             assert first_name.property("truncated") is False
             badge = named("layoutTileBadge:ACC:1", pane)
-            assert badge.width() >= 80
-            state_label = named("layoutTileStatus:ACC:1", badge)
+            assert badge.width() >= 48
             number_label = named("layoutTileNumber:ACC:1", badge)
-            assert state_label.property("text") == "On"
-            assert state_label.parentItem() is badge
-            assert (
-                state_label.mapToItem(badge, QPointF(0, 0)).y()
-                >= number_label.mapToItem(badge, QPointF(0, number_label.height())).y() + 5
-            )
-            assert state_label.y() + state_label.height() <= badge.height() - 5
+            badge_text = [item for item in descendants(badge) if item.property("text") is not None]
+            assert badge_text == [number_label], "PyControls badges must contain only the TMCC ID"
+            assert number_label.property("text") == "1"
+            assert abs(number_label.x() + number_label.width()/2 - badge.width()/2) <= 1
+            assert abs(number_label.y() + number_label.height()/2 - badge.height()/2) <= 1
+            assert evaluate("String(color)", badge) == "#116947"
             for other_pane in panes:
                 assert other_pane.property("controller").tileView.preferredColumns == 1
             controller.selectPanel("routes")
@@ -375,10 +373,10 @@ def app_factory(argv):
             assert named("layoutFilterUnset", pane).property("text") == "Unset"
             store.get_state(CommandScope.SWITCH, 2).update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
             for _attempt in range(50):
-                if named("layoutTileStatus:ROUTE:2", pane).property("text") == "Unset":
+                if named("layoutTile:ROUTE:2", pane).property("stateText") == "Unset":
                     break
                 pump_events(20)
-            assert named("layoutTileStatus:ROUTE:2", pane).property("text") == "Unset", (
+            assert named("layoutTile:ROUTE:2", pane).property("stateText") == "Unset", (
                 store.get_state(CommandScope.SWITCH, 2).is_out,
                 store.get_state(CommandScope.ROUTE, 2).is_aligned,
                 controller.rows,
@@ -460,7 +458,8 @@ def app_factory(argv):
                 wait_until(lambda: evaluate("modelData.state", active_tile) == next_state)
                 assert named("layoutTile:ACC:15", pane) is active_tile
                 assert evaluate("modelData.state", active_tile) == next_state
-                assert named("layoutTileStatus:ACC:15", active_tile).property("text") == ("On" if next_state else "Off")
+                assert active_tile.property("stateText") == ("On" if next_state else "Off")
+                assert evaluate("String(color)", active_tile) == ("#264c40" if next_state else "#51442f")
                 assert abs(grid.property("contentY") - scroll_y) <= 1
                 assert abs(active_tile.mapToScene(QPointF(0, 0)).y() - tile_y) <= 1
                 store.get_state(CommandScope.ACC, 3).update(
@@ -526,7 +525,7 @@ def app_factory(argv):
                     assert columns == grid.property("columns") == 1
                 summary = named("layoutTileSummary:irda:50", pane)
                 sensor_tile = summary.parentItem().parentItem()
-                assert not named("layoutTileStatus:irda:50", pane).isVisible()
+                assert not any(item.objectName() == "layoutTileStatus:irda:50" for item in descendants(pane))
                 expected = next(row["stateSummary"] for row in controller.accessories.rows if row["key"] == "irda:50")
                 assert summary.property("text") == expected
                 assert summary.isVisible() and not summary.property("truncated")
@@ -691,7 +690,7 @@ def app_factory(argv):
             assert not named("layoutShowUnnamed", pane).isVisible()
             assert named("layoutColumnPicker", pane).isVisible()
             close_options()
-            assert named("layoutTileBadge:configured:loader", pane).width() >= 80
+            assert named("layoutTileBadge:configured:loader", pane).width() >= 48
             window.setWidth(720 * len(panes))
             settle_geometry(
                 "layoutTileGrid", "layoutOptionsTab", "layoutPanelChooser",
@@ -701,7 +700,7 @@ def app_factory(argv):
             choose_columns(2)
             road_name = named("layoutRoadName:configured:loader", pane)
             assert thumbnail.mapToScene(QPointF(0, thumbnail.height())).y() <= road_name.mapToScene(QPointF(0, 0)).y()
-            assert not named("layoutTileStatus:configured:loader", pane).isVisible()
+            assert not any(item.objectName() == "layoutTileStatus:configured:loader" for item in descendants(pane))
             assert thumbnail.isVisible()
             assert thumbnail.width() == 64 and thumbnail.height() == 50
             assert thumbnail.property("source").toString()
@@ -958,15 +957,12 @@ def app_factory(argv):
                         panel in ["power", "switches", "accessories"]
                     )
                     close_options()
-                    for state_label in [
-                        item
-                        for item in descendants(pane)
-                        if item.isVisible() and item.objectName().startswith("layoutTileStatus:")
-                    ]:
-                        badge = state_label.parentItem()
-                        assert badge.objectName().startswith("layoutTileBadge:")
-                        assert state_label.property("truncated") is False
-                        assert state_label.y() + state_label.height() <= badge.height() - 5
+                    for badge in [item for item in descendants(pane)
+                                  if item.isVisible() and item.objectName().startswith("layoutTileBadge:")]:
+                        texts = [item for item in descendants(badge) if item.property("text") is not None]
+                        assert len(texts) == 1
+                        assert texts[0].objectName().startswith("layoutTileNumber:")
+                        assert texts[0].height() <= badge.height()
                 if panel in ("operating", "admin"):
                     assert header.property("contentItem").property("truncated") is False
                 if panel == "admin":
