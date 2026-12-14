@@ -93,8 +93,11 @@ password entry may show no characters while you type.
 **SSH** lets you use the Pi's Terminal from another computer. It is useful for
 installation and updates, but it does **not** display the Pi's desktop.
 
-**Raspberry Pi Imager** is where you can choose the Pi's computer name, user
-name and password, Wi-Fi connection, and SSH access before its first startup.
+**Raspberry Pi Imager** is the program you use on your Mac or Windows PC to
+download **Raspberry Pi OS** and install it onto the Pi's memory card. You then
+insert that card into the Pi, which uses it to start the operating system.
+Imager also lets you choose the Pi's computer name, user name and password,
+Wi-Fi connection, and SSH access before its first startup.
 See [the Imager appendix](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager)
 for the download link and instructions.
 
@@ -428,7 +431,9 @@ separate GPIO UART. [Debian's serial-access group guidance](https://wiki.debian.
 
 ## Appendix A: prepare a new Pi with Raspberry Pi Imager
 
-**Raspberry Pi Imager** prepares the Pi's memory card on your Mac or Windows PC.
+**Raspberry Pi Imager** downloads **Raspberry Pi OS** and installs it onto the
+Pi's memory card using your Mac or Windows PC. The Pi starts its operating
+system from that card. Imager also sets up the Pi's name, login, and network.
 Use this appendix for a new Pi; if yours already starts with a working desktop,
 touchscreen, and network connection, return to [Prepare the Pi](#prepare-the-pi).
 
@@ -517,7 +522,7 @@ for trying the installation on your particular display and Pi.
 - **Client / Server:** the touchscreen using a shared connection / the PyTrain device connected to the railroad.
 - **GPIO:** the Pi's general-purpose input/output pins, used by custom hardware integrations.
 - **Hostname:** the Pi's computer name on your network, such as `railroad-pi`.
-- **Imager:** Raspberry Pi's program for preparing a memory card with an operating system and initial settings.
+- **Imager:** Raspberry Pi's program for downloading and installing the Pi's operating system onto its memory card, and choosing its initial settings.
 - **IP address:** a network address such as `192.168.1.20`.
 - **Launcher:** a small file that starts a program with your chosen settings.
 - **PyPI:** the download service for released Python packages.
