@@ -51,6 +51,7 @@ ColumnLayout {
     AccessoryDeviceControls {
         id: deviceControls
         infoReadOnly: true
+        scrollableInfo: true
         visible: root.device
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -180,6 +181,7 @@ ColumnLayout {
     StateInfoView {
         id: information
         readOnly: true
+        allowScrolling: true
         visible: !root.device && root.page === 2
         Layout.fillWidth: true
         Layout.fillHeight: true

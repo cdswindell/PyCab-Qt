@@ -593,6 +593,44 @@ def app_factory(argv):
             assert len(packets) == 1 and packets[0].motor == 2 and packets[0].speed == 60
             assert controller.motorView(key)["motors"] == [{"level": 60, "on": True}] * 2
             assert not synchronize.isEnabled()
+            boards = named("layoutMotorBoards", pane)
+            assert synchronize.mapToItem(boards, QPointF(0, synchronize.height())).y() <= 0
+            motor_options = named("layoutMotorOptionsTab", pane)
+            assert motor_options.isVisible()
+            click(motor_options)
+            wait_until(lambda: motor_options.property("optionsOpen"))
+            assert not boards.isEnabled() and boards.opacity() < 1
+            assert named("layoutAllStop", pane).isEnabled()
+            settings = motor_options.findChild(QObject, "layoutOptionsPanel").property("contentItem")
+            for hidden_setting in ("layoutShowTabs", "layoutShowUnnamed", "layoutColumnPicker"):
+                assert not next(item for item in descendants(settings) if item.objectName() == hidden_setting).isVisible()
+            increase_scale = named("layoutScaleIncrease", settings)
+            assert increase_scale.width() >= 48 and increase_scale.height() >= 48
+            click(increase_scale)
+            wait_until(lambda: controller.tileView.scale == 1.1)
+            click(named("layoutScaleDecrease", settings))
+            wait_until(lambda: controller.tileView.scale == 1.0)
+            click(next(item for item in descendants(settings) if item.objectName() == "layoutOptionsCloseButton"))
+            wait_until(lambda: boards.isEnabled())
+            # Real pointer release must send speed, channel selection, and power On.
+            controller.accessories.setAmc2Output(key, True, 1, 0)
+            wait_until(lambda: not controller.motorView(key)["motors"][0]["on"])
+            slider = named("layoutMotorSlider1", pane)
+            settle_geometry(motor_geometry)
+            previous_commands = len(sent)
+            point = slider.mapToScene(QPointF(slider.width() / 2, 0)).toPoint()
+            QTest.mousePress(window, Qt.LeftButton, pos=point)
+            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+            wait_until(lambda: controller.motorView(key)["motors"][0] == {"level": 100, "on": True})
+            requests = sent[previous_commands:]
+            assert len(requests) == 3
+            assert isinstance(requests[0], Amc2Req) and requests[0].speed == 100
+            assert requests[1].command.name == "NUMERIC" and requests[1].data == 1
+            assert requests[2].command.name == "AUX1_OPT_ONE"
+            assert named("layoutMotorOn1", pane).property("selected")
+            assert not named("layoutMotorOff1", pane).property("selected")
+            assert synchronize.isEnabled()
+            controller.accessories.setAmc2Output(key, True, 1, 60)
             off = named("layoutMotorOff1", pane)
             assert off.height() >= 144
             power_icon = named("layoutMotorPowerIcon", off)
@@ -886,6 +924,15 @@ def app_factory(argv):
                 if str(item.property("text") or "").startswith("Road Number\n") and item.isVisible()
             )
             assert not number_button.isEnabled()
+            details = named("stateInfoDetails", pane)
+            assert details.property("interactive"), "Short PyControls Info pages must scroll rather than shrink fields"
+            assert details.property("contentHeight") > details.height()
+            evaluate("contentY = contentHeight - height", details)
+            wait_until(lambda: details.property("contentY") > 0)
+            board_information = named("lcsBoardInformation", pane)
+            bottom = board_information.mapToItem(details, QPointF(0, board_information.height())).y()
+            assert bottom <= details.height() + 1, "The last board information row must be reachable"
+            evaluate("contentY = 0", details)
             before = len(sent)
             click(number_button)
             assert not any(

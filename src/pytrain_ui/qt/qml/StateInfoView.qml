@@ -30,7 +30,8 @@ Rectangle {
     property bool deckLayout: false
     property bool readOnly: false
     readonly property bool fullWidthDeckDetails: deckLayout && !inlineIdentity
-    readonly property bool scrollable: false
+    property bool allowScrolling: false
+    readonly property bool scrollable: allowScrolling && readOnly
     readonly property bool fixedCompact: !scrollable && !addingRecord && height < 620
     readonly property bool useTouchKeyboard: Qt.platform.os === "linux"
     readonly property bool editorOpen: fieldEditor.visible || roadNameKeyboard.visible ||
@@ -347,9 +348,17 @@ Rectangle {
             onReloadRequested: root.controller.reloadEdit()
         }
 
-        Item {
+        Flickable {
             id: detailsSlot
             objectName: "stateInfoDetails"
+            interactive: root.scrollable && contentHeight > height
+            clip: root.scrollable
+            contentWidth: width
+            contentHeight: detailsContent.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ListScrollBar {
+                policy: root.scrollable ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+            }
             Layout.topMargin: root.compactAccessoryIdentity
                 ? Math.max(0, recordFooter.buttonHeight - panelLayout.spacing
                     - accessoryRoadNameLabel.implicitHeight - accessoryFields.spacing) : 0
@@ -363,7 +372,7 @@ Rectangle {
                 width: detailsSlot.width
                 // Fixed Info pages must keep every section above the footer.
                 // Compact spacing is preferred; fit the remaining content on short panes.
-                scale: Math.min(1, detailsSlot.height / Math.max(1, implicitHeight))
+                scale: root.scrollable ? 1 : Math.min(1, detailsSlot.height / Math.max(1, implicitHeight))
                 transformOrigin: Item.TopLeft
                 x: (detailsSlot.width - width * scale) / 2
                 spacing: root.addingRecord ? 12 : root.scrollable ? 8 : 4

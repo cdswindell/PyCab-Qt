@@ -5,6 +5,7 @@ import QtQuick.Layouts
 CabPageTab {
     id: root
     required property Item roster
+    property bool scaleOnly: false
     property bool showUnnamedVisible: true
     property bool showUnnamed: false
     property bool showTabs: true
@@ -42,7 +43,7 @@ CabPageTab {
         dim: false
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        onOpened: root.roster.cancelFlick()
+        onOpened: if (typeof root.roster.cancelFlick === "function") root.roster.cancelFlick()
         background: Rectangle {
             color: "#102858"
             radius: 10
@@ -67,6 +68,7 @@ CabPageTab {
                 }
                 FeedbackCheckBox {
                     objectName: "layoutShowTabs"
+                    visible: !root.scaleOnly
                     text: "Display Filter Tabs"
                     Layout.minimumHeight: 44
                     font.pixelSize: root.smallRows ? 18 : 20
@@ -76,13 +78,14 @@ CabPageTab {
                 FeedbackCheckBox {
                     objectName: "layoutShowUnnamed"
                     text: "Show Unnamed"
-                    visible: root.showUnnamedVisible
+                    visible: root.showUnnamedVisible && !root.scaleOnly
                     Layout.minimumHeight: 44
                     font.pixelSize: root.smallRows ? 18 : 20
                     checked: root.showUnnamed
                     onToggled: root.showUnnamedToggled(checked)
                 }
                 RowLayout {
+                    visible: !root.scaleOnly
                     Layout.fillWidth: true
                     Label {
                         text: "Columns"

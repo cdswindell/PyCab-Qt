@@ -167,20 +167,23 @@ information arrives, without reopening the panel.
   an unalign command. Existing route dependency handling is unchanged.
 - Accessories reuse the catalog and ASC2/BPC2 command adapters. Holding an ASC2
   tile activates it until release or cancellation. Device-specific and operating
-  accessories open their controls, with ACC and fixed-layout Info pages.
+  accessories open their controls, with ACC and scrollable, read-only Info pages.
   Sensor Track tiles show the same directional action summary as PyCab, without
   an Unknown power label. Summaries wrap to fit the available tile width.
 - Motor Control separates Motors and Lights, using vertical sliders and labeled
   green On/red Off icons. Single On/Off preserves the remembered level. Double
   Off turns off and sets zero; double On turns on and sets 100. Tap pairs are
   grouped by the same control within 400 ms, using the existing PyCab gesture code.
-  Synchronize appears below the two motors only and raises the slower running
+  Synchronize appears beside the Motors/Lights tabs and raises the slower running
   motor to the faster speed while retaining its direction. Off motors count as
   zero; matching speeds disable Synchronize.
   An off motor starts at the running motor's speed, even if its saved speed was
   higher. Two off motors leave Synchronize disabled.
   Narrow panes split Lights into Lights 1–2 and Lights 3–4; wider panes show all
-  four outputs together. Tab scrollbars reserve space only when the strip overflows.
+  four outputs together. The pinned Options tab offers only the Scale spinner.
+  Raising a motor slider above zero sends the speed, channel selection, and On
+  commands; the display reconciles the requested state with hardware feedback.
+  Tab scrollbars reserve space only when the strip overflows.
 - Operating accessories reuse PyCab's control view, configured operation artwork,
   labels, command bindings, and analog ranges. Where the panel is wide enough,
   the main roster illustration sits beside the controls in either orientation;
@@ -249,3 +252,9 @@ and real-device operation should also be exercised before retiring legacy GUIs.
 Route tiles flash using PyCab's pending-route feedback while an alignment request
 is outstanding. They stay green after authoritative state reports the route aligned;
 expiration or a failed request does not manufacture a successful alignment.
+
+On macOS, the running Dock entries use PyCab, PyControls, PyRoutes, or PyLCS.
+The macOS/Windows-only `setproctitle` dependency names the process before Qt creates its
+Dock entry; Qt display names use the same label. Linux, Raspberry Pi, and Steam
+Deck installations do not install this dependency. Existing saved Qt settings
+remain in the PyTrain namespace.

@@ -8,12 +8,14 @@ ColumnLayout {
     readonly property real controlScale: typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
         : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
     readonly property bool compactPanel: height < 520 * controlScale
-    readonly property real tabWidth: Math.max(120 * controlScale, Math.min(150 * controlScale, (width-12)/3))
+    readonly property real tabWidth: Math.max(80 * controlScale, Math.min(150 * controlScale,
+        (motorTabs.width - (splitLights ? 12 : 6)) / (splitLights ? 3 : 2)))
     property bool motors: true
     property int lightPage: 0
     // Four columns need room for two touch buttons, the scale, and their insets.
     readonly property bool splitLights: width < 700 * controlScale
     readonly property bool sideBySideControls: compactPanel && (motors || splitLights)
+    onVisibleChanged: if (!visible) motorOptions.closeOptions()
     PanelMetrics { id: metrics }
     spacing: metrics.accessoryTabContentGap
     readonly property var selectedBoard: controller.rows[Math.max(0,
@@ -24,6 +26,7 @@ ColumnLayout {
         visible: root.controller.rows.length > 1
         Layout.fillWidth: true
         Layout.preferredHeight: 48 * root.controlScale
+        enabled: !motorOptions.optionsOpen
         model: root.controller.rows.map(row => "AMC2 " + row.tmccId + " · " + row.name)
         font.pixelSize: 22 * root.controlScale
     }
@@ -41,41 +44,74 @@ ColumnLayout {
         font.pixelSize: (root.compactPanel ? 20 : 30) * root.controlScale
         elide: Text.ElideRight
     }
-    Flickable {
-        id: motorTabs
-        objectName: "layoutMotorTabs"
+    RowLayout {
+        objectName: "layoutMotorTabRow"
         Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.preferredHeight: 60 * root.controlScale + (contentWidth > width ? 12 : 0)
-        contentWidth: tabButtons.implicitWidth
-        contentHeight: 60 * root.controlScale
-        clip: true
-        flickableDirection: Flickable.HorizontalFlick
-        ScrollBar.horizontal: ListScrollBar {
-            orientation: Qt.Horizontal
-            height: 10
-            width: parent.width
-            policy: motorTabs.contentWidth > motorTabs.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        spacing: 6
+        Flickable {
+            id: motorTabs
+            objectName: "layoutMotorTabs"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredHeight: 60 * root.controlScale + (contentWidth > width ? 12 : 0)
+            contentWidth: tabButtons.implicitWidth
+            contentHeight: 60 * root.controlScale
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            ScrollBar.horizontal: ListScrollBar {
+                orientation: Qt.Horizontal
+                height: 10
+                width: parent.width
+                policy: motorTabs.contentWidth > motorTabs.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+            Row {
+                id: tabButtons
+                spacing: 6
+                CabPageTab { text: "Motors"; width: root.tabWidth; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale; checked: root.motors; onClicked: root.motors = true }
+                CabPageTab {
+                    objectName: "layoutLightsFirstTab"
+                    text: root.splitLights ? "Lights 1–2" : "Lights"
+                    width: root.tabWidth; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale
+                    checked: !root.motors && (!root.splitLights || root.lightPage === 0)
+                    onClicked: { root.motors = false; root.lightPage = 0 }
+                }
+                CabPageTab {
+                    objectName: "layoutLightsSecondTab"
+                    visible: root.splitLights
+                    text: "Lights 3–4"
+                    width: visible ? root.tabWidth : 0; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale
+                    checked: !root.motors && root.lightPage === 1
+                    onClicked: { root.motors = false; root.lightPage = 1 }
+                }
+            }
         }
-        Row {
-            id: tabButtons
-            spacing: 6
-            CabPageTab { text: "Motors"; width: root.tabWidth; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale; checked: root.motors; onClicked: root.motors = true }
-            CabPageTab {
-                objectName: "layoutLightsFirstTab"
-                text: root.splitLights ? "Lights 1–2" : "Lights"
-                width: root.tabWidth; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale
-                checked: !root.motors && (!root.splitLights || root.lightPage === 0)
-                onClicked: { root.motors = false; root.lightPage = 0 }
+        Amc2SynchronizeButton {
+            objectName: "layoutMotorSynchronize"
+            visible: root.motors
+            Layout.preferredWidth: 160 * root.controlScale
+            Layout.minimumWidth: 0
+            Layout.preferredHeight: 60 * root.controlScale
+            font.pixelSize: 18 * root.controlScale
+            enabled: !!root.selectedBoard.key && motorReadings.length === 2
+                && runningSpeeds[0] !== runningSpeeds[1] && !motorOptions.optionsOpen
+            controller: root.controller.accessories
+            accessoryKey: root.selectedBoard.key || ""
+            motorReadings: {
+                root.controller.detailsRevision
+                return root.controller.motorView(accessoryKey).motors || []
             }
-            CabPageTab {
-                objectName: "layoutLightsSecondTab"
-                visible: root.splitLights
-                text: "Lights 3–4"
-                width: visible ? root.tabWidth : 0; height: 60 * root.controlScale; labelPixelSize: 22 * root.controlScale
-                checked: !root.motors && root.lightPage === 1
-                onClicked: { root.motors = false; root.lightPage = 1 }
-            }
+        }
+        LayoutOptionsTab {
+            id: motorOptions
+            objectName: "layoutMotorOptionsTab"
+            roster: boards
+            scaleOnly: true
+            smallRows: true
+            sizeScale: root.controlScale
+            scale: root.controller.tileView.scale
+            Layout.preferredWidth: 110 * root.controlScale
+            Layout.preferredHeight: 60 * root.controlScale
+            onScaleSelected: value => root.controller.tileView.setScale(value)
         }
     }
     Item {
@@ -84,6 +120,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
+        enabled: !motorOptions.optionsOpen
+        opacity: enabled ? 1 : 0.35
         Label {
             anchors.centerIn: parent
             visible: root.controller.rows.length === 0
@@ -195,18 +233,6 @@ ColumnLayout {
                                     }
                                 }
                             }
-                        }
-                        Amc2SynchronizeButton {
-                            objectName: "layoutMotorSynchronize"
-                            visible: root.motors
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.preferredWidth: Math.min(240 * root.controlScale, board.availableWidth)
-                            Layout.minimumWidth: 0
-                            Layout.preferredHeight: implicitHeight
-                            font.pixelSize: (root.compactPanel ? 18 : 22) * root.controlScale
-                            controller: root.controller.accessories
-                            accessoryKey: board.modelData.key
-                            motorReadings: board.reading.motors || []
                         }
                     }
                 }

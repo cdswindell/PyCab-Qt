@@ -821,7 +821,11 @@ def main(args: list[str] | None = None) -> int:
         from .configure_cli import main as command_main
 
         return command_main(arguments)
+    from .application_identity import prepare_application_identity
+
+    prepare_application_identity("Configure PyCab")
     app = QApplication.instance() or QApplication([sys.argv[0]])
+    app.setApplicationDisplayName("Configure PyCab")
     dialog = ConfigurationDialog()
     app.setWindowIcon(dialog.windowIcon())
 

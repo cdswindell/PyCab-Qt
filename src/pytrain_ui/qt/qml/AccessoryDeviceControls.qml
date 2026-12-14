@@ -25,6 +25,7 @@ Item {
     property var infoController
     property bool infoSelected: false
     property bool infoReadOnly: false
+    property bool scrollableInfo: false
     property int controlTabIndex: 0
     readonly property string kind: accessory.kind || ""
     readonly property bool uncoupler: accessory.uncoupler === true
@@ -112,6 +113,7 @@ Item {
         controller: root.infoController
         deckLayout: root.deckLayout
         readOnly: root.infoReadOnly
+        allowScrolling: root.scrollableInfo
         showCloseButton: false
     }
 

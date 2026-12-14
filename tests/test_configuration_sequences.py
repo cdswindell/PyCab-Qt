@@ -207,7 +207,10 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     flow.calls.dialog.return_value = view
     flow.calls.signal_timer_factory.return_value = flow.calls.signal_timer
     application = SimpleNamespace(
-        exec=flow.calls.event_loop, exit=flow.calls.application_exit, setWindowIcon=flow.calls.application_icon
+        exec=flow.calls.event_loop,
+        exit=flow.calls.application_exit,
+        setWindowIcon=flow.calls.application_icon,
+        setApplicationDisplayName=flow.calls.application_name,
     )
     view.windowIcon = flow.calls.window_icon
     application_factory = Mock()
@@ -220,6 +223,9 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
         return 130
 
     flow.calls.event_loop.side_effect = event_loop
+    from pytrain_ui.qt import application_identity
+
+    monkeypatch.setattr(application_identity, "prepare_application_identity", flow.calls.process_name)
     monkeypatch.setattr(configure, "QApplication", application_factory)
     monkeypatch.setattr(configure, "ConfigurationDialog", flow.calls.dialog)
     # Constructor and handler patch targets retain their public API spelling.
@@ -244,6 +250,8 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     )
     final_shutdown = shutdown + [call.executor.shutdown(wait=False, cancel_futures=True)]
     assert flow.calls.mock_calls == [
+        call.process_name("Configure PyCab"),
+        call.application_name("Configure PyCab"),
         call.dialog(),
         call.window_icon(),
         call.application_icon(flow.calls.window_icon.return_value),
