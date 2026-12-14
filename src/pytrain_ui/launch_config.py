@@ -239,6 +239,7 @@ class LaunchConfig:
         if self.mode == "controls":
             options.update(
                 screen_components=self.panels,
+                row_height=self.row_height,
                 first_screen=self.first_screen or None,
                 columns=self.columns,
                 launch_tmcc_id=self.launch_id,

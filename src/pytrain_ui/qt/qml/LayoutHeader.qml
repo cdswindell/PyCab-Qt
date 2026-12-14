@@ -6,20 +6,21 @@ GridLayout {
     id: root
     required property var controller
     readonly property real controlScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property bool smallRows: typeof layoutSmallRows !== "undefined" && layoutSmallRows
     property var navigate: function(action) { action() }
     columns: 3
-    columnSpacing: 24
-    rowSpacing: 6
-    readonly property int stopWidth: width < 440 ? 64 : 106
+    columnSpacing: smallRows ? 12 : 24
+    rowSpacing: smallRows ? 4 : 6
+    readonly property int stopWidth: smallRows ? 80 : width < 440 ? 64 : 106
     readonly property real centerWidth: Math.max(1, width - 2 * stopWidth - 2 * columnSpacing)
     readonly property real titleRowHeight: titleMetrics.height *
         (titleMetrics.advanceWidth(controller.layoutName) > centerWidth ? 2 : 1)
-    readonly property real selectorHeight: 64 * controlScale
+    readonly property real selectorHeight: (smallRows ? 44 : 64) * controlScale
     // Header height must not depend on a wrapped child's implicit height.
-    implicitHeight: Math.max(108 * controlScale, titleRowHeight + selectorHeight + rowSpacing)
+    implicitHeight: Math.max((smallRows ? 74 : 108) * controlScale, titleRowHeight + selectorHeight + rowSpacing)
     FontMetrics {
         id: titleMetrics
-        font.pixelSize: (root.width < 440 ? 26 : 32) * root.controlScale
+        font.pixelSize: (root.smallRows ? 22 : root.width < 440 ? 26 : 32) * root.controlScale
         font.bold: true
     }
 
@@ -81,7 +82,7 @@ GridLayout {
         rightPadding: 0
         contentItem: Text {
             text: choiceBox.displayText
-            font.pixelSize: (root.width < 440 ? 22 : 26) * root.controlScale
+            font.pixelSize: (root.smallRows ? 20 : root.width < 440 ? 22 : 26) * root.controlScale
             color: "#ffffff"
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -97,12 +98,12 @@ GridLayout {
             objectName: "layoutPanelOption" + modelData.key
             text: modelData.label
             width: choiceBox.popup.width - 2
-            height: 64
+            height: root.smallRows ? 44 : 64
             highlighted: choiceBox.highlightedIndex === index
             contentItem: Text {
                 text: parent.text
                 color: "#ffffff"
-                font.pixelSize: 24
+                font.pixelSize: root.smallRows ? 20 : 24
                 font.bold: parent.highlighted
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
@@ -140,10 +141,10 @@ GridLayout {
         Layout.row: 0; Layout.column: 2; Layout.rowSpan: 2
         Layout.preferredWidth: root.stopWidth
         Layout.fillHeight: true
-        Layout.minimumHeight: 86
+        Layout.minimumHeight: root.smallRows ? 72 : 86
         text: "ALL\nSTOP"
         Accessible.name: "ALL STOP"
-        font.pixelSize: (root.stopWidth < 76 ? 22 : 28) * root.controlScale
+        font.pixelSize: (root.smallRows ? 22 : root.stopWidth < 76 ? 22 : 28) * root.controlScale
         normalColor: "#9d2020"
         pressedColor: "#c62d2d"
         activateOnRelease: true

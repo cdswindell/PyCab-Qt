@@ -633,12 +633,14 @@ class ConfigurationDialog(QDialog):
         for key in ("panels", "columns", "launch_id", "track_id"):
             self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
-        for key in ("initial_scope", "startup_mode", "tmcc_id", "row_height"):
+        for key in ("initial_scope", "startup_mode", "tmcc_id"):
             row_field = self.tmcc_id_label if key == "tmcc_id" else self.fields[key]
             self.options_form.setRowVisible(row_field, not controls)
         self.cab_options_note.setVisible(not controls)
-        for key in ("initial_scope", "row_height"):
-            self.fields[key].setEnabled(not controls)
+        self.fields["initial_scope"].setEnabled(not controls)
+        self.options_form.labelForField(self.fields["row_height"]).setText(
+            "Control row size" if controls else "Roster row height"
+        )
         scope = self.fields["initial_scope"].currentData()
         minimum, maximum = tmcc_id_range(scope)
         self.fields["tmcc_id"].validator().setRange(minimum, maximum)

@@ -99,7 +99,7 @@ class QtCabGui(CabSelectionMonitor):
                     layout_scale_by=self._layout_scale_by,
                     layout_columns=self._layout_columns,
                 )
-            elif self._row_height is not None:
+            if self._row_height is not None:
                 launch_options["row_height"] = self._row_height
             if self._scale_by != 1.0:
                 launch_options["cab_scale_by"] = self._scale_by

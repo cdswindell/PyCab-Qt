@@ -112,6 +112,7 @@ def run_layout(
     first_screen=None,
     scale_by=1.0,
     columns=None,
+    row_height=None,
 ):
     """Run independent layout panels in one Qt application and PyTrain runtime."""
     from pytrain.protocol.constants import CommandScope
@@ -142,6 +143,7 @@ def run_layout(
         layout_panels=panes,
         layout_scale_by=scale_by,
         layout_columns=columns,
+        row_height=row_height,
         launch_id=launch_id,
         track_id=track_id,
     )
@@ -435,6 +437,7 @@ def _run(
             "layoutPaneControllers", [bundle["layoutController"] for bundle in bundles]
         )
         engine.rootContext().setContextProperty("layoutScaleBy", layout_scale_by)
+        engine.rootContext().setContextProperty("layoutSmallRows", row_height == "small")
         engine.rootContext().setContextProperty("layoutWindowWidth", width)
         engine.rootContext().setContextProperty("layoutWindowHeight", height)
 

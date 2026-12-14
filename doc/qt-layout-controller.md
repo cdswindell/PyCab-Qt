@@ -35,9 +35,22 @@ pycontrols -server SERVER_IP -windowed -width 1000 -height 650 -first-screen Rou
 
 Replace `pycontrols` with `python cli/pycontrols.py` in these examples for a
 source installation. To create a manual launcher or Pi desktop autostart, open
-`make_pycab` (package) or `python cli/make_pycab.py` (source), choose **Layout
-controls**, select the **Startup** options, and press **Install launcher** as described in the
+`make_pycab` (package) or `python cli/make_pycab.py` (source), choose **PyControls**, select the startup options on **Setup**, and press **Install launcher** as described in the
 [setup guide](INSTALLATION.md#configure-a-launcher-with-make_pycab).
+
+For short landscape displays such as an 800 × 480 Pi, use small rows:
+
+```sh
+pycontrols -client -row-height small
+```
+
+Small rows reduce tile text, badges, and spacing, and use a shorter layout header,
+sort controls, and filters so more entries fit on screen. All Stop stays visible.
+Use `-row-height large` for the original larger presentation. If omitted, direct
+PyControls launches keep the original presentation. In **make_pycab → Options**,
+choose **Control row size**; the generated launcher records that choice. Buttons
+files can use `QtControlsGui(row_height="small")`. This is independent of the
+Advanced interface scale setting.
 
 The dropdown lists panels alphabetically. Panel keys and display labels are
 matched without regard to case. `-first-screen` accepts a panel key or

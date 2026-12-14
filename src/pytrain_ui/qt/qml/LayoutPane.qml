@@ -5,6 +5,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     required property var controller
+    readonly property bool smallRows: typeof layoutSmallRows !== "undefined" && layoutSmallRows
     readonly property bool showingAccessory: !!controller.detail.key
     property var pendingNavigation: null
     property string loadedAccessoryKey: ""
@@ -26,7 +27,7 @@ Rectangle {
     signal focused()
     color: "#102858"
     radius: 12
-    border.width: 10
+    border.width: smallRows ? 6 : 10
     border.color: controller.accent
     function navigate(action) {
         if ((detailLoader.item && detailLoader.item.hasUnsavedChanges) || lcs.hasUnsavedChanges) {
@@ -42,15 +43,15 @@ Rectangle {
     PointHandler { acceptedButtons: Qt.AllButtons; onActiveChanged: if (active) root.focused() }
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 10
+        anchors.margins: root.smallRows ? 12 : 20
+        spacing: root.smallRows ? 6 : 10
         LayoutHeader { Layout.fillWidth: true; Layout.preferredHeight: implicitHeight; controller: root.controller; navigate: root.navigate }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             LayoutTiles {
                 anchors.fill: parent
-                anchors.topMargin: 10
+                anchors.topMargin: root.smallRows ? 4 : 10
                 visible: !root.showingAccessory && !["motors","admin","launch"].includes(root.controller.panel)
                 controller: root.controller
             }

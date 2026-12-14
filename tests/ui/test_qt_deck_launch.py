@@ -89,15 +89,17 @@ def test_parser_rejects_unknown_row_heights(row_height: str) -> None:
         QtCabCli.command_parser().parse_args(["-row-height", row_height])
 
 
-def test_layout_launch_ignores_the_cab_row_height_choice() -> None:
-    options = QtCabCli.command_parser().parse_args(["-layout", "-row-height", "large"])
+@pytest.mark.parametrize("row_height", ["small", "large", None])
+def test_layout_launch_forwards_the_requested_row_height(row_height) -> None:
+    arguments = ["-layout", *(["-row-height", row_height] if row_height is not None else [])]
+    options = QtCabCli.command_parser().parse_args(arguments)
     command = Mock(spec=QtCabCommand, pytrain=Mock(admin_exit_requested=False))
     # Supply constructor-owned CLI state without starting networking.
     # noinspection PyProtectedMember
     command._cli = SimpleNamespace(scope=CommandScope.ENGINE, tmcc_id=1, args=options)
     with patch("pytrain_ui.qt.app.run_layout", return_value=0) as run_layout:
         assert QtCabCommand.send(command) == 0
-    assert "row_height" not in run_layout.call_args.kwargs
+    assert run_layout.call_args.kwargs["row_height"] == row_height
     assert run_layout.call_args.kwargs["scale_by"] == 1.0
     assert run_layout.call_args.kwargs["columns"] is None
     command.pytrain.shutdown.assert_called_once_with()

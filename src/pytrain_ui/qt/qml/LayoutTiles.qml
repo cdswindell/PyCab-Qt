@@ -5,7 +5,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     required property var controller
-    readonly property real sizeScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property bool smallRows: typeof layoutSmallRows !== "undefined" && layoutSmallRows
+    readonly property real sizeScale: (typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy) * (smallRows ? 0.75 : 1)
     property string sortKey: "tmccId"
     property int stateFilter: -2
     property bool showUnnamed: false
@@ -62,7 +63,7 @@ ColumnLayout {
     readonly property real nominalTileWidth: (width - 14) / columnCount - 6
     readonly property bool stackedThumbnails: thumbnails && columnCount > 1
     readonly property real readability: Math.max(0, Math.min(1, (nominalTileWidth / sizeScale - 340) / 280))
-    readonly property int roadNameSize: Math.round((22 + 16.5 * readability) * sizeScale)
+    readonly property int roadNameSize: Math.round((smallRows ? 28 : 22 + 16.5 * readability) * sizeScale)
     readonly property int stateLabelSize: Math.round((18 + 6 * readability) * sizeScale)
     readonly property real nameTextHeight: 2 * Math.ceil(nameMetrics.height) + 2 * sizeScale
     readonly property real stateTextHeight: Math.ceil(stateMetrics.height)
@@ -102,7 +103,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.preferredWidth: 1
-                Layout.preferredHeight: 56 * root.sizeScale
+                Layout.preferredHeight: Math.max(root.smallRows ? 44 : 0, 56 * root.sizeScale)
                 text: modelData.label
                 font.pixelSize: 20 * root.sizeScale
                 selected: root.sortKey === modelData.key
@@ -113,8 +114,8 @@ ColumnLayout {
     }
     GridLayout {
         Layout.fillWidth: true
-        Layout.topMargin: 12 * root.sizeScale
-        Layout.bottomMargin: 8 * root.sizeScale
+        Layout.topMargin: (root.smallRows ? 4 : 12) * root.sizeScale
+        Layout.bottomMargin: (root.smallRows ? 4 : 8) * root.sizeScale
         columns: root.width < 480 * root.sizeScale ? 2 : 4
         columnSpacing: 12 * root.sizeScale
         rowSpacing: 8 * root.sizeScale
@@ -123,7 +124,7 @@ ColumnLayout {
             text: "Show Unnamed"
             visible: root.supportsUnnamed
             Layout.columnSpan: parent.columns === 2 ? 2 : 1
-            Layout.minimumHeight: 48 * root.sizeScale
+            Layout.minimumHeight: Math.max(root.smallRows ? 44 : 0, 48 * root.sizeScale)
             font.pixelSize: 20 * root.sizeScale
             checked: root.showUnnamed
             onToggled: root.showUnnamed = checked
@@ -140,7 +141,7 @@ ColumnLayout {
             objectName: "layoutColumnPicker"
             visible: root.maximumColumns > 1 || root.panel === "operating"
             Layout.preferredWidth: 88 * root.sizeScale
-            Layout.preferredHeight: 48 * root.sizeScale
+            Layout.preferredHeight: Math.max(root.smallRows ? 44 : 0, 48 * root.sizeScale)
             font.pixelSize: 20 * root.sizeScale
             model: Array.from({length: root.maximumColumns}, (_, index) => index + 1)
             currentIndex: root.columnCount - 1
@@ -163,7 +164,7 @@ ColumnLayout {
     Flickable {
         id: filterBar
         objectName: "layoutFilterBar"
-        Layout.topMargin: visible ? 12 * root.sizeScale : 0
+        Layout.topMargin: visible ? (root.smallRows ? 4 : 12) * root.sizeScale : 0
         visible: root.filters.length > 0
         Layout.fillWidth: true
         Layout.minimumWidth: 0

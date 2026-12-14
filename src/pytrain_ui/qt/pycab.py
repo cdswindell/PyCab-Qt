@@ -177,6 +177,7 @@ class QtCabCommand(CommandBase):
                     first_screen=options.first_screen,
                     scale_by=options.scale_by,
                     columns=options.columns,
+                    row_height=options.row_height,
                 )
             row_height = getattr(options, "row_height", None)
             row_options = {"row_height": row_height} if isinstance(row_height, str) else {}
@@ -296,7 +297,7 @@ class QtCabCli(CliBase):
             "-row-height",
             "--row-height",
             choices=("small", "large"),
-            help="Acc, Switch, Route, and LCS module row height (default: saved local choice)",
+            help="PyCab roster/LCS rows or PyControls row and header size (small/large)",
         )
         presentation = parser.add_mutually_exclusive_group()
         presentation.add_argument("-windowed", "--windowed", action="store_true", help="Open in a window")
