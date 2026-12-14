@@ -5,7 +5,7 @@ Trixie (64-bit) with Desktop**. The same installation provides PyCab, PyControls
 PyLCS, PyRoutes, and the `make_pycab` setup tool.
 
 Use the **PyPI package method** for an operating railroad. Choose the GitHub
-method when you intend to examine or change the program's source. Both methods
+method when you want to examine the PyCab-Qt source code and/or contribute to its development. Both methods
 keep Python software in a private **virtual environment** rather than changing
 the Pi's system Python.
 
