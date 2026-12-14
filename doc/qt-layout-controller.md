@@ -47,7 +47,7 @@ pycontrols -client -hide-tabs -columns 2
 
 The badge shows the TMCC ID above a smaller road number, when supplied; the name
 is separate. Use `-scale-by` (or **make_pycab → Advanced → Interface scale**) to
-adjust startup sizing. **Options → Scale** provides finger-friendly −/+ controls
+adjust startup sizing. **Options → Text Scaling** provides finger-friendly −/+ controls
 in 0.1 increments; changes immediately resize rows, text, badges, and controls
 across all panes for this session. Set the startup scale in make_pycab for future
 launches. PyControls does not accept a row-height override. PyCab retains
@@ -72,10 +72,11 @@ one scope-state notification bridge. They do not instantiate a StateWatcher for
 every switch, route, or accessory. `-launch-id` selects the Launch Pad engine
 address (39 by default); `-track-id` optionally supplies its track-power accessory.
 
-The pinned **Options** tab opens **Display Filter Tabs**, **Show Unnamed**, **Columns**, and **Scale** above the roster.
+The pinned **Options** tab opens **Display Filter Tabs**, **Show Unnamed**, **Columns**, and **Text Scaling** above the roster.
 Changes preview immediately while roster actions are disabled and dimmed. All Stop
-remains usable. **Display Filter Tabs** hides or restores the filter strip. When hidden,
-**Options** moves beside the **Road #** sort button so settings stay accessible.
+remains usable. **Display Filter Tabs** hides or restores the filter strip. Hiding it
+returns the panel to **All**. **Options** moves beside the **Road #** sort button
+when the strip is hidden or the panel has no filter tabs.
 Use `-hide-tabs` or `-show-tabs` to set the initial state, or select **Display Filter
 Tabs** in **make_pycab → Options**. A buttons file can use
 `QtControlsGui(show_tabs=False)`. Close Options to return to the roster. Columns starts with
@@ -91,7 +92,7 @@ The maximum is calculated from panel width, font measurements, road names up to
 31 characters, ID and road-number badges, thumbnails, and padding. Small panels
 offer at most two columns; wider panels can offer up to four. Resizing temporarily
 reduces the displayed count when necessary and restores the preferred count when
-space returns. Compact rows use one-line names, with more horizontal space available when fewer
+space returns. The Columns selector follows the actual displayed count. Compact rows use one-line names, with more horizontal space available when fewer
 columns are selected. Scale adjusts the text and row size together. The
 scrollbar and its gutter appear only when the tiles overflow. State feedback
 updates tiles in place, retaining the active tile and scroll position. Show
@@ -165,11 +166,18 @@ information arrives, without reopening the panel.
   filters and commands sent in the district's actual scope.
 - Switch tiles toggle Thru/Out. Route tiles set their route; they do not invent
   an unalign command. Existing route dependency handling is unchanged.
-- Accessories reuse the catalog and ASC2/BPC2 command adapters. Holding an ASC2
-  tile activates it until release or cancellation. Device-specific and operating
-  accessories open their controls, with ACC and scrollable, read-only Info pages.
-  Sensor Track tiles show the same directional action summary as PyCab, without
-  an Unknown power label. Summaries wrap to fit the available tile width.
+- Accessories includes only BPC2, ASC2, and Sensor Track modules. The All,
+  Track Power/BPC2, Accessory/ASC2, and Sensor/IRDA tabs hide module types absent
+  from the layout. Hardware sublabels, tile outlines, and the selected panel use
+  PyCab's category colors; tile fills retain their state colors.
+- BPC2 and ASC2 relay tile bodies toggle power. ASC2 relay tiles also have a separate
+  Hold key at the right edge, marked with the repeat decorator: press sends On;
+  release, cancellation, or navigation sends Off. Holding an ASC2 tile body still
+  performs a normal toggle on release.
+- Sensor Track mode text sits directly beneath its road name beside the badge
+  and image, with smaller text and tight spacing. Directional modes use Sound
+  Horn and Begin/End labels; the inactive mode displays No Action. Summaries
+  wrap to fit their text area. Sensor tiles open their shared controls and Info.
 - Motor Control separates Motors and Lights, using vertical sliders and labeled
   green On/red Off icons. Single On/Off preserves the remembered level. Double
   Off turns off and sets zero; double On turns on and sets 100. Tap pairs are
@@ -180,7 +188,7 @@ information arrives, without reopening the panel.
   An off motor starts at the running motor's speed, even if its saved speed was
   higher. Two off motors leave Synchronize disabled.
   Narrow panes split Lights into Lights 1–2 and Lights 3–4; wider panes show all
-  four outputs together. The pinned Options tab offers only the Scale spinner.
+  four outputs together. The pinned Options tab offers only the Text Scaling spinner.
   Raising a motor slider above zero sends the speed, channel selection, and On
   commands; the display reconciles the requested state with hardware feedback.
   Tab scrollbars reserve space only when the strip overflows.

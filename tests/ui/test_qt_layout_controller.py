@@ -154,7 +154,9 @@ def test_base_name_is_read_from_synced_state_and_accents_match_panel(layout):
 
 @pytest.mark.parametrize("scope", [CommandScope.ACC, CommandScope.TRAIN])
 @pytest.mark.parametrize("on", [False, True])
-def test_power_districts_include_train_addresses_and_preserve_command_scope(layout, monkeypatch, scope, on):
+def test_power_districts_include_train_addresses_and_preserve_command_scope(
+    layout, monkeypatch, scope: CommandScope, on: bool
+):
     controller, _, states = layout
     state = power_state(scope, 7, on)
     states[scope, 7] = state
@@ -211,9 +213,20 @@ def test_accessory_tiles_preserve_the_catalog_user_defined_flag(layout, user_def
     assert controller.rows[0]["inactive"] is (not user_defined)
 
 
+def test_accessory_panel_only_includes_bpc2_asc2_and_sensor(layout):
+    controller, bundle, _ = layout
+    kinds = ["BPC2", "ASC2", "SENSOR", "TMCC", "AMC2", "OPERATING"]
+    bundle["accessoryCatalogController"].rows = [
+        dict(key=kind, kind=kind, primaryTmccId=index, roadName=kind, roadNumber="", userDefined=True)
+        for index, kind in enumerate(kinds, 1)
+    ]
+    controller.selectPanel("accessories")
+    assert {row["kind"] for row in controller.rows} == {"BPC2", "ASC2", "SENSOR"}
+
+
 def test_sensor_tiles_reuse_the_catalog_summary_without_a_power_status(layout):
     controller, bundle, states = layout
-    summary = "R → L: Crossing Gate · L → R: None"
+    summary = "R → L: Sound Horn · L → R: None"
     bundle["accessoryCatalogController"].rows = [
         dict(
             key="irda:50",
@@ -360,6 +373,41 @@ def test_roster_hold_releases_original_address_even_after_row_deletion(layout):
     controller.hold("acc:8", True)
     catalog.rows = []
     controller.refresh()
+    controller.hold("acc:8", False)
+    assert catalog.holdQuickAction.call_args_list == [call(8, True), call(8, False)]
+
+
+def test_hold_removed_during_press_callback_releases_once_without_reacquiring(layout):
+    controller, bundle, _ = layout
+    catalog = bundle["accessoryCatalogController"]
+    catalog.rows = [dict(key="acc:8", kind="ASC2", primaryTmccId=8, roadName="Relay", roadNumber="")]
+    controller.selectPanel("accessories")
+
+    def operation_callback(_address, pressed):
+        if pressed:
+            catalog.rows = []
+            controller.refresh()
+            controller.hold("acc:8", False)
+
+    catalog.holdQuickAction.side_effect = operation_callback
+    controller.hold("acc:8", True)
+    assert catalog.holdQuickAction.call_args_list == [call(8, True), call(8, False)]
+    controller.releaseRosterHold()
+    assert catalog.holdQuickAction.call_args_list == [call(8, True), call(8, False)]
+
+
+def test_releasing_another_hold_key_does_not_stop_the_active_asc2_key(layout):
+    controller, bundle, _ = layout
+    catalog = bundle["accessoryCatalogController"]
+    catalog.rows = [
+        dict(key=f"acc:{address}", kind="ASC2", primaryTmccId=address, roadName="Relay", roadNumber="")
+        for address in (8, 9)
+    ]
+    controller.selectPanel("accessories")
+    controller.hold("acc:8", True)
+    controller.hold("acc:9", True)
+    controller.hold("acc:9", False)
+    assert catalog.holdQuickAction.call_args_list == [call(8, True)]
     controller.hold("acc:8", False)
     assert catalog.holdQuickAction.call_args_list == [call(8, True), call(8, False)]
 
@@ -537,7 +585,7 @@ def test_layout_all_stop_uses_the_cab_background_delivery_path(layout, monkeypat
     send.assert_not_called()
 
 
-@pytest.mark.parametrize("kind", ["accessory_power", "train_power", "tmcc"])
+@pytest.mark.parametrize("kind", ["accessory_power", "train_power"])
 def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch, kind, create_layout):
     from threading import Event, get_ident
 
@@ -546,10 +594,6 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
     address = 8
     scope = CommandScope.TRAIN if kind == "train_power" else CommandScope.ACC
     states[scope, address] = power_state(scope, address, False)
-    if kind == "tmcc":
-        bundle["accessoryCatalogController"].rows = [
-            dict(key="tmcc:8", kind="TMCC", primaryTmccId=8, roadName="Lights", roadNumber="8", userDefined=True)
-        ]
     entered, release, finished = Event(), Event(), Event()
     packets = []
 
@@ -560,13 +604,13 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
         finished.set()
 
     monkeypatch.setattr(module.CommandReq, "send", send)
-    background = create_layout(bundle, ("accessories",) if kind == "tmcc" else ("power",))
+    background = create_layout(bundle, ("power",))
     try:
         background.activate(background.property("rows")[0]["key"])
         assert entered.wait(1)
         assert not finished.is_set()
         assert packets[0][0].scope == scope and packets[0][0].address == address
-        assert packets[0][1] == ({} if kind == "tmcc" else {"repeat": 2})
+        assert packets[0][1] == {"repeat": 2}
         assert packets[0][2] != get_ident()
         background.back()
         background.close()

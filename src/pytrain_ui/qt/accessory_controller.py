@@ -60,12 +60,12 @@ UNCOUPLER_PULSE_SECONDS = 1.0
 
 _SENSOR_DIRECTION_ACTIONS = {
     IrdaSequence.NONE: ("None", "None"),
-    IrdaSequence.CROSSING_GATE_NONE: ("Crossing Gate", "None"),
-    IrdaSequence.NONE_CROSSING_GATE: ("None", "Crossing Gate"),
+    IrdaSequence.CROSSING_GATE_NONE: ("Sound Horn", "None"),
+    IrdaSequence.NONE_CROSSING_GATE: ("None", "Sound Horn"),
     IrdaSequence.BELL_NONE: ("Bell", "None"),
     IrdaSequence.NONE_BELL: ("None", "Bell"),
-    IrdaSequence.JOURNEY_BEGIN_JOURNEY_END: ("Journey Begin", "Journey End"),
-    IrdaSequence.JOURNEY_END_JOURNEY_BEGIN: ("Journey End", "Journey Begin"),
+    IrdaSequence.JOURNEY_BEGIN_JOURNEY_END: ("Begin", "End"),
+    IrdaSequence.JOURNEY_END_JOURNEY_BEGIN: ("End", "Begin"),
     IrdaSequence.SLOW_SPEED_NORMAL_SPEED: ("Slow Speed", "Normal Speed"),
     IrdaSequence.NORMAL_SPEED_SLOW_SPEED: ("Normal Speed", "Slow Speed"),
 }
@@ -608,7 +608,9 @@ class AccessoryCatalogController(QObject):
         parts: list[str] = []
         actions = _SENSOR_DIRECTION_ACTIONS.get(state.sequence)
         if include_sequence and actions is not None:
-            parts.append(f"R → L: {actions[0]} · L → R: {actions[1]}")
+            parts.append(
+                "No Action" if state.sequence == IrdaSequence.NONE else f"R → L: {actions[0]} · L → R: {actions[1]}"
+            )
         elif include_sequence and state.sequence_str and state.sequence_str != "NA":
             parts.append(state.sequence_str.replace("_", " "))
         if state.is_train:

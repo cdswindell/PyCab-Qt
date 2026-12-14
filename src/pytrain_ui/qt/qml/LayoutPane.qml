@@ -28,7 +28,11 @@ Rectangle {
     color: "#102858"
     radius: 12
     border.width: smallRows ? 6 : 10
-    border.color: controller.accent
+    border.color: controller.panel === "accessories"
+        ? root.showingAccessory
+            ? controller.rows.find(row => row.key === controller.detail.key)?.categoryAccent || controller.accent
+            : tiles.accent
+        : controller.accent
     function navigate(action) {
         if ((detailLoader.item && detailLoader.item.hasUnsavedChanges) || lcs.hasUnsavedChanges) {
             pendingNavigation = action
@@ -50,6 +54,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             LayoutTiles {
+                id: tiles
                 anchors.fill: parent
                 anchors.topMargin: root.smallRows ? 4 : 10
                 visible: !root.showingAccessory && !["motors","admin","launch"].includes(root.controller.panel)

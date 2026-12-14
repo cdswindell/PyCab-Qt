@@ -42,6 +42,7 @@ DENSITY_CHECKS = r"""
             controller.selectPanel("accessories")
             controller.tileView.setPreferredColumns(2)
             grid = named("layoutTileGrid", pane)
+            evaluate("root.showTabs = false", grid)
             settle_geometry("layoutSortRow", "layoutTileGrid", current_options)
             assert window.width() == 800 and window.height() == 480
             assert evaluate("root.smallRows && root.compactAccessories", grid)
@@ -79,7 +80,9 @@ DENSITY_CHECKS = r"""
             assert sensor_tile.height() > base_height, "Only Sensor rows reserve summary height"
 
             def fully_visible():
-                return sum(1 for tile in tiles
+                visible_tiles = [item for item in descendants(grid)
+                                 if item.objectName().startswith("layoutTile:")]
+                return sum(1 for tile in visible_tiles
                            if tile.mapToItem(grid, QPointF(0, 0)).y() >= -0.5
                            and tile.mapToItem(grid, QPointF(0, tile.height())).y() <= grid.height() + 0.5)
 
@@ -122,7 +125,8 @@ DENSITY_CHECKS = r"""
             assert grid.property("contentY") > 0, "Touch dragging must scroll compact Accessories"
             evaluate("positionViewAtEnd()", grid)
             settle_geometry(lambda: [grid, saved])
-            point = saved.mapToScene(QPointF(saved.width() / 2, saved.height() / 2)).toPoint()
+            hold_key = named("layoutHold:" + observed_row["key"], saved)
+            point = hold_key.mapToScene(hold_key.boundingRect().center()).toPoint()
             assert 0 <= saved.mapToItem(grid, QPointF(0, 0)).y()
             assert saved.mapToItem(grid, QPointF(0, saved.height())).y() <= grid.height() + .5
             for touch in (False, True):
@@ -145,7 +149,7 @@ DENSITY_CHECKS = r"""
                     and packet.pdi_command == PdiCommand.ASC2_SET
                     and packet.tmcc_id == observed_row["tmccId"] and packet.values == 0
                     for packet in sent[checkpoint:]))
-                assert not saved.property("holdActive")
+                assert hold_key.property("heldKey") == ""
 
             # The actual Name action moves existing ListModel entries in row-major order.
             sort_row = named("layoutSortRow", pane)

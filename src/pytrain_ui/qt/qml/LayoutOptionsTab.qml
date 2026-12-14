@@ -12,6 +12,17 @@ CabPageTab {
     signal showTabsToggled(bool checked)
     property int maximumColumns: 1
     property int selectedColumns: 1
+    // Keep the model stable: replacing a ComboBox model resets its current index.
+    ListModel { id: columnChoices }
+    function syncColumnChoices() {
+        if (!columnChoices) return
+        while (columnChoices.count < maximumColumns)
+            columnChoices.append({number: columnChoices.count + 1})
+        if (columnChoices.count > maximumColumns)
+            columnChoices.remove(maximumColumns, columnChoices.count - maximumColumns)
+    }
+    onMaximumColumnsChanged: syncColumnChoices()
+    Component.onCompleted: syncColumnChoices()
     property bool smallRows: false
     property real sizeScale: 1
     property real scale: 1
@@ -99,29 +110,30 @@ CabPageTab {
                         Layout.preferredWidth: 88
                         Layout.preferredHeight: 44
                         font.pixelSize: root.smallRows ? 18 : 20
-                        model: Array.from({length: root.maximumColumns}, (_, index) => index + 1)
-                        currentIndex: root.selectedColumns - 1
+                        model: columnChoices
+                        textRole: "number"
+                        currentIndex: Math.min(root.selectedColumns, count) - 1
                         enabled: count > 1
                         Accessible.name: "Tile columns"
                         delegate: ItemDelegate {
                             ButtonHaptics {}
-                            required property var modelData
-                            objectName: "layoutColumnOption" + modelData
+                            required property int number
+                            objectName: "layoutColumnOption" + number
                             width: columnPicker.popup.width
                             height: 44
-                            text: String(modelData)
+                            text: String(number)
                             font.pixelSize: root.smallRows ? 18 : 20
                         }
                         onActivated: index => {
                             root.columnsSelected(index + 1)
-                            currentIndex = Qt.binding(() => root.selectedColumns - 1)
+                            currentIndex = Qt.binding(() => Math.min(root.selectedColumns, count) - 1)
                         }
                     }
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     Label {
-                        text: "Scale"
+                        text: "Text Scaling"
                         color: "white"
                         font.pixelSize: 18
                         Layout.fillWidth: true
@@ -130,10 +142,10 @@ CabPageTab {
                         objectName: "layoutScaleSpinner"
                         spacing: 4
                         Accessible.role: Accessible.SpinBox
-                        Accessible.name: "Scale " + Number(root.scale).toFixed(1)
+                        Accessible.name: "Text Scaling " + Number(root.scale).toFixed(1)
                         CabButton {
                             objectName: "layoutScaleDecrease"
-                            Accessible.name: "Decrease scale"
+                            Accessible.name: "Decrease text scaling"
                             text: "−"
                             font.pixelSize: 26
                             Layout.preferredWidth: 52
@@ -154,7 +166,7 @@ CabPageTab {
                         }
                         CabButton {
                             objectName: "layoutScaleIncrease"
-                            Accessible.name: "Increase scale"
+                            Accessible.name: "Increase text scaling"
                             text: "+"
                             font.pixelSize: 26
                             Layout.preferredWidth: 52

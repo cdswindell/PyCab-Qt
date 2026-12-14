@@ -14,7 +14,7 @@ from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 # noinspection SpellCheckingInspection
 OPTIONS_CHECKS = r"""
             for panel, has_filters in [
-                ("accessories", False), ("operating", False), ("power", True),
+                ("accessories", True), ("operating", False), ("power", True),
                 ("switches", True), ("routes", True),
             ]:
                 controller.selectPanel(panel)

@@ -79,22 +79,20 @@ def occupy(monkeypatch, *devices):
 
 
 @pytest.mark.parametrize(
-    ("sequence", "right_to_left", "left_to_right"),
+    ("sequence", "expected"),
     [
-        (IrdaSequence.NONE, "None", "None"),
-        (IrdaSequence.CROSSING_GATE_NONE, "Crossing Gate", "None"),
-        (IrdaSequence.NONE_CROSSING_GATE, "None", "Crossing Gate"),
-        (IrdaSequence.BELL_NONE, "Bell", "None"),
-        (IrdaSequence.NONE_BELL, "None", "Bell"),
-        (IrdaSequence.JOURNEY_BEGIN_JOURNEY_END, "Journey Begin", "Journey End"),
-        (IrdaSequence.JOURNEY_END_JOURNEY_BEGIN, "Journey End", "Journey Begin"),
-        (IrdaSequence.SLOW_SPEED_NORMAL_SPEED, "Slow Speed", "Normal Speed"),
-        (IrdaSequence.NORMAL_SPEED_SLOW_SPEED, "Normal Speed", "Slow Speed"),
+        (IrdaSequence.NONE, "No Action"),
+        (IrdaSequence.CROSSING_GATE_NONE, "R → L: Sound Horn · L → R: None"),
+        (IrdaSequence.NONE_CROSSING_GATE, "R → L: None · L → R: Sound Horn"),
+        (IrdaSequence.BELL_NONE, "R → L: Bell · L → R: None"),
+        (IrdaSequence.NONE_BELL, "R → L: None · L → R: Bell"),
+        (IrdaSequence.JOURNEY_BEGIN_JOURNEY_END, "R → L: Begin · L → R: End"),
+        (IrdaSequence.JOURNEY_END_JOURNEY_BEGIN, "R → L: End · L → R: Begin"),
+        (IrdaSequence.SLOW_SPEED_NORMAL_SPEED, "R → L: Slow Speed · L → R: Normal Speed"),
+        (IrdaSequence.NORMAL_SPEED_SLOW_SPEED, "R → L: Normal Speed · L → R: Slow Speed"),
     ],
 )
-def test_sensor_roster_summary_names_each_action_direction(
-    controller, sent, monkeypatch, sequence, right_to_left, left_to_right
-):
+def test_sensor_roster_summary_names_each_action_direction(controller, sent, monkeypatch, sequence, expected):
     state = IrdaState()
     state.update(IrdaReq(50, PdiCommand.IRDA_RX, IrdaAction.SEQUENCE, sequence=sequence))
     monkeypatch.setattr(
@@ -110,7 +108,7 @@ def test_sensor_roster_summary_names_each_action_direction(
     controller.reload()
 
     assert len(controller.rows) == 1
-    assert controller.rows[0]["stateSummary"] == f"R → L: {right_to_left} · L → R: {left_to_right}"
+    assert controller.rows[0]["stateSummary"] == expected
     assert sent == []
 
 

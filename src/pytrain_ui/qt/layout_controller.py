@@ -82,6 +82,7 @@ class LayoutController(QObject):
         self._motor_views = {}
         self._revision = 0
         self._held_address = 0
+        self._held_key = ""
         self._selected_key = ""
         self._target = {"scope": "", "tmccId": 0}
         self._error = ""
@@ -283,7 +284,7 @@ class LayoutController(QObject):
                 continue
             if self._panel == "motors" and kind != "AMC2":
                 continue
-            if self._panel == "accessories" and kind in {"OPERATING", "AMC2", "BPC2"}:
+            if self._panel == "accessories" and kind not in {"BPC2", "ASC2", "SENSOR"}:
                 continue
             if self._panel not in {"operating", "motors", "accessories"}:
                 continue
@@ -439,20 +440,24 @@ class LayoutController(QObject):
     @Slot(str, bool)
     def hold(self, key: str, pressed: bool) -> None:
         if not pressed:
-            self.releaseRosterHold()
+            if self._held_key == key:
+                self.releaseRosterHold()
             return
         if self._closed:
             return
         row = next((item for item in self._rows if item["key"] == key), None)
         if row is not None and row["kind"] == "ASC2" and not row.get("uncoupler") and not self._held_address:
-            self.accessories.holdQuickAction(row["tmccId"], True)
+            # Operation signals can synchronously remove the key and release its hold.
             self._held_address = row["tmccId"]
+            self._held_key = key
+            self.accessories.holdQuickAction(self._held_address, True)
 
     @Slot()
     def releaseRosterHold(self) -> None:
         if self._held_address:
             self.accessories.holdQuickAction(self._held_address, False)
             self._held_address = 0
+            self._held_key = ""
 
     @Slot()
     def halt(self) -> None:

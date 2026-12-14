@@ -10,19 +10,48 @@ ColumnLayout {
         : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy) * (smallRows ? 0.75 : 1)
     property bool showTabs: typeof layoutShowTabs === "undefined" ? true : layoutShowTabs
     readonly property bool filterTabsVisible: showTabs && filters.length > 0
+    onShowTabsChanged: if (!showTabs) {
+        typeFilter = "ALL"
+        stateFilter = -2
+        if (controller) controller.releaseRosterHold()
+        if (list) list.positionViewAtBeginning()
+    }
     property string sortKey: "tmccId"
     property int stateFilter: -2
+    property string typeFilter: "ALL"
+    readonly property color accent: panel === "accessories" && typeFilter !== "ALL"
+        ? controller.rows.find(row => row.kind === typeFilter)?.categoryAccent || controller.accent
+        : controller.accent
     property bool showUnnamed: false
     readonly property string panel: controller.panel
     // Only mixed compact hardware rows need variable heights; other catalogs stay virtualized.
     readonly property bool compactAccessories: smallRows && panel === "accessories"
     readonly property Item activeView: compactAccessories ? compactList : uniformList
     readonly property bool supportsUnnamed: ["power", "switches", "accessories"].includes(panel)
-    readonly property var filters: panel === "power" ? ["All", "On", "Off"]
+    readonly property var eligibleRows: controller.rows.filter(row =>
+        panel === "operating" || supportsUnnamed && showUnnamed || row.name && !row.inactive)
+    readonly property var accessoryFilters: [
+        {key: "ALL", label: "All"},
+        {key: "BPC2", label: "Track Power", subLabel: "BPC2"},
+        {key: "ASC2", label: "Accessory", subLabel: "ASC2"},
+        {key: "SENSOR", label: "Sensor", subLabel: "IRDA"}
+    ].filter(filter => filter.key === "ALL" ? eligibleRows.length > 0
+        : eligibleRows.some(row => row.kind === filter.key))
+    readonly property var filters: panel === "accessories" ? accessoryFilters
+        : panel === "power" ? ["All", "On", "Off"]
         : panel === "switches" ? ["All", "Thru", "Out"]
         : panel === "routes" ? ["All", "Aligned", "Unset"] : []
-    readonly property var rows: controller.rows.filter(row =>
-        (panel === "operating" || supportsUnnamed && showUnnamed || row.name && !row.inactive) && (stateFilter === -2 || row.state === stateFilter)
+    onAccessoryFiltersChanged: {
+        if (!accessoryFilters.some(filter => filter.key === typeFilter))
+            typeFilter = "ALL"
+    }
+    onTypeFilterChanged: if (list) {
+        controller.releaseRosterHold()
+        list.positionViewAtBeginning()
+    }
+    readonly property var rows: eligibleRows.filter(row =>
+        (panel !== "accessories" || typeFilter === "ALL" || row.kind === typeFilter)
+            && (stateFilter === -2 || row.state === stateFilter)
     ).slice().sort((a,b) => sortKey === "tmccId" ? a.tmccId - b.tmccId || a.scope.localeCompare(b.scope)
         : String(a[sortKey] || "").localeCompare(String(b[sortKey] || ""), undefined, {numeric: true}) || a.tmccId - b.tmccId)
     onRowsChanged: if (tileModel) syncTiles()
@@ -77,7 +106,7 @@ ColumnLayout {
     readonly property bool stackedThumbnails: thumbnails && columnCount > 1 && !smallRows
     readonly property real readability: Math.max(0, Math.min(1, (nominalTileWidth / sizeScale - 340) / 280))
     readonly property int roadNameSize: Math.round((smallRows ? 24 : 22 + 16.5 * readability) * sizeScale)
-    readonly property int stateLabelSize: Math.round((18 + 6 * readability) * sizeScale)
+    readonly property int stateLabelSize: Math.max(1, Math.round((18 + 6 * readability) * sizeScale) - 2)
     readonly property real nameTextHeight: (smallRows ? 1 : 2) * Math.ceil(nameMetrics.height) + 2 * sizeScale
     readonly property real badgeContentHeight: Math.ceil(badgeNumberMetrics.height)
         + (hasRoadNumbers ? Math.ceil(badgeRoadMetrics.height) : 0) + (smallRows ? 0 : 8) * sizeScale
@@ -88,7 +117,10 @@ ColumnLayout {
             model: root.rows.filter(row => row.kind === "SENSOR")
             Text {
                 required property var modelData
-                width: Math.max(1, root.nominalTileWidth - 20 * root.sizeScale)
+                width: Math.max(1, root.smallRows
+                    ? root.nominalTileWidth - root.badgeWidth
+                        - (modelData.imageSource ? 64 * root.sizeScale : 0) - 8 * root.sizeScale - 18
+                    : root.nominalTileWidth - 20 * root.sizeScale)
                 text: modelData.stateSummary || ""
                 font.family: stateMetrics.font.family
                 font.pixelSize: stateMetrics.font.pixelSize
@@ -118,7 +150,9 @@ ColumnLayout {
         for (let index = 0; index < rows.length; ++index) {
             const row = Math.floor(index / columnCount)
             const summary = summaryHeights[rows[index].key] || 0
-            const height = Math.ceil(baseTileCellHeight + (summary > 0 ? summary + 6 * sizeScale : 0))
+            const height = Math.ceil(summary > 0 && smallRows
+                ? Math.max(baseTileCellHeight, nameTextHeight + summary + 16 * sizeScale)
+                : baseTileCellHeight + (summary > 0 ? summary + 6 * sizeScale : 0))
             result[row] = Math.max(result[row] || 0, height)
         }
         return result
@@ -134,7 +168,7 @@ ColumnLayout {
     readonly property bool contentOverflows: (compactAccessories ? compactContentHeight
         : Math.ceil(rows.length / columnCount) * tileCellHeight - 6 * sizeScale) > list.height + 0.5
     onColumnCountChanged: if (list) list.positionViewAtBeginning()
-    onPanelChanged: { optionsTab.closeOptions(); stateFilter = -2; list.positionViewAtBeginning() }
+    onPanelChanged: { optionsTab.closeOptions(); stateFilter = -2; typeFilter = "ALL"; list.positionViewAtBeginning() }
     onVisibleChanged: if (!visible) optionsTab.closeOptions()
     spacing: 4
     RowLayout {
@@ -191,13 +225,33 @@ ColumnLayout {
                 Repeater {
                     model: root.filters
                     CabPageTab {
-                        required property string modelData
+                        id: filterTab
+                        required property var modelData
                         required property int index
-                        objectName: "layoutFilter" + modelData
-                        width: 120 * root.sizeScale; height: 60 * root.sizeScale; text: modelData
+                        readonly property bool accessoryType: root.panel === "accessories"
+                        readonly property string filterKey: accessoryType ? modelData.key : modelData
+                        objectName: "layoutFilter" + filterKey
+                        width: accessoryType ? Math.max(90, filterCaptionMetrics.advanceWidth + 16)
+                            : 120 * root.sizeScale
+                        height: 60 * root.sizeScale
+                        text: accessoryType ? modelData.label : modelData
+                        subLabel: accessoryType ? modelData.subLabel || "" : ""
+                        subLabelColor: accessoryType
+                            ? root.eligibleRows.find(row => row.kind === filterKey)?.categoryAccent || contentItem.color
+                            : contentItem.color
                         labelPixelSize: 22 * root.sizeScale
-                        checked: root.stateFilter === (index === 0 ? -2 : index === 1 ? 1 : 0)
-                        onClicked: root.stateFilter = index === 0 ? -2 : index === 1 ? 1 : 0
+                        checked: accessoryType ? root.typeFilter === filterKey
+                            : root.stateFilter === (index === 0 ? -2 : index === 1 ? 1 : 0)
+                        onClicked: {
+                            if (accessoryType) root.typeFilter = filterKey
+                            else root.stateFilter = index === 0 ? -2 : index === 1 ? 1 : 0
+                        }
+                        TextMetrics {
+                            id: filterCaptionMetrics
+                            text: filterTab.text
+                            font.bold: true
+                            font.pixelSize: 22 * root.sizeScale
+                        }
                     }
                 }
             }
@@ -329,32 +383,89 @@ ColumnLayout {
                 value: root.rowOffsets[Math.floor(tile.index / root.columnCount)] || 0
             }
             activateOnRelease: true
-            activateOnHold: modelData.kind === "ASC2" && !modelData.uncoupler
-            property bool holdActive: false
-            function releaseHold() {
-                if (holdActive) {
-                    holdActive = false
-                    root.controller.hold(modelData.key, false)
+            readonly property bool hasHold: modelData.kind === "ASC2" && !modelData.uncoupler
+            readonly property bool inlineSensor: root.smallRows && modelData.kind === "SENSOR"
+            pointerTarget: tileBody
+            // A sustained body press remains a toggle on release, never a relay hold.
+            activateOnHold: tile.hasHold
+            property bool bodyHeld: false
+            onGestureHeld: bodyHeld = true
+            onClicked: {
+                bodyHeld = false
+                root.controller.activate(modelData.key)
+            }
+            onPressedChanged: if (!pressed && bodyHeld) {
+                bodyHeld = false
+                if (!interactionCanceled && enabled && visible && !destroying)
+                    root.controller.activate(modelData.key)
+            }
+            Item {
+                id: tileBody
+                // Hit-test above the visual content, outside the separate Hold key.
+                z: 1
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: holdKey.visible ? holdKey.left : parent.right
+                anchors.rightMargin: holdKey.visible ? 4 * root.sizeScale : 0
+            }
+            CabButton {
+                id: holdKey
+                objectName: "layoutHold:" + tile.modelData.key
+                visible: tile.hasHold
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.margins: 1
+                width: Math.max(48, 80 * root.sizeScale)
+                text: "Hold"
+                font.pixelSize: Math.max(10, 18 * root.sizeScale)
+                compact: true
+                showRepeatDecorator: true
+                decoratorScale: 0.65
+                activateOnRelease: true
+                leftPadding: 4
+                rightPadding: 4
+                topPadding: 2
+                bottomPadding: 2
+                property string heldKey: ""
+                function releaseHold() {
+                    if (!heldKey) return
+                    const key = heldKey
+                    heldKey = ""
+                    root.controller.hold(key, false)
+                }
+                onPressedChanged: {
+                    if (pressed) {
+                        heldKey = tile.modelData.key
+                        root.controller.hold(heldKey, true)
+                    } else releaseHold()
+                }
+                onPressCanceled: releaseHold()
+                onEnabledChanged: if (!enabled) releaseHold()
+                onVisibleChanged: if (!visible) releaseHold()
+                Component.onDestruction: releaseHold()
+                contentItem: Label {
+                    text: holdKey.text
+                    font: holdKey.font
+                    color: holdKey.enabled ? "white" : "#7d8591"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignBottom
                 }
             }
-            onClicked: root.controller.activate(modelData.key)
-            onGestureHeld: {
-                holdActive = true
-                root.controller.hold(modelData.key, true)
-            }
-            onPressedChanged: if (!pressed) releaseHold()
-            Component.onDestruction: releaseHold()
             topPadding: (root.smallRows ? 4 : 10) * root.sizeScale
             bottomPadding: topPadding
             leftPadding: topPadding
-            rightPadding: topPadding
+            rightPadding: topPadding + (tile.hasHold ? holdKey.width + 4 * root.sizeScale : 0)
             readonly property bool routePending: root.panel === "routes"
                 && (root.controller.routes.pendingRouteIds || []).indexOf(modelData.tmccId) >= 0
             property color color: modelData.state === 1 ? "#264c40" : modelData.state === 0 ? "#51442f" : "#27343f"
             background: Rectangle {
                 radius: 8
                 color: tile.color
-                border.color: tile.modelData.state === 1 ? "#567d69" : tile.modelData.state === 0 ? "#8b7652" : "#5b6c7d"
+                border.color: root.panel === "accessories" && tile.modelData.categoryAccent
+                    ? tile.modelData.categoryAccent
+                    : tile.modelData.state === 1 ? "#567d69" : tile.modelData.state === 0 ? "#8b7652" : "#5b6c7d"
                 Rectangle {
                     objectName: "layoutRoutePendingGlow:" + tile.modelData.tmccId
                     anchors.fill: parent
@@ -379,13 +490,13 @@ ColumnLayout {
                 + (modelData.kind === "SENSOR" && modelData.stateSummary ? " " + modelData.stateSummary : "")
             contentItem: GridLayout {
                 columns: 3
-                rowSpacing: 6 * root.sizeScale
+                rowSpacing: (tile.inlineSensor ? 2 : 6) * root.sizeScale
                 columnSpacing: 9
                 Rectangle {
                     objectName: "layoutTileBadge:" + tile.modelData.key
                     Layout.row: 0
                     Layout.column: 0
-                    Layout.rowSpan: root.stackedThumbnails ? 2 : 1
+                    Layout.rowSpan: tile.inlineSensor || root.stackedThumbnails ? 2 : 1
                     Layout.preferredWidth: root.badgeWidth
                     Layout.fillHeight: true
                     radius: 6
@@ -418,7 +529,8 @@ ColumnLayout {
                     Layout.row: 0
                     Layout.column: 1
                     Layout.columnSpan: root.stackedThumbnails ? 2 : 1
-                    Layout.alignment: Qt.AlignLeft
+                    Layout.rowSpan: tile.inlineSensor ? 2 : 1
+                    Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                     source: visible ? tile.modelData.imageSource : ""
                     Layout.preferredWidth: visible ? 64 * root.sizeScale : 0
                     Layout.preferredHeight: 50 * root.sizeScale
@@ -445,10 +557,12 @@ ColumnLayout {
                 Label {
                     objectName: "layoutTileSummary:" + tile.modelData.key
                     Layout.row: root.stackedThumbnails ? 2 : 1
-                    Layout.column: 0
-                    Layout.columnSpan: 3
+                    Layout.column: tile.inlineSensor ? 2 : 0
+                    Layout.columnSpan: tile.inlineSensor ? 1 : 3
                     Layout.fillWidth: true
+                    Layout.fillHeight: tile.inlineSensor
                     Layout.minimumWidth: 0
+                    verticalAlignment: tile.inlineSensor ? Text.AlignVCenter : Text.AlignTop
                     visible: text.length > 0
                     text: tile.modelData.kind === "SENSOR" ? tile.modelData.stateSummary || "" : ""
                     color: "#78c9f0"
