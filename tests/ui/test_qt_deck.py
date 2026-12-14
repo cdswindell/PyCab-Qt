@@ -9,6 +9,7 @@ import pytest
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab, run_deck
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP, run_native_program
+from tests.ui.native_tcp_diagnostic import run_tcp_program
 
 
 def test_deck_platform_uses_two_pane_entrypoint() -> None:
@@ -3667,7 +3668,7 @@ def factory(argv):
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("mode", ["single", "deck"])
 def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mode: str) -> None:
-    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=(mode,), timeout=20)
+    result = run_tcp_program(run_native_program, TCP_FEEDBACK_CHILD, arguments=(mode,), timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
     assert "TCP_RESET_PRESENTATION_OK" in result.stdout
@@ -3675,7 +3676,7 @@ def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mo
 
 @pytest.mark.qt_gui
 def test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation():
-    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=("deck", "hold-publication"), timeout=20)
+    result = run_tcp_program(run_native_program, TCP_FEEDBACK_CHILD, arguments=("deck", "hold-publication"), timeout=20)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "TCP_RESET_PUBLICATION deck pane_speed 7" in result.stdout
     assert "Published Reset feedback must reach the selected cab" in result.stderr
@@ -3684,7 +3685,9 @@ def test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation():
 
 @pytest.mark.qt_gui
 def test_equal_snapshot_recapture_accepts_the_earlier_selected_publication():
-    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=("single", "duplicate-publication"), timeout=20)
+    result = run_tcp_program(
+        run_native_program, TCP_FEEDBACK_CHILD, arguments=("single", "duplicate-publication"), timeout=20
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "TCP_EQUAL_RECAPTURE retained earlier equal published frame" in result.stdout
     assert "TCP_RESET_PRESENTATION_OK single" in result.stdout
