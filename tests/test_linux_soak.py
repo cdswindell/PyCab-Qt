@@ -80,11 +80,22 @@ def _report(directory: Path, iteration: int, status: str = "failed"):
             "failures": int(status == "failed"),
             "errors": 0,
             "skipped": 0,
+            runner.RETURN_CODE: 0 if status == "passed" else 1,
+            "timed_out": False,
+            "cleanup_needed": False,
             "failed_test_cases": [{"id": "same::failure"}] if status == "failed" else [],
+            "test_case_ids": ["same::failure"],
             "elapsed_seconds": 2,
         }
         for name in ("units", "functional")
     ]
+    directory.mkdir(parents=True, exist_ok=True)
+    for phase in phases:
+        failure = '<failure message="failure"/>' if status == "failed" else ""
+        (directory / f"{phase['name']}.xml").write_text(
+            f'<testsuite><testcase classname="same" name="failure">{failure}</testcase></testsuite>',
+            encoding="utf-8",
+        )
     runner.write_json(
         directory / "iteration.json",
         {
@@ -112,7 +123,7 @@ def test_aggregation_retains_each_failed_iteration_and_detects_missing_reports(t
 
 
 @pytest.mark.parametrize("corruption", ["duplicate", "malformed", "revision", "empty"])
-def test_aggregation_never_treats_invalid_reports_as_success(tmp_path, corruption):
+def test_aggregation_never_treats_invalid_reports_as_success(tmp_path, corruption: str):
     _report(tmp_path / "one", 1, "passed")
     if corruption == "duplicate":
         _report(tmp_path / "two", 1, "passed")
@@ -152,7 +163,7 @@ def test_clean_functional_summary_explicitly_leaves_diagnostics_unreported(tmp_p
 
 
 @pytest.mark.parametrize("corruption", ["legacy_policy", "extra_diagnostic", "duplicate_phase", "missing_functional"])
-def test_passing_aggregate_requires_exact_functional_policy(tmp_path, corruption):
+def test_passing_aggregate_requires_exact_functional_policy(tmp_path, corruption: str):
     _report(tmp_path / "one", 1, "passed")
     path = tmp_path / "one" / "iteration.json"
     report = json.loads(path.read_text(encoding="utf-8"))
@@ -168,3 +179,123 @@ def test_passing_aggregate_requires_exact_functional_policy(tmp_path, corruption
     summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
     assert summary["status"] == "failed" and summary["problems"]
     assert summary["passed_iterations"] == []
+
+
+@pytest.mark.parametrize("kind", ["skip", "cleanup", "timeout", "exit", "missing_cleanup", "empty", "bad_count"])
+def test_phase_requires_complete_clean_execution(kind: str):
+    phase = {
+        runner.RETURN_CODE: 0,
+        "timed_out": False,
+        "cleanup_needed": False,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "failed_test_cases": [],
+    }
+    assert runner.phase_is_clean(phase)
+    if kind == "skip":
+        phase["skipped"] = 1
+    elif kind == "cleanup":
+        phase["cleanup_needed"] = True
+    elif kind == "timeout":
+        phase["timed_out"] = True
+    elif kind == "exit":
+        phase[runner.RETURN_CODE] = 1
+    elif kind == "missing_cleanup":
+        del phase["cleanup_needed"]
+    elif kind == "empty":
+        phase["tests"] = 0
+    else:
+        phase["tests"] = True
+    assert not runner.phase_is_clean(phase)
+
+
+@pytest.mark.parametrize(
+    "kind", ["skip", "cleanup", "raw_skip", "raw_missing", "raw_failure", "raw_count", "raw_identity"]
+)
+def test_saved_passing_status_cannot_hide_unclean_or_different_raw_result(tmp_path, kind: str):
+    _report(tmp_path / "one", 1, "passed")
+    path = tmp_path / "one" / "iteration.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if kind in {"skip", "cleanup"}:
+        report["phases"][0]["skipped" if kind == "skip" else "cleanup_needed"] = 1 if kind == "skip" else True
+        runner.write_json(path, report)
+    else:
+        raw = path.parent / "units.xml"
+        if kind == "raw_missing":
+            raw.unlink()
+        else:
+            child = {"raw_skip": "<skipped/>", "raw_failure": "<failure/>", "raw_count": "", "raw_identity": ""}[kind]
+            second = '<testcase classname="other" name="second"/>' if kind == "raw_count" else ""
+            owner = "wrong" if kind == "raw_identity" else "same"
+            raw.write_text(
+                f'<testsuite><testcase classname="{owner}" name="failure">{child}</testcase>{second}</testsuite>'
+            )
+    summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
+    assert summary["status"] == "failed"
+    assert summary["problems"]
+    assert not summary["passed_iterations"]
+
+
+@pytest.mark.parametrize("kind", ["skip", "cleanup"])
+def test_iteration_preserves_unclean_evidence_and_continues_next_phase(tmp_path, monkeypatch, kind: str):
+    seen = []
+
+    def execute(_command, _repository, _environment, log, _timeout):
+        name = log.stem
+        seen.append(name)
+        log.write_text("retained phase output")
+        skipped = '<skipped message="controlled skip"/>' if name == "units" and kind == "skip" else ""
+        log.with_suffix(".xml").write_text(
+            f'<testsuite><testcase classname="{name}" name="case">{skipped}</testcase></testsuite>'
+        )
+        return {
+            runner.RETURN_CODE: 0,
+            "timed_out": False,
+            "cleanup_needed": name == "units" and kind == "cleanup",
+            "elapsed_seconds": 0.0,
+        }
+
+    monkeypatch.setattr(runner, "execute", execute)
+    result = runner.run_iteration(tmp_path, tmp_path / "out", 1, 73, "source", "harness")
+    assert seen == ["units", "functional"]
+    assert result["status"] == "failed"
+    assert [phase["status"] for phase in result["phases"]] == ["failed", "passed"]
+    assert (tmp_path / "out/units.xml").exists()
+    assert (tmp_path / "out/units.log").read_text() == "retained phase output"
+    assert result["phases"][0]["skipped" if kind == "skip" else "cleanup_needed"]
+
+
+@pytest.mark.parametrize("cases", ['<testcase name="same"/><testcase name="same"/>', '<testcase classname="missing"/>'])
+def test_raw_junit_rejects_duplicate_or_missing_case_identity(tmp_path, cases):
+    path = tmp_path / "cases.xml"
+    path.write_text(f"<testsuite>{cases}</testsuite>")
+    assert runner.junit_result(path)["report_error"] == "Missing or duplicate test identity"
+
+
+def test_aggregate_compares_raw_identity_cohort_between_clean_iterations(tmp_path):
+    _report(tmp_path / "one", 1, "passed")
+    _report(tmp_path / "two", 2, "passed")
+    path = tmp_path / "two/iteration.json"
+    report = json.loads(path.read_text())
+    report["phases"][0]["test_case_ids"] = ["different::case"]
+    runner.write_json(path, report)
+    (path.parent / "units.xml").write_text('<testsuite><testcase classname="different" name="case"/></testsuite>')
+    summary = runner.aggregate_reports(tmp_path, 2, "source", "harness")
+    assert summary["status"] == "failed"
+    assert summary["problems"] == ["Test identity cohort changed for units in iteration 2"]
+
+
+@pytest.mark.parametrize("expected", [0, 101, True])
+def test_aggregate_rejects_invalid_expected_iteration_count(tmp_path, expected):
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        runner.aggregate_reports(tmp_path, expected, "source", "harness")
+
+
+def test_boolean_iteration_cannot_acknowledge_first_integer_iteration(tmp_path):
+    _report(tmp_path / "one", True, "passed")
+    summary = runner.aggregate_reports(tmp_path, 1, "source", "harness")
+    assert summary["status"] == "failed"
+    assert summary["missing_iterations"] == [1]
+    assert summary["problems"]
