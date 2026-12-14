@@ -1134,12 +1134,88 @@ def factory(argv):
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             touch = QTest.createTouchDevice()
+            from tests.ui.native_deck_support import wait_for_native_layout as observe_admin_layout
+            from tests.ui.native_deck_support import wait_for_native_target as ready_admin_target
+
+            def admin_graph(pane, workspace, controller):
+                if (pane.workspace is not workspace or not workspace.property("manageVisible")
+                        or not pane.input_state.get("manageScroll")):
+                    return None
+                names = {"panel": "managePyTrainPanel", "scroll": "managePyTrainScroll",
+                         "hint": "managePyTrainScrollHint", "bar": "managePyTrainScrollBar",
+                         "close": "managePyTrainCloseButton"}
+                graph = {key: workspace.findChild(QObject, name) for key, name in names.items()}
+                if any(item is None for item in graph.values()) or graph["panel"].property("admin") is not controller:
+                    return None
+                graph["flick"] = graph["scroll"].property("contentItem")
+                return graph if graph["flick"] is not None else None
+
+            def admin_layout_items(pane, workspace, controller):
+                graph = admin_graph(pane, workspace, controller)
+                if graph is None:
+                    return None
+                return [workspace, *[graph[key] for key in ("panel", "scroll", "flick", "close")],
+                        *[graph[key] for key in ("hint", "bar") if graph[key].isVisible()]]
+
+            def position_admin(pane, workspace, controller, flick, value):
+                before, changed, issued = flick.property("contentY"), [], [False]
+                def observed():
+                    if issued[0]:
+                        changed.append(True)
+                flick.contentYChanged.connect(observed)
+                try:
+                    issued[0] = True
+                    flick.setProperty("contentY", value)
+                    wait_until(lambda: before == value or bool(changed),
+                               "The current Admin scroll action must be admitted")
+                    observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                    graph = admin_graph(pane, workspace, controller)
+                    assert graph is not None and graph["flick"] is flick
+                except BaseException as primary:
+                    try:
+                        assert flick.contentYChanged.disconnect(observed) is not False
+                    except BaseException as cleanup:
+                        primary.add_note("Admin position cleanup failed: " + type(cleanup).__name__)
+                    raise
+                else:
+                    assert flick.contentYChanged.disconnect(observed) is not False
+
+            def observe_admin_drag(pane, workspace, controller, flick, gesture):
+                changed, issued = [], [False]
+                def observed():
+                    if issued[0]:
+                        changed.append(True)
+                flick.contentYChanged.connect(observed)
+                try:
+                    issued[0] = True
+                    gesture()
+                    wait_until(lambda: bool(changed) and not any(flick.property(key)
+                               for key in ("dragging", "moving", "flicking")),
+                               "The originating Admin drag must move and finish its actual motion")
+                    graph = admin_graph(pane, workspace, controller)
+                    assert graph is not None and graph["flick"] is flick
+                    observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                    graph = admin_graph(pane, workspace, controller)
+                    assert graph is not None and graph["flick"] is flick
+                    assert not any(flick.property(key) for key in ("dragging", "moving", "flicking"))
+                except BaseException as primary:
+                    try:
+                        assert flick.contentYChanged.disconnect(observed) is not False
+                    except BaseException as cleanup:
+                        primary.add_note("Admin drag cleanup failed: " + type(cleanup).__name__)
+                    raise
+                else:
+                    assert flick.contentYChanged.disconnect(observed) is not False
+
             for target, pane in (("left", deck.left), ("right", deck.right)):
                 deck.focusPane(target)
-                pane.workspace.setProperty("manageVisible", True)
-                QTest.qWait(60)
-                scroll = pane.workspace.findChild(QObject, "managePyTrainScroll")
-                flick = scroll.property("contentItem")
+                workspace = pane.workspace
+                controller = pane.controllers["managePyTrainController"]
+                workspace.setProperty("manageVisible", True)
+                observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
+                graph = admin_graph(pane, workspace, controller)
+                assert graph is not None
+                scroll, flick = graph["scroll"], graph["flick"]
                 assert flick.property("contentHeight") > flick.height()
                 hint = pane.workspace.findChild(QObject, "managePyTrainScrollHint")
                 bar = pane.workspace.findChild(QObject, "managePyTrainScrollBar")
@@ -1148,41 +1224,48 @@ def factory(argv):
                 assert bar.isVisible() and bar.width() == 14
                 gap = close.mapToScene(QPointF(0,0)).y() - scroll.mapToScene(QPointF(0,scroll.height())).y()
                 assert gap <= 40, "Use more of the former footer gap for scrolling"
-                flick.setProperty("contentY", flick.property("contentHeight") - flick.height())
-                QTest.qWait(30)
+                position_admin(pane, workspace, controller, flick, flick.property("contentHeight") - flick.height())
                 assert hint.property("text") == "▲ More above"
-                flick.setProperty("contentY", flick.property("contentHeight") / 3)
-                QTest.qWait(30)
+                position_admin(pane, workspace, controller, flick, flick.property("contentHeight") / 3)
                 assert hint.property("text") == "More below ▼", "Show one hint while mid-scroll"
-                flick.setProperty("contentY", 0)
-                admin = pane.controllers["managePyTrainController"]
-                with patch.object(admin, "canRun", return_value=True), patch.object(admin, "run") as run:
+                position_admin(pane, workspace, controller, flick, 0)
+                admin = controller
+                with (patch.object(admin, "canRun", return_value=True), patch.object(admin, "run") as run,
+                      patch("pytrain_ui.qt.admin_controller.Thread") as command_jobs):
+                    panel = graph["panel"]
+                    previous_revision = panel.property("revision")
                     admin.changed.emit()
-                    QTest.qWait(20)
+                    wait_until(lambda: panel.property("revision") > previous_revision,
+                               "The current Admin view must acknowledge its controller availability")
+                    observe_admin_layout(window, lambda: admin_layout_items(pane, workspace, controller))
                     for use_touch, start_on_button in ((False, False), (False, True), (True, False), (True, True)):
-                        flick.setProperty("contentY", 0)
-                        QTest.qWait(30)
+                        position_admin(pane, workspace, controller, flick, 0)
                         if start_on_button:
                             button = pane.workspace.findChild(QObject, "reloadDatabaseButton")
-                            point = button.mapToScene(button.boundingRect().center()).toPoint()
+                            current_button, point = ready_admin_target(window, lambda: button
+                                if admin_graph(pane, workspace, controller) is not None
+                                and workspace.findChild(QObject, "reloadDatabaseButton") is button else None)
+                            assert current_button is button
                         else:
                             point = flick.mapToScene(QPointF(flick.width() / 2, flick.height() * .65)).toPoint()
-                        if use_touch:
-                            QTest.touchEvent(window, touch).press(0, point, window).commit()
-                        else:
-                            QTest.mousePress(window, Qt.LeftButton, pos=point)
-                        QTest.qWait(20)
-                        for distance in (25, 55, 90):
+                        def perform_drag():
                             if use_touch:
-                                QTest.touchEvent(window, touch).move(0, point - QPoint(0, distance), window).commit()
+                                QTest.touchEvent(window, touch).press(0, point, window).commit()
                             else:
-                                QTest.mouseMove(window, point - QPoint(0, distance))
+                                QTest.mousePress(window, Qt.LeftButton, pos=point)
                             QTest.qWait(20)
-                        if use_touch:
-                            QTest.touchEvent(window, touch).release(0, point - QPoint(0, 90), window).commit()
-                        else:
-                            QTest.mouseRelease(window, Qt.LeftButton, pos=point - QPoint(0, 90))
-                        QTest.qWait(200)
+                            for distance in (25, 55, 90):
+                                if use_touch:
+                                    QTest.touchEvent(window, touch).move(
+                                    0, point - QPoint(0, distance), window).commit()
+                                else:
+                                    QTest.mouseMove(window, point - QPoint(0, distance))
+                                QTest.qWait(20)
+                            if use_touch:
+                                QTest.touchEvent(window, touch).release(0, point - QPoint(0, 90), window).commit()
+                            else:
+                                QTest.mouseRelease(window, Qt.LeftButton, pos=point - QPoint(0, 90))
+                        observe_admin_drag(pane, workspace, controller, flick, perform_drag)
                         assert flick.property("contentY") > 20, (
                             target,
                             use_touch,
@@ -1192,6 +1275,10 @@ def factory(argv):
                             flick.property("contentHeight"),
                         )
                         run.assert_not_called()
+                        command_jobs.assert_not_called()
+                        if start_on_button:
+                            assert button.property("deferForHold") and button.property("holdThreshold") == 1000
+                            assert not button.property("pressed") and not button.property("holdTriggered")
                     flick.setProperty("interactive", False)
                     flick.setProperty("interactive", True)
                     flick.setProperty("contentY", 0)
@@ -1228,6 +1315,7 @@ def factory(argv):
                     deck._router.handle(DeckAction("quilling_horn", target, 0.0, "changed"))
                     assert flick.property("contentY") == stopped
                     run.assert_not_called()
+                    command_jobs.assert_not_called()
                 closed = []
                 panel = pane.workspace.findChild(QObject, "managePyTrainPanel")
                 panel.closeRequested.connect(lambda: closed.append(True))
@@ -1557,14 +1645,230 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         try:
-            from PySide6.QtQml import QQmlEngine, QQmlExpression
+            from PySide6.QtQml import QQmlEngine, QQmlExpression, QJSValue
+            from contextlib import ExitStack
+            import json
+            from tests.ui.native_deck_support import wait_for_native_layout as observe_panel_layout
+            from pytrain.protocol.constants import CommandScope
+            from pytrain_ui.qt.cab_commands import QueuedCabCommands
             window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
+            # Borrowed child wrappers require their current parent wrappers through observation.
+            # This retains no C++ ownership and is replaced only after reacquiring the live graph.
+            panel_graph, entry_graph = [], []
+            from shiboken6 import isValid as valid_panel_item
+            def popup_scope(pane, popup, owner):
+                return next((scope for scope in pane.evaluate("window.controllerPopupScopes") or ()
+                             if scope.property("popup") is popup and scope.property("owner") is owner), None)
+
+            def current_info(pane, workspace):
+                controller = pane.controllers["stateInfoController"]
+                if (pane.workspace is not workspace or not workspace.property("stateInfoVisible")
+                        or controller._scope != CommandScope.ENGINE or controller._id != 1
+                        or controller._record_state is not store.get_state(CommandScope.ENGINE, 1)):
+                    return None
+                info = pane.evaluate("window.controllerInfo")
+                if (info is None or info.property("controller") is not controller or not info.isVisible()
+                        or pane.evaluate("window.controllerInfo.record") != controller.model
+                        or not controller.model.get("identity")):
+                    return None
+                return info
+
+            def current_panel_items(pane, workspace):
+                if pane.workspace is not workspace:
+                    return None
+                if workspace.property("stateInfoVisible"):
+                    info = current_info(pane, workspace)
+                    if info is None:
+                        panel_graph.clear()
+                        return None
+                    panel_graph[:] = [workspace, info]
+                    editor = info.findChild(QObject, "stateInfoFieldEditor")
+                    if editor is None:
+                        return None
+                    panel_graph.append(editor)
+                    if editor.property("visible"):
+                        scope = popup_scope(pane, editor, info)
+                        field = editor.property("field")
+                        field = field.toVariant() if isinstance(field, QJSValue) else field
+                        if (not editor.property("opened") or scope is None or not scope.property("geometryActive")
+                                or not isinstance(field, dict) or field.get("key") != "type"
+                                or not pane.input_state.get("chooser")):
+                            return None
+                        return [workspace, info, editor.property("contentItem")]
+                    return [workspace, info]
+                popup = pane.evaluate("window.controllerLcs")
+                if popup is not None and popup.property("visible"):
+                    panel_graph[:] = [workspace, popup]
+                    scope = popup_scope(pane, popup, workspace)
+                    if (not popup.property("opened") or scope is None or not scope.property("geometryActive")
+                            or popup.property("controller") is not pane.controllers["lcsConfigController"]
+                            or not pane.input_state.get("lcs")):
+                        return None
+                    page = popup.property("page")
+                    page_names = {0: "lcsDeviceSelection", 1: "lcsDeviceDetailsScroll",
+                                  2: "lcsDeviceOptionsScroll", 3: "lcsDeviceReviewScroll"}
+                    view = popup.findChild(QObject, page_names.get(page, ""))
+                    if page not in page_names or view is None or not view.isVisible():
+                        return None
+                    panel_graph.append(view)
+                    choices = pane.evaluate("window.controllerLcs.controllerChoices()") or []
+                    if not choices and page != 3:
+                        return None
+                    if not choices and popup.property("controllerHighlight") is not None:
+                        return None
+                    items = [workspace, popup.property("contentItem"), view, *choices]
+                    if popup.property("controllerActive") and choices:
+                        highlight = popup.property("controllerHighlight")
+                        if highlight not in choices:
+                            return None
+                        items.append(highlight)
+                        border = popup.findChild(QObject, "lcsControllerHighlight")
+                        if border is None:
+                            return None
+                        items.append(border)
+                    return items
+                if workspace.property("activeScope") == "ROUTE":
+                    owner = pane.evaluate("routeOpsView")
+                    panel_graph[:] = [workspace, owner]
+                    if owner is None or owner.property("controller") is not pane.controllers["routeOpsController"]:
+                        return None
+                    if not pane.controllers["routeOpsController"].routeBuilderOpen:
+                        return None
+                    picker = owner.findChild(QObject, "routePicker")
+                    if picker is None:
+                        return None
+                    panel_graph.append(picker)
+                    if picker.property("visible"):
+                        scope = popup_scope(pane, picker, owner)
+                        if not picker.property("opened") or scope is None or not scope.property("geometryActive"):
+                            return None
+                        roster = owner.findChild(QObject, "routeCandidateList")
+                        search = owner.findChild(QObject, "routeCandidateSearch")
+                        if roster is None or search is None or not pane.input_state.get("routePicker"):
+                            return None
+                        panel_graph.extend([roster, search])
+                        expected = pane.evaluate("routeOpsView.routeCandidateRows()")
+                        expression = QQmlExpression(
+                            QQmlEngine.contextForObject(roster), roster, "JSON.stringify(model)")
+                        result = expression.evaluate()
+                        assert not expression.hasError(), expression.error().toString()
+                        result = result[0] if isinstance(result, tuple) else result
+                        if not isinstance(result, str) or json.loads(result) != expected:
+                            return None
+                        items = [workspace, owner, picker.property("contentItem"), search]
+                        if expected:
+                            rows = []
+                            for index, data in enumerate(expected):
+                                query = QQmlExpression(
+                                    QQmlEngine.contextForObject(roster), roster, f"itemAtIndex({index})")
+                                row = query.evaluate()
+                                assert not query.hasError(), query.error().toString()
+                                row = row[0] if isinstance(row, tuple) else row
+                                if row is not None and row.isVisible():
+                                    query = QQmlExpression(
+                                        QQmlEngine.contextForObject(row), row, "JSON.stringify(modelData)")
+                                    actual = query.evaluate()
+                                    assert not query.hasError(), query.error().toString()
+                                    actual = actual[0] if isinstance(actual, tuple) else actual
+                                    if not isinstance(actual, str) or json.loads(actual) != data:
+                                        return None
+                                    rows.append(row)
+                            if not rows:
+                                return None
+                            items.extend([roster, *rows])
+                        return items
+                    if not pane.input_state.get("routeBuilder"):
+                        return None
+                    return [workspace, owner]
+                return [workspace]
+
+            def observe_panel(pane):
+                workspace = pane.workspace
+                try:
+                    items = observe_panel_layout(window, lambda: current_panel_items(pane, workspace))
+                    assert all(valid_panel_item(item) for item in items)
+                    assert tuple(current_panel_items(pane, workspace) or ()) == items, (
+                        "The originating panel graph changed after paint")
+                    return items
+                except AssertionError as primary:
+                    try:
+                        popup = pane.evaluate("window.controllerLcs")
+                        scopes = pane.evaluate("window.controllerPopupScopes") or []
+                        primary.add_note(repr({"input_state": pane.input_state,
+                            "info_visible": workspace.property("stateInfoVisible"),
+                            "popup": None if popup is None else {key: popup.property(key) for key in (
+                                "visible", "opened", "controllerActive", "page", "width", "height")},
+                            "popup_parent": None if popup is None or popup.property("parent") is None else {
+                                key: popup.property("parent").property(key) for key in ("width", "height", "visible")},
+                            "controller_matches": popup is not None and popup.property("controller") is
+                                pane.controllers["lcsConfigController"],
+                            "scope_receipts": [{"popup_matches": scope.property("popup") is popup,
+                                "owner_matches": scope.property("owner") is workspace,
+                                "geometry": scope.property("geometryActive"), "engaged": scope.property("engaged"),
+                                "geometry_ready": scope.property("geometryReady"), "active": scope.property("active"),
+                                "deck_scope": scope.property("deckScope")} for scope in scopes],
+                            "choice_count": len(pane.evaluate("window.controllerLcs.controllerChoices()") or [])}))
+                    except Exception as diagnostic:
+                        primary.add_note("Panel diagnostic failed: " + type(diagnostic).__name__)
+                    raise
+
+            def expected_panel_call(profile, state, name, button):
+                if state.get("routeBuilder") and state.get("blocked") and not state.get("routePicker"):
+                    assert state.get("scope") == "ROUTE"
+                    role = profile.ui_action("route_builder", DeckAction(name, "left", 1., "pressed", button=button))
+                    if role in {"element_previous", "element_next"}:
+                        return ("editRoute", ("select", -1 if role == "element_previous" else 1))
+                    if role in {"out", "thru", "toggle_out", "close"}:
+                        return ("editRoute", (role, 0))
+                    return None
+                mode = "chooser" if state.get("chooser") else "lcs" if state.get("lcs") else (
+                    "route_picker" if state.get("routePicker") else None)
+                assert mode is not None, "The originating pane must publish its actual modal routing context"
+                role = profile.ui_action(mode, DeckAction(name, "left", 1., "pressed", button=button))
+                if role is None:
+                    return None  # Unbound modal keys must not become retained-engine commands.
+                if mode == "chooser":
+                    if role in {"previous", "next"}:
+                        return ("moveChooser", (-1 if role == "previous" else 1,))
+                    return ({"select": "selectChooser", "cancel": "cancelChooser", "close": "cancelChooser",
+                             "back": "cancelChooser"}[role], ())
+                if mode == "lcs":
+                    if role in {"previous", "next"}:
+                        return ("moveLcs", (-1 if role == "previous" else 1,))
+                    return ({"mark": "markLcs", "revert": "revertLcs", "advance": "advanceLcs",
+                             "back": "backLcs"}[role], ())
+                if role in {"previous", "next"}:
+                    return ("moveRoutePicker", (-1 if role == "previous" else 1,))
+                return ({"add": "addRoutePicker", "clear": "clearRoutePicker", "cancel": "cancelRoutePicker",
+                         "close": "cancelRoutePicker", "back": "cancelRoutePicker"}[role], ())
+
             def command(name, target="right", button=None):
-                deck._router.handle(DeckAction(name, target, 1., "pressed", button=button))
-                deck._router.handle(DeckAction(name, target, 0., "released", button=button))
-                QTest.qWait(20)
+                origin = deck.left if target == "left" else deck.right
+                expected = expected_panel_call(deck._router.profile, origin.input_state, name, button)
+                original = origin._input.call
+                completed = []
+                def observed(method, *arguments):
+                    result = original(method, *arguments)
+                    completed.append((method, arguments))
+                    return result
+                with ExitStack() as watchers:
+                    watchers.enter_context(patch.object(origin._input, "call", side_effect=observed))
+                    admissions = Mock()
+                    watchers.enter_context(patch.object(origin.cab, "request_sender", admissions))
+                    port = origin.cab._command_port
+                    assert isinstance(port, QueuedCabCommands)
+                    watchers.enter_context(patch.object(port, "_sender", admissions))
+                    deck._router.handle(DeckAction(name, target, 1., "pressed", button=button))
+                    deck._router.handle(DeckAction(name, target, 0., "released", button=button))
+                    if expected is None:
+                        assert not completed, "An unbound modal key must not invent a display action"
+                    else:
+                        assert completed.count(expected) == 1, (
+                            "The original input must complete its originating named action")
+                    admissions.assert_not_called()
+                observe_panel(origin)
             for target, pane in (("left", deck.left), ("right", deck.right)):
                 pane.evaluate(
                     (
@@ -1572,17 +1876,17 @@ def factory(argv):
                         'window.openStateInfo("ENGINE", 1, false)'
                     )
                 )
-                wait_until(lambda: bool(pane.controllers["stateInfoController"].model.get("identity")))
-                editor = next(
-                    item
-                    for item in pane.workspace.findChildren(QObject, "stateInfoFieldEditor")
-                    if item.parent().property("visible") or item.isVisible()
-                )
+                workspace = pane.workspace
+                observe_panel(pane)
+                info = current_info(pane, workspace)
+                assert info is not None
+                editor = info.findChild(QObject, "stateInfoFieldEditor")
+                assert editor is not None
                 expression = QQmlExpression(QQmlEngine.contextForObject(editor), editor,
                     'openFor(root.record.identity.find(field => field.key === "type"))')
                 expression.evaluate()
                 assert not expression.hasError(), expression.error().toString()
-                QTest.qWait(30)
+                observe_panel(pane)
                 assert pane.chooser_visible
                 before = pane.evaluate('window.controllerInfo.controllerChoiceVisible')
                 assert before
@@ -1593,11 +1897,46 @@ def factory(argv):
                     assert edit.call_args.args[0] == "type"
                 assert not pane.chooser_visible
                 expression.evaluate()
-                command("dpad_left", target)
+                observe_panel(pane)
+                with patch.object(pane.controllers["stateInfoController"], "edit", return_value=True) as canceled_edit:
+                    command("dpad_left", target)
+                    canceled_edit.assert_not_called()
                 assert not pane.chooser_visible, "Left must cancel the choice without closing Info"
                 assert pane.evaluate('window.stateInfoVisible')
-                pane.evaluate('window.closeStateInfo(); accessoryLcsConfig.open()')
-                QTest.qWait(40)
+                # The former Engine-scope internal open had a hidden 0x0 parent, so it did not test rendering.
+                # Exercise the actual Accessory entry here; Engine+modal routing remains in mocked-display controls.
+                retained_engine = (pane.cab._state_port, pane.cab._command_port, pane.cab._target_generation)
+                pane.evaluate('window.closeStateInfo(); window.changeScope("ACCESSORY", false);'
+                              'window.accessoryOperatingVisible=false')
+                from tests.ui.native_deck_support import wait_for_native_target as ready_panel_target
+                def current_lcs_entry():
+                    if pane.workspace is not workspace or workspace.property("activeScope") != "ACCESSORY":
+                        entry_graph.clear()
+                        return None
+                    if pane.input_state.get("scope") != "ACCESSORY":
+                        entry_graph.clear()
+                        return None
+                    catalog = pane.evaluate("window.controllerRoster")
+                    if (catalog is None or catalog.property("controller") is not
+                            pane.controllers["accessoryCatalogController"]):
+                        entry_graph.clear()
+                        return None
+                    roster = catalog.property("inputRoster")
+                    entry_graph[:] = [workspace, catalog, roster]
+                    if roster is None or roster is not pane.evaluate("accessoryCatalog.inputRoster"):
+                        return None
+                    expected_rows = pane.evaluate("accessoryCatalog.rosterRows")
+                    model = pane.evaluate("JSON.stringify(accessoryCatalog.inputRoster.model)")
+                    if not isinstance(model, str) or json.loads(model) != expected_rows:
+                        return None
+                    candidate = catalog.findChild(QObject, "accessoryLcsButton")
+                    entry_graph.append(candidate)
+                    return candidate
+                entry, point = ready_panel_target(window, current_lcs_entry)
+                assert current_lcs_entry() is entry and valid_panel_item(entry)
+                QTest.mouseClick(window, Qt.LeftButton, pos=point)
+                observe_panel(pane)
+                assert (pane.cab._state_port, pane.cab._command_port, pane.cab._target_generation) == retained_engine
                 assert pane.lcs_config_visible
                 command("dpad_down", target)
                 assert pane.evaluate('window.controllerLcs.controllerHighlight !== null')
@@ -1616,13 +1955,29 @@ def factory(argv):
                 assert pane.evaluate('window.controllerLcs.controller.deviceKey') == device
                 assert pane.evaluate('window.controllerLcs.controller.modeKey') == previous_mode
                 # Analog input scrolls the LCS panel, never the retained engine.
-                with patch.object(pane.cab, "setControllerTargetSpeed") as speed:
+                with ExitStack() as spies:
+                    speed = spies.enter_context(patch.object(pane.cab, "setControllerTargetSpeed"))
+                    admission = Mock()
+                    spies.enter_context(patch.object(pane.cab, "request_sender", admission))
+                    port = pane.cab._command_port
+                    assert isinstance(port, QueuedCabCommands)
+                    spies.enter_context(patch.object(port, "_sender", admission))
+                    original = pane._input.call
+                    calls = []
+                    def displayed(method, *arguments):
+                        result = original(method, *arguments)
+                        calls.append((method, arguments))
+                        return result
+                    spies.enter_context(patch.object(pane._input, "call", side_effect=displayed))
                     deck._router.handle(DeckAction("throttle", target, 1., "changed"))
                     deck._router.tick(1.)
                     deck._router.tick(1.2)
                     deck._router.handle(DeckAction("throttle", target, 0., "changed"))
                     deck._router.tick(1.3)
+                    assert any(method == "scrollLcs" for method, _arguments in calls)
+                    observe_panel(pane)
                     speed.assert_not_called()
+                    admission.assert_not_called()
                 command("sequence_control", target, 0)
                 assert pane.evaluate('window.controllerLcs.page') in (2, 3)
                 command("bell", target, 1)
@@ -1633,7 +1988,7 @@ def factory(argv):
                         'routeOpsView.openAddRoute(); routeOpsView.openRoutePicker()'
                     )
                 )
-                QTest.qWait(50)
+                observe_panel(pane)
                 assert pane.route_picker is pane and pane.pad_ready
                 command("dpad_down", target)
                 assert pane.evaluate('routeOpsView.controllerPickerActive')
@@ -1647,6 +2002,7 @@ def factory(argv):
                     assert add.call_args.args == ("SWITCH", 12)
                 assert pane.route_picker is None, "Adding returns to the Route Builder"
                 pane.evaluate('routeOpsView.openRoutePicker()')
+                observe_panel(pane)
                 search = next(
                     item for item in pane.workspace.findChildren(QObject, "routeCandidateSearch") if item.isVisible()
                 )
@@ -1663,6 +2019,9 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
+            if "panel_graph" in locals():
+                panel_graph.clear()
+                entry_graph.clear()
             app.quit()
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
