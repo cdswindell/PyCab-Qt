@@ -1,6 +1,7 @@
 """A row-size yield completes only after returning through the selected executor."""
 
 from types import SimpleNamespace
+from typing import Callable
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
@@ -115,7 +116,7 @@ def test_yield_preserves_order_and_completion_after_real_dispatch(native_steps):
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
-def test_executor_return_cannot_acknowledge_or_resume_unfinished_steps(native_steps, exit_code):
+def test_executor_return_cannot_acknowledge_or_resume_unfinished_steps(native_steps, exit_code: int):
     application = native_steps.application
     events, failures = [], []
     preferences = Preferences(application, events, False)
@@ -358,3 +359,442 @@ def test_ui_step_waits_for_retirement_and_rejects_prior_publication(native_steps
             assert events == ["native-action", "after", "completed"] and not failures
     finally:
         runner.close()
+
+
+# Direct calls keep deliberate callback faults out of Qt's exception printer.
+# noinspection PyProtectedMember
+def test_completed_callback_failure_reports_the_original_once_after_close(native_steps):
+    primary = RuntimeError("original completed callback failure")
+    failures = []
+
+    def completed():
+        raise primary
+
+    runner = NativeRowSizeSteps(native_steps.application, (item for item in ()), completed, failures.append)
+    native_steps.owners.append(runner)
+    runner._advance()
+    assert failures == [primary]
+    assert runner._closed and not runner._timer.isActive()
+    assert runner._steps is None and runner._completed is None and runner._failed is None
+
+
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("fault", ["false", "raise"])
+def test_step_close_attempts_generator_and_releases_callbacks_after_disconnect_fault(
+    native_steps, monkeypatch, fault: str
+):
+    from tests.ui import native_row_size_steps as module
+
+    events = []
+
+    def steps():
+        try:
+            yield object()
+        finally:
+            events.append("generator-closed")
+
+    iterator = steps()
+    next(iterator)
+    runner = NativeRowSizeSteps(native_steps.application, iterator, lambda: None, lambda _error: None)
+    native_steps.owners.append(runner)
+    connection = object()
+    runner._connection = connection
+
+    def disconnect(current):
+        assert current is connection
+        events.append("disconnect")
+        if fault == "raise":
+            raise RuntimeError("controlled disconnect failure")
+        return False
+
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    with pytest.raises((AssertionError, RuntimeError)):
+        runner.close()
+    assert events == ["disconnect", "generator-closed"]
+    assert runner._connection is None and runner._steps is None and runner._current is None
+    assert runner._completed is None and runner._failed is None and not runner._timer.isActive()
+    runner.close()
+    runner._advance()
+    runner._state_changed()
+    assert events == ["disconnect", "generator-closed"], "Closed observations must not resume or repeat cleanup"
+
+
+# noinspection PyProtectedMember
+def test_step_cancellation_survives_secondary_disconnect_failure(native_steps, monkeypatch):
+    from tests.ui import native_row_size_steps as module
+
+    primary = KeyboardInterrupt("original generator cancellation")
+    events = []
+
+    def steps():
+        try:
+            yield from ()
+            raise primary
+        finally:
+            events.append("generator-closed")
+
+    failures = []
+    runner = NativeRowSizeSteps(native_steps.application, steps(), lambda: None, failures.append)
+    native_steps.owners.append(runner)
+    runner._connection = object()
+
+    def disconnect(_connection):
+        raise RuntimeError("secondary disconnect failure")
+
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    with pytest.raises(KeyboardInterrupt) as caught:
+        runner._advance()
+    assert caught.value is primary and not failures
+    assert primary.__notes__ == ["Native step cleanup failed: RuntimeError"]
+    assert events == ["generator-closed"]
+    assert runner._closed and runner._steps is None and runner._failed is None
+
+
+# noinspection PyProtectedMember
+def test_step_close_keeps_first_failure_and_attempts_every_owned_cleanup_stage(native_steps, monkeypatch):
+    from tests.ui import native_row_size_steps as module
+
+    events = []
+    primary = RuntimeError("original timer cleanup failure")
+
+    def steps():
+        try:
+            yield object()
+        finally:
+            events.append("generator-close")
+            raise ValueError("secondary generator cleanup failure")
+
+    iterator = steps()
+    next(iterator)
+    runner = NativeRowSizeSteps(native_steps.application, iterator, lambda: None, lambda _error: None)
+    native_steps.owners.append(runner)
+    runner._connection = object()
+    runner._ui_revision, runner._ui_tokens = 9, {31}
+    stop, delete = runner._timer.stop, runner.deleteLater
+
+    def timer_stop():
+        events.append("timer-stop")
+        stop()
+        raise primary
+
+    def disconnect(_connection):
+        events.append("disconnect")
+        return False
+
+    def delete_later():
+        events.append("delete-later")
+        delete()
+        raise KeyError("secondary deferred cleanup failure")
+
+    monkeypatch.setattr(runner._timer, "stop", timer_stop)
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    monkeypatch.setattr(runner, "deleteLater", delete_later)
+    with pytest.raises(RuntimeError) as caught:
+        runner.close()
+    assert caught.value is primary
+    assert events == ["timer-stop", "disconnect", "generator-close", "delete-later"]
+    assert primary.__notes__ == [
+        "Native step cleanup also failed: AssertionError",
+        "Native step cleanup also failed: ValueError",
+        "Native step cleanup also failed: KeyError",
+    ]
+    assert runner._steps is None and runner._current is None and runner._connection is None
+    assert (
+        runner._failed is None and runner._completed is None and runner._ui_revision is None and not runner._ui_tokens
+    )
+    # The injected always-raising cleanup is bypassed by the real closed flag.
+    # noinspection PyUnreachableCode
+    runner.close()
+    # noinspection PyUnreachableCode
+    assert len(events) == 4
+
+
+# noinspection PyProtectedMember
+def test_step_error_reporting_retains_original_when_cleanup_and_reporter_both_fail(native_steps, monkeypatch):
+    from tests.ui import native_row_size_steps as module
+
+    primary = RuntimeError("original completed callback failure")
+    reported = []
+
+    def completed():
+        raise primary
+
+    def failed(error):
+        reported.append(error)
+        raise KeyError("secondary failure reporter error")
+
+    def disconnect(_connection):
+        raise ValueError("secondary disconnect failure")
+
+    runner = NativeRowSizeSteps(native_steps.application, (item for item in ()), completed, failed)
+    native_steps.owners.append(runner)
+    # Successful close first makes completed raise; a second close is idempotent.
+    with pytest.raises(RuntimeError) as caught:
+        runner._advance()
+    assert caught.value is primary and reported == [primary]
+    assert primary.__notes__ == ["Native step failure reporting failed: KeyError"]
+    assert runner._closed and runner._steps is None and runner._failed is None
+    # An ordinary error with a live connection keeps that primary over cleanup failure too.
+    original = AssertionError("original step failure")
+    runner = NativeRowSizeSteps(native_steps.application, (item for item in ()), lambda: None, reported.append)
+    native_steps.owners.append(runner)
+    runner._connection = object()
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    runner._report(original)
+    assert reported[-1] is original and original.__notes__ == ["Native step cleanup failed: ValueError"]
+    assert runner._closed and runner._connection is None
+
+
+# Direct cancellation also covers the queued-state callback's exception boundary.
+# noinspection PyProtectedMember
+def test_state_observation_cancellation_is_not_replaced_by_disconnect_error(native_steps, monkeypatch):
+    from tests.ui import native_row_size_steps as module
+
+    primary = KeyboardInterrupt("original state callback cancellation")
+    failures = []
+
+    def preferences():
+        raise primary
+
+    runner = NativeRowSizeSteps(native_steps.application, (item for item in ()), lambda: None, failures.append)
+    native_steps.owners.append(runner)
+    runner._current = SimpleNamespace(preferences=preferences)
+    runner._request_issued = True
+    runner._connection = object()
+
+    def disconnect(_connection):
+        raise RuntimeError("secondary disconnect error")
+
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    with pytest.raises(KeyboardInterrupt) as caught:
+        runner._state_changed()
+    assert caught.value is primary and not failures
+    assert primary.__notes__ == ["Native step cleanup failed: RuntimeError"]
+    assert runner._closed and runner._current is None and runner._connection is None
+
+
+# This QObject-backed loop double leaves display/dispatcher choreography explicit.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("fault", ["none", "false", "raise", "cancellation"])
+def test_component_loop_cleans_both_connections_and_preserves_primary(native_steps, monkeypatch, fault: str):
+    from shiboken6 import isValid
+    from tests.ui import native_row_size_steps as module
+
+    events, loops, retired = [], [], []
+    preferences = Preferences(native_steps.application, [], False)
+    native_steps.owners.append(preferences)
+    preferences.pending = True
+    primary = KeyboardInterrupt("original component cancellation")
+    actual_disconnect: Callable[[object], bool] = module.QObject.disconnect
+
+    # Exact Qt event-loop method spelling is required by the injected seam.
+    # noinspection PyPep8Naming
+    class ComponentLoop(QObject):
+        @staticmethod
+        def exec():
+            events.append("exec")
+            if fault == "cancellation":
+                raise primary
+            preferences.pending = False
+            preferences.guardChanged.emit()
+            QCoreApplication.processEvents()
+            return 0
+
+        @staticmethod
+        def quit():
+            events.append("quit")
+
+        def deleteLater(self):
+            events.append("delete-later")
+            super().deleteLater()
+
+    def factory(parent):
+        assert parent is native_steps.application
+        owned_loop = ComponentLoop(parent)
+        owned_loop.destroyed.connect(lambda *_arguments: retired.append(True))
+        loops.append(owned_loop)
+        return owned_loop
+
+    def disconnect(connection):
+        events.append("disconnect")
+        result = actual_disconnect(connection)
+        if events.count("disconnect") == 1:
+            if fault == "false":
+                return False
+            if fault in {"raise", "cancellation"}:
+                raise ValueError("secondary component disconnect failure")
+        return result
+
+    monkeypatch.setattr(module, "QObject", SimpleNamespace(disconnect=disconnect))
+    try:
+        if fault == "none":
+            module.finish_component_row_size(preferences, _loop_factory=factory)
+        elif fault == "cancellation":
+            with pytest.raises(KeyboardInterrupt) as caught:
+                module.finish_component_row_size(preferences, _loop_factory=factory)
+            assert caught.value is primary
+            assert primary.__notes__ == ["Component row-size cleanup failed: ValueError"]
+        else:
+            with pytest.raises((AssertionError, ValueError)):
+                module.finish_component_row_size(preferences, _loop_factory=factory)
+        assert events[-3:] == ["disconnect", "disconnect", "delete-later"]
+        before = list(events)
+        preferences.guardChanged.emit()
+        QCoreApplication.processEvents()
+        assert events == before, "A retired component observation must not receive later publications"
+    finally:
+        for loop in loops:
+            if isValid(loop):
+                # A failed assertion in this test must still retire its own native graph.
+                QObject.deleteLater(loop)
+                QCoreApplication.sendPostedEvents(loop, QEvent.Type.DeferredDelete)
+    assert retired == [True]
+
+
+def test_component_registration_failure_still_retires_its_owned_loop(native_steps):
+    from shiboken6 import isValid
+    from tests.ui import native_row_size_steps as module
+
+    primary = RuntimeError("original component registration failure")
+    loops, events, retired = [], [], []
+
+    def connect(*_args):
+        events.append("connect")
+        raise primary
+
+    preferences = SimpleNamespace(pending=True, changeStatus="", guardChanged=SimpleNamespace(connect=connect))
+
+    # Preserve the Qt method spelling at this owned dispatcher seam.
+    # noinspection PyPep8Naming
+    class ComponentLoop(QObject):
+        def exec(self):
+            raise AssertionError("A failed registration must not enter its dispatcher")
+
+        def quit(self):
+            raise AssertionError("An unregistered dispatcher cannot receive a completion")
+
+        def deleteLater(self):
+            events.append("delete-later")
+            super().deleteLater()
+
+    def factory(parent):
+        assert parent is native_steps.application
+        owned_loop = ComponentLoop(parent)
+        owned_loop.destroyed.connect(lambda *_args: retired.append(True))
+        loops.append(owned_loop)
+        return owned_loop
+
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            module.finish_component_row_size(preferences, _loop_factory=factory)
+        assert caught.value is primary and events == ["connect", "delete-later"]
+    finally:
+        for loop in loops:
+            if isValid(loop):
+                QObject.deleteLater(loop)
+                QCoreApplication.sendPostedEvents(loop, QEvent.Type.DeferredDelete)
+    assert retired == [True]
+
+
+# noinspection PyProtectedMember
+def test_nested_state_failure_is_reported_once_when_reporter_raises(native_steps, monkeypatch):
+    preferences = Preferences(native_steps.application, [], False)
+    native_steps.owners.append(preferences)
+    monkeypatch.setattr(preferences, "setPreferredSize", lambda _size: None)
+    reported = []
+
+    def steps():
+        yield row_size_step(preferences, "small")
+
+    def failed(error):
+        reported.append(error)
+        raise KeyError("reporter failure")
+
+    runner = NativeRowSizeSteps(native_steps.application, steps(), lambda: None, failed)
+    native_steps.owners.append(runner)
+    runner._advance()
+    runner._timer.stop()
+    with pytest.raises(AssertionError, match="completed row-size intent was not applied") as caught:
+        runner._advance()
+    assert reported == [caught.value]
+    assert caught.value.__notes__ == ["Native step failure reporting failed: KeyError"]
+    assert runner._closed and runner._failed is None and runner._current is None
+
+
+@pytest.mark.parametrize("queued", ["state", "timeout"])
+def test_component_callback_queued_before_return_is_inert_after_retirement(native_steps, monkeypatch, queued: str):
+    from shiboken6 import isValid
+    from tests.ui import native_row_size_steps as module
+
+    events, loops, timeout_callbacks = [], [], []
+
+    def timer_factory(parent):
+        timer = QTimer(parent)
+
+        def connect(callback):
+            timeout_callbacks.append(callback)
+            return timer.timeout.connect(callback)
+
+        return SimpleNamespace(
+            setSingleShot=timer.setSingleShot,
+            timeout=SimpleNamespace(connect=connect),
+            start=timer.start,
+            stop=timer.stop,
+        )
+
+    if queued == "timeout":
+        monkeypatch.setattr(module, "QTimer", timer_factory)
+
+    class ComponentPreferences(QObject):
+        guardChanged = Signal()
+        changeStatus = ""
+        pending_value = True
+
+        @property
+        def pending(self):
+            events.append("pending-query")
+            return self.pending_value
+
+    preferences = ComponentPreferences(native_steps.application)
+    native_steps.owners.append(preferences)
+
+    # Match the real owned event loop's Qt method spelling.
+    # noinspection PyPep8Naming
+    class ComponentLoop(QObject):
+        @staticmethod
+        def exec():
+            preferences.pending_value = False
+            if queued == "state":
+                preferences.guardChanged.emit()
+            else:
+                assert len(timeout_callbacks) == 1
+                # Queue the connected callable itself before disconnect, not a
+                # later signal emission which disconnect could simply suppress.
+                QTimer.singleShot(0, timeout_callbacks[0])
+            events.append("executor-return")
+            return 0
+
+        @staticmethod
+        def quit():
+            events.append("quit")
+
+        def deleteLater(self):
+            events.append("delete-later")
+            super().deleteLater()
+
+    def factory(parent):
+        owned_loop = ComponentLoop(parent)
+        loops.append(owned_loop)
+        return owned_loop
+
+    try:
+        module.finish_component_row_size(preferences, _loop_factory=factory)
+        before = list(events)
+        QCoreApplication.processEvents()
+        assert events == before, "Queued retired callbacks must not query preferences or quit the old loop"
+        assert "executor-return" in events and "delete-later" in events and "quit" not in events
+    finally:
+        for loop in loops:
+            if isValid(loop):
+                QObject.deleteLater(loop)
+                QCoreApplication.sendPostedEvents(loop, QEvent.Type.DeferredDelete)
