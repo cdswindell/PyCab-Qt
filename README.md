@@ -39,7 +39,7 @@ See real-time layout status and operate track-power, switch, and route controls 
 
 ### PyLCS
 
-Choose and configure supported Lionel LCS modules, or inspect the modules reported on your layout.
+View and configure supported Lionel LCS modules on your layout.
 [Read the PyLCS guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md).
 
 <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-screenshot.png" alt="PyLCS module chooser for the Lionel LCS AMC2, ASC2, BPC2, SensorTrack, and STM2 modules" width="640"></a>
