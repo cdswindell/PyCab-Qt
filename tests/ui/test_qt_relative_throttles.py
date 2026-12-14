@@ -38,13 +38,14 @@ def assert_cab_released(cab):
 
 
 # Install before controllers capture either their old port or a future navigation port.
-# Coalesced throttle intents deliberately keep their original no-callback admission path.
+# Coalesced cab/ramp intents deliberately keep their original no-callback admission path.
 # noinspection SpellCheckingInspection
 RECORDED_SENDERS_SETUP = r"""
 from functools import partial
 from threading import Event
 from pytrain_ui.qt.command_sender import QueuedCommandSender
 from pytrain_ui.qt.cab_commands import CabThrottleIntent
+from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReqBase
 from tests.ui.delivery_support import DeliveryRecorder
 from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries, assert_cab_released
 
@@ -76,7 +77,10 @@ def observed_submit(sender, request, **kwargs):
         "scope": getattr(scope, "name", None), "command": getattr(command, "name", None),
         "address": getattr(request, "address", getattr(request, "tmcc_id", None)),
         "method": getattr(request, "method", None)})
-    if isinstance(request, CabThrottleIntent):
+    coalesced = (sender._coalesce_throttles and kwargs.get("on_complete") is None
+                 and (isinstance(request, CabThrottleIntent)
+                      or (isinstance(request, RampSpeedReqBase) and request.is_ramp and not request.requests)))
+    if coalesced:
         coalesced_admissions.append((sender, request))
         return original_submit(sender, request, **kwargs)
     if sender not in ordinary_recorders:
@@ -1177,6 +1181,7 @@ def test_preconstruction_sender_observer_covers_old_and_future_ports_without_cha
         exec(compile(RECORDED_SENDERS_SETUP, "<actual recorded sender setup>", "exec"), namespace)
         scoped.setattr(QueuedCommandSender, "submit", namespace["observed_submit"])
         sender = object.__new__(QueuedCommandSender)
+        sender._coalesce_throttles = True
         old_port = SimpleNamespace(send=sender.submit)
         old_request, new_request = object(), object()
         old_port.send(old_request)
@@ -1257,6 +1262,7 @@ def test_all_sender_stale_phase_rejects_redirected_future_port_and_keeps_metadat
         exec(compile(RECORDED_SENDERS_SETUP, "<actual recorded sender setup>", "exec"), namespace)
         scoped.setattr(QueuedCommandSender, "submit", namespace["observed_submit"])
         old_sender, future_sender = object.__new__(QueuedCommandSender), object.__new__(QueuedCommandSender)
+        old_sender._coalesce_throttles = future_sender._coalesce_throttles = True
         old_port, future_port = old_sender.submit, future_sender.submit
         old_request = SimpleNamespace(scope=None, address=8, method="set_relative_speed")
         future_request = SimpleNamespace(scope=None, address=9, method="set_relative_speed")
@@ -1484,3 +1490,63 @@ def test_actual_feedback_teardown_attempts_every_hook_after_retirement_and_disco
         call.quit(),
     ]
     assert failures == [True, True]
+
+
+# Compare the actual observer against the actual production submit branch, without workers or graphics.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("request_kind", ["cab", "empty-ramp", "nonempty-ramp", "non-ramp"])
+@pytest.mark.parametrize("coalesce", [False, True])
+@pytest.mark.parametrize("completion", ["omitted", "none", "explicit"])
+def test_sender_observer_preserves_actual_production_coalescing(request_kind: str, coalesce: bool, completion: str):
+    from threading import Condition
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from pytrain.protocol.constants import CommandScope
+    from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReqBase
+    from pytrain_ui.qt.cab_commands import CabThrottleIntent
+    from pytrain_ui.qt.command_sender import QueuedCommandSender
+
+    def sender():
+        result = object.__new__(QueuedCommandSender)
+        result._lock, result._closed, result._coalesce_throttles = Condition(), False, coalesce
+        result._normal, result._submit_throttle = Mock(), Mock()
+        result.delivery_group = SimpleNamespace(generation=7)
+        return result
+
+    if request_kind == "cab":
+        request = CabThrottleIntent(CommandScope.ENGINE, 8, 5, object())
+    else:
+        request = Mock(spec=RampSpeedReqBase)
+        request.scope, request.address, request.command = CommandScope.ENGINE, 8, None
+        request.is_ramp = request_kind != "non-ramp"
+        request.requests = [object()] if request_kind == "nonempty-ramp" else []
+    callback = Mock() if completion == "explicit" else None
+    kwargs: dict[str, object] = {"delay": 0.2}
+    if completion != "omitted":
+        kwargs["on_complete"] = callback
+    direct, observed = sender(), sender()
+    QueuedCommandSender.submit(direct, request, **kwargs)
+    namespace = {}
+    exec(compile(RECORDED_SENDERS_SETUP, "<actual coalescing observer>", "exec"), namespace)
+    delegated = Mock(wraps=QueuedCommandSender.submit)
+    namespace["original_submit"] = delegated
+    namespace["observed_submit"](observed, request, **kwargs)
+    assert observed._submit_throttle.called == direct._submit_throttle.called
+    assert observed._normal.put.called == direct._normal.put.called
+    if direct._submit_throttle.called:
+        delegated.assert_called_once_with(observed, request, **kwargs)
+        observed._submit_throttle.assert_called_once_with(request, {"delay": 0.2})
+        assert namespace["coalesced_admissions"] == [(observed, request)]
+        assert not namespace["ordinary_recorders"]
+    else:
+        assert not namespace["coalesced_admissions"]
+        records = namespace["admitted"](observed)
+        assert len(records) == 1 and records[0].request is request
+        generation, accepted, send_kwargs, completed = observed._normal.put.call_args.args[0]
+        assert generation == 7 and accepted is request and send_kwargs == {"delay": 0.2}
+        assert not records[0].completed.is_set()
+        completed(None)
+        assert records[0].completed.is_set() and records[0].completion_count == 1
+        if callback is not None:
+            callback.assert_called_once_with(None)
+        assert direct._normal.put.call_args.args[0][3] is callback
