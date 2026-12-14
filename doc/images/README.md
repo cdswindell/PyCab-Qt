@@ -42,6 +42,13 @@ by subroute 6, Roundhouse to Service Track. All four elements, editing controls,
 Save/Cancel, and the application's All Stop header are visible. No route is
 saved or sent to the railroad during capture.
 
+`pylcs-sensor-screenshot.png` and `pylcs-asc2-screenshot.png` are real
+720 × 1280 configuration-window captures from source `1aba195`. The SensorTrack
+example selects Begin Run/End Run at ID 50; the ASC2 example selects switch
+pulse mode at IDs 21–24. Bundled module photographs are resolved directly from
+the installed PyTrain resources. Preferences and layout records are isolated,
+and configuration command delivery is blocked. No physical module is programmed.
+
 ## Illustrative mockups
 
 The SVG files are original schematic illustrations of current controls, labels,

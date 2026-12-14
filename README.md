@@ -42,27 +42,28 @@ See real-time layout status and operate track-power, switch, and route controls 
 View and configure supported Lionel LCS modules on your layout.
 [Read the PyLCS guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md).
 
-<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-screenshot.png" alt="PyLCS module chooser for the Lionel LCS AMC2, ASC2, BPC2, SensorTrack, and STM2 modules" width="640"></a>
+| Lionel LCS SensorTrack | Lionel LCS ASC2 |
+| --- | --- |
+| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-sensor-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-sensor-screenshot.png" alt="Lionel LCS SensorTrack configuration at TMCC ID 50 with Begin Run and End Run selected" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-asc2-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-asc2-screenshot.png" alt="Lionel LCS ASC2 configuration in switch pulse mode with TMCC IDs 21 through 24" width="240"></a> |
 
 ### PyRoutes
 
 Create, edit, and operate routes on your layout.
 [Read the PyRoutes guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md).
 
-<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="640"></a>
-
-
-**Route Builder:** this example combines three switches and the
+The Route Builder example combines three switches and the
 **Roundhouse to Service Track** subroute.
 
-<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png" alt="Route Builder with four elements: Switch 1 Thru, Switch 2 Out Left, Switch 4 Thru, and Route 6 Roundhouse to Service Track" width="640"></a>
+| Routes Roster | Route Builder |
+| --- | --- |
+| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png" alt="Route Builder with three switches and the Roundhouse to Service Track subroute" width="240"></a> |
 
 ### Make Pycab
 
 Configure a launcher for PyCab or PyControls, including automatic startup when you turn on your Raspberry Pi.
 [Read the Make Pycab guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md).
 
-<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png" alt="Make Pycab setup window with application and connection choices, Preview, Test launcher, and Install launcher" width="640"></a>
+<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png" alt="Make Pycab setup window with application and connection choices, Preview, Test launcher, and Install launcher" width="240"></a>
 
 ## Choose a program
 
