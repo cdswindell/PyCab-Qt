@@ -89,8 +89,21 @@ password entry may show no characters while you type.
 **SSH** lets you use the Pi's Terminal from another computer. It is useful for
 installation and updates, but it does **not** display the Pi's desktop. Enable it
 in Raspberry Pi Imager's remote-access options or the Pi's **Control Centre →
-Interfaces → SSH** setting. Connect from the other computer with your own account
-and the Pi's hostname, for example:
+Interfaces → SSH** setting.
+
+You can also enable SSH using the Pi's **raspi-config** setup program. Open
+Terminal on the Pi and run:
+
+```sh
+sudo raspi-config
+```
+
+Use the keyboard's arrow keys and Enter to choose **Interface Options → SSH**,
+then select **Yes** to enable it. Select **OK**, then **Finish** to close the
+setup program.
+
+Connect from the other computer with your own account and the Pi's hostname,
+for example:
 
 ```sh
 ssh yourname@railroad-pi.local
