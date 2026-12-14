@@ -177,7 +177,6 @@ class QtCabCommand(CommandBase):
                     first_screen=options.first_screen,
                     scale_by=options.scale_by,
                     columns=options.columns,
-                    row_height=options.row_height,
                     show_tabs=options.show_tabs,
                 )
             row_height = getattr(options, "row_height", None)
@@ -239,7 +238,7 @@ class QtCabCommand(CommandBase):
 
 class QtCabCli(CliBase):
     @classmethod
-    def command_parser(cls) -> ArgumentParser:
+    def command_parser(cls, *, controls: bool = False) -> ArgumentParser:
         parser = PyTrainArgumentParser(add_help=False)
         parser.add_argument(
             "-startup",
@@ -294,12 +293,15 @@ class QtCabCli(CliBase):
         parser.add_argument(
             "-first-screen", "--first-screen", type=_first_screen, help="Initial panel in the first layout pane"
         )
-        parser.add_argument(
-            "-row-height",
-            "--row-height",
-            choices=("small", "large"),
-            help="PyCab roster/LCS rows or PyControls row and header size (small/large)",
-        )
+        if not controls:
+            parser.add_argument(
+                "-row-height",
+                "--row-height",
+                choices=("small", "large"),
+                help="PyCab roster/LCS row height (small/large)",
+            )
+        else:
+            parser.set_defaults(row_height=None)
         tabs = parser.add_mutually_exclusive_group()
         tabs.add_argument(
             "-show-tabs",
@@ -381,6 +383,8 @@ class QtCabCli(CliBase):
         super().__init__(arg_parser, cmd_line, do_fire)
         if (self._args.ser2 or self._args.base is not None) and (self._args.client or self._args.server):
             raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
+        if self._args.layout and self._args.row_height is not None:
+            raise ValueError("PyControls uses compact rows; remove -row-height and use -scale-by for sizing")
         if self._args.layout and self._args.deck:
             raise ValueError("-layout and -deck cannot be combined")
         if self._args.startup_mode is not None and self._args.initial_scope is None:

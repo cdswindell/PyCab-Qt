@@ -293,14 +293,14 @@ def app_factory(argv):
             grid = named("layoutTileGrid", pane)
             assert grid.property("columns") == 2
             initial_cell_height = grid.property("cellHeight")
-            assert initial_cell_height >= 106
+            assert initial_cell_height >= 44
             sort_row = named("layoutSortRow", pane)
             filter_bar = named("layoutFilterBar", pane)
             sort_bottom = sort_row.mapToScene(QPointF(0, sort_row.height())).y()
             open_options()
             show_unnamed = named("layoutShowUnnamed", pane)
             assert show_unnamed.property("text") == "Show Unnamed"
-            assert evaluate("font.pixelSize", show_unnamed) == 20
+            assert evaluate("font.pixelSize", show_unnamed) == 18
             sort_row = named("layoutSortRow", pane)
             sort_faces = [item for item in descendants(sort_row)
                           if item.objectName() == "buttonBevel" and item.isVisible()]
@@ -316,18 +316,17 @@ def app_factory(argv):
             close_options()
             assert grid.isEnabled() and grid.opacity() == 1
             assert filter_bar.mapToScene(QPointF(0, 0)).y() >= sort_bottom
-            context = QQmlEngine.contextForObject(grid).engine().rootContext()
-            context.setContextProperty("layoutScaleBy", 1.25)
+            controller.tileView.setScale(1.25)
             settle_geometry("layoutTile:ACC:1", "layoutFilterBar")
-            assert grid.property("cellHeight") >= 132.5
+            assert grid.property("cellHeight") >= initial_cell_height
             assert grid.property("columns") <= 2
             for factor in [1.0, 1.5]:
-                context.setContextProperty("layoutScaleBy", factor)
+                controller.tileView.setScale(factor)
                 settle_geometry("layoutFilterAll")
                 filter_tab = named("layoutFilterAll", pane)
-                assert filter_tab.height() == 60 * factor
-                assert evaluate("font.pixelSize", filter_tab.property("contentItem")) == 22 * factor
-            context.setContextProperty("layoutScaleBy", 1.0)
+                assert filter_tab.height() == 45 * factor
+                assert evaluate("font.pixelSize", filter_tab.property("contentItem")) == int(16.5 * factor + 0.5)
+            controller.tileView.setScale(1.0)
             settle_geometry("layoutTileGrid", "layoutFilterBar")
             assert grid.property("count") == 18
             unnamed = store.get_state(CommandScope.ACC, 19)
@@ -352,19 +351,22 @@ def app_factory(argv):
 
             choose_columns(1)
             assert grid.property("columns") == 1
-            assert grid.property("cellHeight") > initial_cell_height
+            assert grid.property("cellHeight") == initial_cell_height
             first_name = named("layoutRoadName:ACC:1", grid)
-            assert evaluate("font.pixelSize", first_name) >= 38
-            assert first_name.property("text") == "North Passenger Terminal to Yard #9999", first_name.property("text")
+            assert evaluate("font.pixelSize", first_name) >= 18
+            assert first_name.property("text") == "North Passenger Terminal to Yard", first_name.property("text")
             assert first_name.property("truncated") is False
             badge = named("layoutTileBadge:ACC:1", pane)
-            assert badge.width() >= 48
+            assert badge.width() >= 36
             number_label = named("layoutTileNumber:ACC:1", badge)
             badge_text = [item for item in descendants(badge) if item.property("text") is not None]
-            assert badge_text == [number_label], "PyControls badges must contain only the TMCC ID"
+            road_label = named("layoutTileRoadNumber:ACC:1", badge)
+            assert badge_text == [number_label, road_label]
+            assert road_label.property("text") == "#9999"
+            assert road_label.mapToItem(badge, QPointF(road_label.width(), road_label.height())).y() <= badge.height() + 1
             assert number_label.property("text") == "1"
-            assert abs(number_label.x() + number_label.width()/2 - badge.width()/2) <= 1
-            assert abs(number_label.y() + number_label.height()/2 - badge.height()/2) <= 1
+            assert abs(number_label.mapToItem(badge, QPointF(number_label.width()/2, 0)).x() - badge.width()/2) <= 1
+            assert number_label.mapToItem(badge, QPointF(0, 0)).y() >= 0
             assert evaluate("String(color)", badge) == "#116947"
             for other_pane in panes:
                 assert other_pane.property("controller").tileView.preferredColumns == 1
@@ -417,21 +419,21 @@ def app_factory(argv):
             stop = named("layoutAllStop", pane)
             header_pos = header.mapToScene(QPointF(header.width(), header.height() / 2))
             stop_pos = stop.mapToScene(QPointF(0, 0))
-            assert stop_pos.x() - header_pos.x() >= 23, "The screen chooser is too close to ALL STOP"
+            assert stop_pos.x() - header_pos.x() >= 11, "The screen chooser is too close to ALL STOP"
             assert header.width() <= 420
-            assert evaluate("font.pixelSize", header.property("contentItem")) == 26
+            assert evaluate("font.pixelSize", header.property("contentItem")) == 20
             header_bottom = stop.mapToScene(QPointF(0, stop.height())).y()
-            assert sort_row.mapToScene(QPointF(0, 0)).y() - header_bottom >= 20
+            assert sort_row.mapToScene(QPointF(0, 0)).y() - header_bottom >= 6
             pane_center = pane.mapToScene(QPointF(pane.width() / 2, 0)).x()
             assert abs(header.mapToScene(QPointF(header.width() / 2, 0)).x() - pane_center) <= 1
             title = named("layoutTitle", pane)
             assert abs(title.mapToScene(QPointF(title.width() / 2, 0)).x() - pane_center) <= 1
-            assert evaluate("font.pixelSize", title) == 32
+            assert evaluate("font.pixelSize", title) == 22
             assert stop.height() >= header.height() + 25, "ALL STOP does not span both title rows"
             assert stop.property("text") == "ALL\nSTOP"
             assert stop.property("contentItem").property("lineCount") == 2
-            assert evaluate("fontInfo.pixelSize", stop.property("contentItem")) >= 28
-            assert evaluate("border.width", pane) == 10
+            assert evaluate("fontInfo.pixelSize", stop.property("contentItem")) >= 22
+            assert evaluate("border.width", pane) == 6
             for label, expected in [("On", 9), ("Off", 9), ("All", 18)]:
                 click(named("layoutFilter" + label, pane))
                 assert grid.property("count") == expected, (label, grid.property("count"), expected)
@@ -498,11 +500,11 @@ def app_factory(argv):
             reply = BaseReq(1, PdiCommand.BASE_MEMORY, scope=CommandScope.SWITCH, data_bytes=rename.as_bytes())
             store.get_state(CommandScope.SWITCH, 1).update(BaseReq(reply.as_bytes))
             for _attempt in range(50):
-                if named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry #0001":
+                if named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry":
                     break
                 pump_events(20)
             assert named("layoutTile:SWITCH:1", pane) is switch_tile
-            assert named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry #0001", controller.rows
+            assert named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry", controller.rows
             controller.selectPanel("accessories")
             for pane_width, pane_height, columns, factor in [
                 (720, 1280, 1, 1.0),
@@ -510,7 +512,7 @@ def app_factory(argv):
                 (480, 800, 1, 1.25),
                 (800, 480, 2, 1.25),
             ]:
-                context.setContextProperty("layoutScaleBy", factor)
+                controller.tileView.setScale(factor)
                 window.setWidth(pane_width * len(panes))
                 window.setHeight(pane_height)
                 settle_geometry(
@@ -552,7 +554,7 @@ def app_factory(argv):
                     break
             assert summary.property("text") == "R → L: None · L → R: Bell"
             assert summary.parentItem().parentItem() is sensor_tile
-            context.setContextProperty("layoutScaleBy", 1.0)
+            controller.tileView.setScale(1.0)
             window.setWidth(800 * len(panes))
             controller.selectPanel("motors")
             window.setHeight(900)
@@ -588,7 +590,7 @@ def app_factory(argv):
             label_bottom = power_label.mapToScene(QPointF(0, power_label.height())).y()
             button_bottom = off.mapToScene(QPointF(0, off.height())).y()
             assert button_bottom - label_bottom >= 12
-            context.setContextProperty("layoutScaleBy", 1.25)
+            controller.tileView.setScale(1.25)
             settle_geometry(
                 lambda: [
                     named("layoutMotorOff1", pane),
@@ -599,7 +601,7 @@ def app_factory(argv):
             assert off.height() >= 180
             assert power_icon.width() == 80
             assert evaluate("font.pixelSize", power_label) == 35
-            context.setContextProperty("layoutScaleBy", 1.0)
+            controller.tileView.setScale(1.0)
             for pane_width, pane_height, factor in [
                 (800, 480, 1.0),
                 (800, 480, 1.25),
@@ -608,7 +610,7 @@ def app_factory(argv):
             ]:
                 window.setWidth(pane_width * len(panes))
                 window.setHeight(pane_height)
-                context.setContextProperty("layoutScaleBy", factor)
+                controller.tileView.setScale(factor)
                 settle_geometry(motor_geometry)
                 check_motor_controls()
             window.setWidth(800 * len(panes))
@@ -690,7 +692,7 @@ def app_factory(argv):
             assert not named("layoutShowUnnamed", pane).isVisible()
             assert named("layoutColumnPicker", pane).isVisible()
             close_options()
-            assert named("layoutTileBadge:configured:loader", pane).width() >= 48
+            assert named("layoutTileBadge:configured:loader", pane).width() >= 36
             window.setWidth(720 * len(panes))
             settle_geometry(
                 "layoutTileGrid", "layoutOptionsTab", "layoutPanelChooser",
@@ -699,10 +701,10 @@ def app_factory(argv):
             assert named("layoutColumnPicker", pane).property("count") >= 2
             choose_columns(2)
             road_name = named("layoutRoadName:configured:loader", pane)
-            assert thumbnail.mapToScene(QPointF(0, thumbnail.height())).y() <= road_name.mapToScene(QPointF(0, 0)).y()
+            assert thumbnail.mapToScene(QPointF(thumbnail.width(), 0)).x() <= road_name.mapToScene(QPointF(0, 0)).x()
             assert not any(item.objectName() == "layoutTileStatus:configured:loader" for item in descendants(pane))
             assert thumbnail.isVisible()
-            assert thumbnail.width() == 64 and thumbnail.height() == 50
+            assert thumbnail.width() == 48 and thumbnail.height() == 37.5
             assert thumbnail.property("source").toString()
             assert header.property("contentItem").property("truncated") is False, "The longest panel title must fit"
             window.setWidth(480 * len(panes))
@@ -730,12 +732,12 @@ def app_factory(argv):
             wait_until(lambda: accessory_tabs.height() == 46)
             assert accessory_tabs.height() == 46, (accessory_tabs.width(), accessory_tabs.height())
             controls_tab = next(item for item in descendants(accessory_tabs) if item.property("text") == "Controls")
-            context.setContextProperty("layoutScaleBy", 1.5)
+            controller.tileView.setScale(1.5)
             settle_geometry("layoutAccessoryTabs", "layoutAccessoryTitle", "layoutAccessoryBack")
             wait_until(lambda: accessory_tabs.height() == 69)
             assert accessory_tabs.height() == 69, (accessory_tabs.width(), accessory_tabs.height())
             assert evaluate("font.pixelSize", controls_tab.property("contentItem")) == 33
-            context.setContextProperty("layoutScaleBy", 1.0)
+            controller.tileView.setScale(1.0)
             settle_geometry(operating_geometry, "layoutAccessoryTabs", "layoutAccessoryHeader")
             header_bottom = accessory_header.mapToScene(QPointF(0, accessory_header.height())).y()
             assert accessory_tabs.mapToScene(QPointF(0, 0)).y() - header_bottom >= 12
@@ -959,8 +961,8 @@ def app_factory(argv):
                     close_options()
                     for badge in [item for item in descendants(pane)
                                   if item.isVisible() and item.objectName().startswith("layoutTileBadge:")]:
-                        texts = [item for item in descendants(badge) if item.property("text") is not None]
-                        assert len(texts) == 1
+                        texts = [item for item in descendants(badge) if item.property("text") is not None and item.isVisible()]
+                        assert len(texts) in (1, 2)
                         assert texts[0].objectName().startswith("layoutTileNumber:")
                         assert texts[0].height() <= badge.height()
                 if panel in ("operating", "admin"):
@@ -1027,7 +1029,7 @@ def app_factory(argv):
                         (720, 1280, 1.25),
                     ]:
                         controller.admin.finished.emit("PyTrain administration request completed")
-                        context.setContextProperty("layoutScaleBy", factor)
+                        controller.tileView.setScale(factor)
                         window.setWidth(pane_width * len(panes))
                         window.setHeight(pane_height)
                         settle_geometry(admin_geometry)
@@ -1072,7 +1074,7 @@ def app_factory(argv):
                         stop = named("layoutAllStop", pane)
                         assert stop.property("contentItem").property("truncated") is False
                     controller.admin.finished.emit("")
-                    context.setContextProperty("layoutScaleBy", 1.0)
+                    controller.tileView.setScale(1.0)
                     window.setWidth(800 * len(panes))
                     window.setHeight(480)
                     settle_geometry(admin_geometry)

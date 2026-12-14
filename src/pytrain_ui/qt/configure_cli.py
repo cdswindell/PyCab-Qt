@@ -132,6 +132,8 @@ def configuration(defaults: LaunchConfig, overrides: dict) -> LaunchConfig:
         values["environment"] = tuple(environment.items())
     if "tmcc_id" in values and "startup_mode" not in values:
         values["startup_mode"] = "target"
+    if "row_height" in values and values.get("mode", defaults.mode) == "controls":
+        raise ValueError("PyControls uses compact rows; use -scale for sizing")
     config = replace(defaults, **values, working_directory=str(Path.cwd()), interpreter=sys.executable)
     scope = config.initial_scope or ("train" if config.train else "engine")
     if "tmcc_id" in values and config.tmcc_id is not None:

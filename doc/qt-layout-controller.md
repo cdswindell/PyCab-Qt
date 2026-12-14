@@ -38,21 +38,20 @@ source installation. To create a manual launcher or Pi desktop autostart, open
 `make_pycab` (package) or `python cli/make_pycab.py` (source), choose **PyControls**, select the startup options on **Setup**, and press **Install launcher** as described in the
 [setup guide](INSTALLATION.md#configure-a-launcher-with-make_pycab).
 
-For short landscape displays such as an 800 × 480 Pi, use small rows:
+PyControls always uses compact rows. With two columns and filter tabs hidden,
+it targets six rows (12 entries) on an 800 × 480 display at interface scale 1.0:
 
 ```sh
-pycontrols -client -row-height small
+pycontrols -client -hide-tabs -columns 2
 ```
 
-With two columns and filter tabs hidden, Small rows target six rows (12 entries)
-on an 800 × 480 display at interface scale 1.0. Names use one line and the ID badge
-contains only the TMCC ID. Small rows reduce tile text, badges, and spacing, and use a shorter layout header,
-sort controls, and filters so more entries fit on screen. All Stop stays visible.
-Use `-row-height large` for the original larger presentation. If omitted, direct
-PyControls launches keep the original presentation. In **make_pycab → Options**,
-choose **Control row size**; the generated launcher records that choice. Buttons
-files can use `QtControlsGui(row_height="small")`. This is independent of the
-Advanced interface scale setting.
+The badge shows the TMCC ID above a smaller road number, when supplied; the name
+is separate. Use `-scale-by` (or **make_pycab → Advanced → Interface scale**) to
+adjust startup sizing. **Options → Scale** provides finger-friendly −/+ controls
+in 0.1 increments; changes immediately resize rows, text, badges, and controls
+across all panes for this session. Set the startup scale in make_pycab for future
+launches. PyControls does not accept a row-height override. PyCab retains
+its own row-height setting.
 
 The dropdown lists panels alphabetically. Panel keys and display labels are
 matched without regard to case. `-first-screen` accepts a panel key or
@@ -73,12 +72,12 @@ one scope-state notification bridge. They do not instantiate a StateWatcher for
 every switch, route, or accessory. `-launch-id` selects the Launch Pad engine
 address (39 by default); `-track-id` optionally supplies its track-power accessory.
 
-The pinned **Options** tab opens **Show Unnamed** and **Columns** above the roster.
+The pinned **Options** tab opens **Display Filter Tabs**, **Show Unnamed**, **Columns**, and **Scale** above the roster.
 Changes preview immediately while roster actions are disabled and dimmed. All Stop
-remains usable. **Show filter tabs** hides or restores the filter strip. When hidden,
+remains usable. **Display Filter Tabs** hides or restores the filter strip. When hidden,
 **Options** moves beside the **Road #** sort button so settings stay accessible.
-Use `-hide-tabs` or `-show-tabs` to set the initial state, or select **Show filter
-tabs** in **make_pycab → Options**. A buttons file can use
+Use `-hide-tabs` or `-show-tabs` to set the initial state, or select **Display Filter
+Tabs** in **make_pycab → Options**. A buttons file can use
 `QtControlsGui(show_tabs=False)`. Close Options to return to the roster. Columns starts with
 one column and larger road names, and remembers the selected count locally
 across restarts and all five roster panels. This preference is shared across
@@ -89,15 +88,17 @@ to use the saved local choice. The chosen preference is still limited by availab
 space and can be changed at runtime.
 
 The maximum is calculated from panel width, font measurements, road names up to
-31 characters plus ` #9999`, ID badges, thumbnails, and padding. Small panels
+31 characters, ID and road-number badges, thumbnails, and padding. Small panels
 offer at most two columns; wider panels can offer up to four. Resizing temporarily
 reduces the displayed count when necessary and restores the preferred count when
-space returns. Fewer columns enlarge road names up to approximately 75% over the
-base size, enlarge status text, and provide two-line names in taller tiles. The
+space returns. Compact rows use one-line names, with more horizontal space available when fewer
+columns are selected. Scale adjusts the text and row size together. The
 scrollbar and its gutter appear only when the tiles overflow. State feedback
 updates tiles in place, retaining the active tile and scroll position. Show
 Unnamed appears only on Track Power, Switches, and Accessories. Operating
-Accessories always shows the Columns selector. ID badges show only the TMCC ID and widen to fit four-digit IDs. Tile and badge
+Accessories always shows the Columns selector. ID badges show the TMCC ID above a smaller, four-digit road number with its #
+prefix and leading zeros. The road number is omitted when absent. Names are shown
+separately, and badges widen to fit their contents. Tile and badge
 colors show the current state; the state remains available to accessibility tools. Launch Pad status messages use a 60-pixel base font
 and wrap within a reserved status area.
 

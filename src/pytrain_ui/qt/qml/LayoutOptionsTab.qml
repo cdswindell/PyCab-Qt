@@ -13,6 +13,8 @@ CabPageTab {
     property int selectedColumns: 1
     property bool smallRows: false
     property real sizeScale: 1
+    property real scale: 1
+    signal scaleSelected(real value)
     readonly property bool optionsOpen: options.visible
     signal showUnnamedToggled(bool checked)
     signal columnsSelected(int count)
@@ -46,74 +48,132 @@ CabPageTab {
             radius: 10
             border.color: "#7094c0"
         }
-        contentItem: ColumnLayout {
-            spacing: 6
-            Label {
-                text: "Options"
-                color: "white"
-                font.pixelSize: root.smallRows ? 22 : 28
-                font.bold: true
-            }
-            FeedbackCheckBox {
-                objectName: "layoutShowTabs"
-                text: "Show filter tabs"
-                Layout.minimumHeight: 44
-                font.pixelSize: root.smallRows ? 18 : 20
-                checked: root.showTabs
-                onToggled: root.showTabsToggled(checked)
-            }
-            FeedbackCheckBox {
-                objectName: "layoutShowUnnamed"
-                text: "Show Unnamed"
-                visible: root.showUnnamedVisible
-                Layout.minimumHeight: 44
-                font.pixelSize: root.smallRows ? 18 : 20
-                checked: root.showUnnamed
-                onToggled: root.showUnnamedToggled(checked)
-            }
-            RowLayout {
-                Layout.fillWidth: true
+        contentItem: ScrollView {
+            id: settingsScroll
+            implicitHeight: settingsColumn.implicitHeight
+            contentWidth: availableWidth
+            contentHeight: settingsColumn.implicitHeight
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                id: settingsColumn
+                width: settingsScroll.availableWidth
+                spacing: 6
                 Label {
-                    text: "Columns"
+                    text: "Options"
                     color: "white"
+                    font.pixelSize: root.smallRows ? 22 : 28
+                    font.bold: true
+                }
+                FeedbackCheckBox {
+                    objectName: "layoutShowTabs"
+                    text: "Display Filter Tabs"
+                    Layout.minimumHeight: 44
                     font.pixelSize: root.smallRows ? 18 : 20
+                    checked: root.showTabs
+                    onToggled: root.showTabsToggled(checked)
+                }
+                FeedbackCheckBox {
+                    objectName: "layoutShowUnnamed"
+                    text: "Show Unnamed"
+                    visible: root.showUnnamedVisible
+                    Layout.minimumHeight: 44
+                    font.pixelSize: root.smallRows ? 18 : 20
+                    checked: root.showUnnamed
+                    onToggled: root.showUnnamedToggled(checked)
+                }
+                RowLayout {
                     Layout.fillWidth: true
-                }
-                FeedbackComboBox {
-                    id: columnPicker
-                    objectName: "layoutColumnPicker"
-                    Layout.preferredWidth: 88
-                    Layout.preferredHeight: 44
-                    font.pixelSize: root.smallRows ? 18 : 20
-                    model: Array.from({length: root.maximumColumns}, (_, index) => index + 1)
-                    currentIndex: root.selectedColumns - 1
-                    enabled: count > 1
-                    Accessible.name: "Tile columns"
-                    delegate: ItemDelegate {
-                        ButtonHaptics {}
-                        required property var modelData
-                        objectName: "layoutColumnOption" + modelData
-                        width: columnPicker.popup.width
-                        height: 44
-                        text: String(modelData)
+                    Label {
+                        text: "Columns"
+                        color: "white"
                         font.pixelSize: root.smallRows ? 18 : 20
+                        Layout.fillWidth: true
                     }
-                    onActivated: index => {
-                        root.columnsSelected(index + 1)
-                        currentIndex = Qt.binding(() => root.selectedColumns - 1)
+                    FeedbackComboBox {
+                        id: columnPicker
+                        objectName: "layoutColumnPicker"
+                        Layout.preferredWidth: 88
+                        Layout.preferredHeight: 44
+                        font.pixelSize: root.smallRows ? 18 : 20
+                        model: Array.from({length: root.maximumColumns}, (_, index) => index + 1)
+                        currentIndex: root.selectedColumns - 1
+                        enabled: count > 1
+                        Accessible.name: "Tile columns"
+                        delegate: ItemDelegate {
+                            ButtonHaptics {}
+                            required property var modelData
+                            objectName: "layoutColumnOption" + modelData
+                            width: columnPicker.popup.width
+                            height: 44
+                            text: String(modelData)
+                            font.pixelSize: root.smallRows ? 18 : 20
+                        }
+                        onActivated: index => {
+                            root.columnsSelected(index + 1)
+                            currentIndex = Qt.binding(() => root.selectedColumns - 1)
+                        }
                     }
                 }
-            }
-            CabButton {
-                objectName: "layoutOptionsCloseButton"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: 16
-                Layout.preferredWidth: 145
-                Layout.preferredHeight: root.smallRows ? 44 : 56
-                font.pixelSize: root.smallRows ? 20 : 24
-                text: "Close"
-                activateOnRelease: true
-                onClicked: options.close()
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: "Scale"
+                        color: "white"
+                        font.pixelSize: 18
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        objectName: "layoutScaleSpinner"
+                        spacing: 4
+                        Accessible.role: Accessible.SpinBox
+                        Accessible.name: "Scale " + Number(root.scale).toFixed(1)
+                        CabButton {
+                            objectName: "layoutScaleDecrease"
+                            Accessible.name: "Decrease scale"
+                            text: "−"
+                            font.pixelSize: 26
+                            Layout.preferredWidth: 52
+                            Layout.minimumWidth: 52
+                            Layout.preferredHeight: 48
+                            Layout.minimumHeight: 48
+                            enabled: root.scale > 0.1
+                            activateOnRelease: true
+                            onClicked: root.scaleSelected(Math.max(0.1, Math.round((root.scale - 0.1) * 10) / 10))
+                        }
+                        Label {
+                            objectName: "layoutScaleValue"
+                            text: Number(root.scale).toFixed(1)
+                            color: "white"
+                            font.pixelSize: 20
+                            Layout.preferredWidth: 52
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+                        CabButton {
+                            objectName: "layoutScaleIncrease"
+                            Accessible.name: "Increase scale"
+                            text: "+"
+                            font.pixelSize: 26
+                            Layout.preferredWidth: 52
+                            Layout.minimumWidth: 52
+                            Layout.preferredHeight: 48
+                            Layout.minimumHeight: 48
+                            activateOnRelease: true
+                            onClicked: root.scaleSelected(Math.round((root.scale + 0.1) * 10) / 10)
+                        }
+                    }
+                }
+                CabButton {
+                    objectName: "layoutOptionsCloseButton"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 16
+                    Layout.preferredWidth: 145
+                    Layout.preferredHeight: root.smallRows ? 44 : 56
+                    font.pixelSize: root.smallRows ? 20 : 24
+                    text: "Close"
+                    activateOnRelease: true
+                    onClicked: options.close()
+                }
             }
         }
     }

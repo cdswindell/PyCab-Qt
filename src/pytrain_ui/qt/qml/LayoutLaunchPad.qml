@@ -5,7 +5,8 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     required property var controller
-    readonly property real controlScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property real controlScale: typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
+        : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
     readonly property bool showComms: width > 1000
     readonly property int controlCount: showComms ? 8 : 6
     readonly property real toolbarGap: 4

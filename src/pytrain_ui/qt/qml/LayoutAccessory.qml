@@ -5,7 +5,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     required property var controller
-    readonly property real controlScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property real controlScale: typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
+        : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
     readonly property var accessory: controller.detail
     property int page: 0
     readonly property bool device: accessory.kind !== "OPERATING" || accessory.uncoupler === true

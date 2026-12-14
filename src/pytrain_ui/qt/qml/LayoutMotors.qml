@@ -5,7 +5,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     required property var controller
-    readonly property real controlScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property real controlScale: typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
+        : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
     readonly property bool compactPanel: height < 520 * controlScale
     readonly property real tabWidth: Math.max(120 * controlScale, Math.min(150 * controlScale, (width-12)/3))
     property bool motors: true

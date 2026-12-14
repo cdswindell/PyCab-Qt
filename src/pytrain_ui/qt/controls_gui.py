@@ -18,7 +18,6 @@ class QtControlsGui(QtCabGui):
         first_screen: str | None = None,
         scale_by: float = 1.0,
         columns: int | None = None,
-        row_height: str | None = None,
         show_tabs: bool = True,
         width: int | None = None,
         height: int | None = None,
@@ -46,4 +45,4 @@ class QtControlsGui(QtCabGui):
         self._layout_panels = initial_panels(tuple(panes), first_screen)
         self._layout_launch_id = launch_tmcc_id
         self._layout_track_id = launch_track_id
-        super().__init__(width=width, height=height, full_screen=full_screen, deck=False, row_height=row_height)
+        super().__init__(width=width, height=height, full_screen=full_screen, deck=False, row_height="small")

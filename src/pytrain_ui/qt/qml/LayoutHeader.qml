@@ -5,7 +5,8 @@ import QtQuick.Layouts
 GridLayout {
     id: root
     required property var controller
-    readonly property real controlScale: typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
+    readonly property real controlScale: typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
+        : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy
     readonly property bool smallRows: typeof layoutSmallRows !== "undefined" && layoutSmallRows
     property var navigate: function(action) { action() }
     columns: 3

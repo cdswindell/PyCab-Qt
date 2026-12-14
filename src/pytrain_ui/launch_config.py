@@ -186,12 +186,12 @@ class LaunchConfig:
             "-m",
             f"{self.package}.qt.pycab",
             *self.connection_args(),
-            "-row-height",
-            self.row_height,
             "-scale-by",
             str(self.scale),
             *diagnostics,
         ]
+        if self.mode != "controls":
+            args.extend(["-row-height", self.row_height])
         scope = self.initial_scope or ("train" if self.train else "engine")
         if self.tmcc_id is not None and scope in {"engine", "train"} and self.startup_behavior == "target":
             args.insert(3, str(self.tmcc_id))
@@ -241,7 +241,6 @@ class LaunchConfig:
         if self.mode == "controls":
             options.update(
                 screen_components=self.panels,
-                row_height=self.row_height,
                 show_tabs=self.show_tabs,
                 first_screen=self.first_screen or None,
                 columns=self.columns,

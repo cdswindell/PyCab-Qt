@@ -77,3 +77,25 @@ def test_invalid_startup_columns_are_rejected_before_creating_qt(monkeypatch, co
     with pytest.raises(ValueError, match="between 1 and 4"):
         app.run_layout(columns=columns)
     run.assert_not_called()
+
+
+def test_live_scale_notifies_once_without_changing_saved_columns(settings):
+    preferences = TileViewPreferences(settings)
+    preferences.setPreferredColumns(2)
+    changes = []
+    preferences.scaleChanged.connect(lambda: changes.append(preferences.scale))
+    preferences.setScale(0.9)
+    preferences.setScale(0.9)
+    preferences.setScale(1.0)
+    assert changes == [0.9, 1.0]
+    assert preferences.preferredColumns == 2
+    assert settings.value("controls/tile_columns", type=int) == 2
+
+
+@pytest.mark.parametrize("scale", [0, -0.1, float("nan"), float("inf"), -float("inf")])
+def test_invalid_live_scale_preserves_current_size(settings, scale):
+    preferences = TileViewPreferences(settings)
+    preferences.setScale(1.2)
+    with pytest.raises(ValueError, match="finite and positive"):
+        preferences.setScale(scale)
+    assert preferences.scale == 1.2

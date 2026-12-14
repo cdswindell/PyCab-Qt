@@ -112,7 +112,6 @@ def run_layout(
     first_screen=None,
     scale_by=1.0,
     columns=None,
-    row_height=None,
     show_tabs=True,
 ):
     """Run independent layout panels in one Qt application and PyTrain runtime."""
@@ -144,7 +143,7 @@ def run_layout(
         layout_panels=panes,
         layout_scale_by=scale_by,
         layout_columns=columns,
-        row_height=row_height,
+        row_height="small",
         layout_show_tabs=show_tabs,
         launch_id=launch_id,
         track_id=track_id,
@@ -330,6 +329,8 @@ def _run(
         from .tile_view_preferences import TileViewPreferences
 
         tile_view = TileViewPreferences(parent=app)
+        tile_view.setScale(layout_scale_by)
+        engine.rootContext().setContextProperty("layoutViewPreferences", tile_view)
         if layout_columns is not None:
             tile_view.setPreferredColumns(layout_columns)
     else:

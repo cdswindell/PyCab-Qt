@@ -204,7 +204,7 @@ class ConfigurationDialog(QDialog):
         self.add_choice(
             interface, "row_height", "Roster row height", [("Small", "small"), ("Large", "large")], defaults.row_height
         )
-        self.add_check(interface, "show_tabs", "Show filter tabs", defaults.show_tabs)
+        self.add_check(interface, "show_tabs", "Display Filter Tabs", defaults.show_tabs)
         self.display_size_note = note_label()
         desktop_window_only = sys.platform == "darwin" or sys.platform.startswith("win")
         display_options = QWidget()
@@ -634,14 +634,12 @@ class ConfigurationDialog(QDialog):
         for key in ("panels", "columns", "launch_id", "track_id", "show_tabs"):
             self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
-        for key in ("initial_scope", "startup_mode", "tmcc_id"):
+        for key in ("initial_scope", "startup_mode", "tmcc_id", "row_height"):
             row_field = self.tmcc_id_label if key == "tmcc_id" else self.fields[key]
             self.options_form.setRowVisible(row_field, not controls)
         self.cab_options_note.setVisible(not controls)
         self.fields["initial_scope"].setEnabled(not controls)
-        self.options_form.labelForField(self.fields["row_height"]).setText(
-            "Control row size" if controls else "Roster row height"
-        )
+        self.fields["row_height"].setEnabled(not controls)
         scope = self.fields["initial_scope"].currentData()
         minimum, maximum = tmcc_id_range(scope)
         self.fields["tmcc_id"].validator().setRange(minimum, maximum)
