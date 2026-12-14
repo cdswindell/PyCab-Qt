@@ -2611,6 +2611,9 @@ from tempfile import TemporaryDirectory
 import shutil
 import pytrain_ui.qt.app as qt_app
 from tests.ui.paint_receipts import PaintReceipts
+from tests.ui.test_qt_state_info import InfoPublication, admit_info_view
+from tests.ui.native_deck_support import wait_for_native_layout as observe_info_halt_layout
+from types import SimpleNamespace
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
 
@@ -2618,6 +2621,7 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
 # The ordinary scenario loads production QML and remains fully automatic.
 delayed_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-help-capture"
 delayed_menu_capture = len(sys.argv) > 1 and sys.argv[1] == "delayed-menu-capture"
+withheld_info = len(sys.argv) > 1 and sys.argv[1] == "withheld-info-publication"
 if delayed_capture or delayed_menu_capture:
     qml_directory = TemporaryDirectory(prefix="pycab-help-capture-")
     diagnostic_qml = Path(qml_directory.name) / "qml"
@@ -2637,11 +2641,80 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         paints = None
+        observations, info_graph, stop_graph = [], [], []
         try:
             from PySide6.QtQml import QQmlEngine
             window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
+            info_by_pane = {}
+            for origin in (deck.left, deck.right):
+                observation = InfoPublication(origin.controllers["stateInfoController"])
+                observations.append(observation)
+                info_by_pane[origin] = observation
+
+            def current_halt_items(pane, workspace, scope, profile):
+                if (pane.workspace is not workspace or workspace.property("activeScope") != scope
+                        or pane.input_state.get("scope") != scope or
+                        workspace.property("previewProfile") != profile):
+                    return None
+                stops = [item for item in workspace.findChildren(QObject, "allStopButton") if item.isVisible()]
+                if not stops:
+                    return None
+                # Do not require exactly one, wanted size or gap here: the
+                # original independent emergency-stop assertions own those.
+                slots = [item.parentItem() for item in stops]
+                stop_graph[:] = [workspace, *slots, *stops]
+                return stop_graph if all(item is not None for item in slots) else None
+
+            def observe_halt(pane, scope, profile):
+                workspace = pane.workspace
+                items = observe_info_halt_layout(window,
+                    lambda: current_halt_items(pane, workspace, scope, profile))
+                assert tuple(current_halt_items(pane, workspace, scope, profile) or ()) == items, (
+                    "The measured All Stop graph must still belong to its originating current pane")
+                return items
+
+            def current_roster_info_items(pane, workspace, scope, address):
+                if (pane.workspace is not workspace or not workspace.property("stateInfoVisible") or
+                        not workspace.property("stateInfoFromRoster") or workspace.property("stateInfoFromTab") or
+                        workspace.property("stateInfoScope") != scope or workspace.property("stateInfoId") != address):
+                    return None
+                controller = pane.controllers["stateInfoController"]
+                info = pane.evaluate("window.controllerInfo")
+                if info is None or info.property("controller") is not controller:
+                    return None
+                body = workspace.findChild(QObject,
+                    "accessoryInformationPanel" if scope == "ACC" else "operatingCabView")
+                stops = [item for item in workspace.findChildren(QObject, "allStopButton") if item.isVisible()]
+                if body is None or not stops:
+                    return None
+                info_graph[:] = [workspace, info, body, *stops]
+                return [info, body, *stops]
+
+            def admit_roster_info(pane, observation, scope, address, record, checkpoint):
+                workspace = pane.workspace
+                items = admit_info_view(observation, window, workspace,
+                    lambda: current_roster_info_items(pane, workspace, scope, address),
+                    scope, address, record, after=checkpoint)
+                current = current_roster_info_items(pane, workspace, scope, address)
+                assert current is not None and tuple(current) == items, (
+                    "A replaced Info graph cannot borrow the previous graph's layout receipt")
+                return items
+
+            def info_admission_observer(observation):
+                if not withheld_info:
+                    return observation
+                original_current, reported = observation.current, []
+                def current(*args, **kwargs):
+                    valid = original_current(*args, **kwargs)
+                    if valid and not reported:
+                        reported.append(True)
+                        print("CURRENT_INFO_PUBLICATION_WITHHELD", observation.token(), flush=True)
+                    return False
+                return SimpleNamespace(controller=observation.controller, current=current,
+                    token=observation.token, publications=observation.publications, applied=observation.applied)
+
             paints = PaintReceipts()
             # Direct render callbacks perform primitive locked bookkeeping only.
             window.afterSynchronizing.connect(paints.synchronized, Qt.ConnectionType.DirectConnection)
@@ -2670,7 +2743,7 @@ def factory(argv):
                             if scope in ("ENGINE", "TRAIN"):
                                 pane.cab.selectAddress(scope, 1 if scope == "ENGINE" else 41)
                                 pane.evaluate('window.engineCatalogVisible = false')
-                            QTest.qWait(30)
+                            observe_halt(pane, scope, profile)
                             assert pane.workspace.property("steamDeckLayout") is (profile == "deck")
                             assert pane.workspace.property("piLayout") is (profile == "pi")
                             visible_stops = [
@@ -2764,13 +2837,18 @@ def factory(argv):
                             if profile == "deck" and scope in ("ENGINE", "TRAIN", "ACCESSORY"):
                                 if scope in ("ENGINE", "TRAIN"):
                                     pane.workspace.setProperty("engineCatalogVisible", True)
-                                QTest.qWait(40)
+                                observe_halt(pane, scope, profile)
                                 original = next(item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                                 if item.isVisible())
                                 info_scope = "ACC" if scope == "ACCESSORY" else scope
                                 address = 12 if scope == "ACCESSORY" else 41 if scope == "TRAIN" else 1
+                                observation = info_by_pane[pane]
+                                expected_record = store.get_state(CommandScope[info_scope], address, create=False)
+                                assert expected_record is not None
+                                checkpoint = observation.checkpoint()
                                 pane.evaluate('window.openStateInfo("'+info_scope+'",'+str(address)+',true)')
-                                QTest.qWait(80)
+                                admit_roster_info(pane, info_admission_observer(observation), info_scope, address,
+                                                  expected_record, checkpoint)
                                 shown = [item for item in pane.workspace.findChildren(QObject, "allStopButton")
                                          if item.isVisible()]
                                 assert shown == [original], "Roster Info must reuse its originating All Stop"
@@ -2785,14 +2863,18 @@ def factory(argv):
                                 wait_until(lambda: len(sent) == before + 1)
                                 assert sent[-1].command == TMCC1HaltCommandEnum.HALT
                                 assert pane.workspace.property("stateInfoVisible")
+                                before_close = observation.token()[0]
                                 pane.evaluate('window.closeStateInfo()')
+                                assert observation.token()[0] > before_close, (
+                                    "Close must invalidate this Info generation")
+                                assert not pane.workspace.property("stateInfoVisible")
                                 if scope in ("ENGINE", "TRAIN"):
                                     pane.workspace.setProperty("engineCatalogVisible", False)
-                                QTest.qWait(30)
+                                observe_halt(pane, scope, profile)
                     pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
                     pane.workspace.setProperty("deckPane", True)
                     pane.workspace.setProperty("previewProfile", "")
-                    QTest.qWait(30)
+                    observe_halt(pane, "ENGINE", "")
                     stop = next(
                         item for item in pane.workspace.findChildren(QObject, "allStopButton") if item.isVisible()
                     )
@@ -2838,9 +2920,20 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
+            # Attempt every owned cleanup even when one observer fails.
+            cleanup_actions = [observation.close for observation in observations]
             if paints is not None:
-                window.afterSynchronizing.disconnect(paints.synchronized)
-                window.frameSwapped.disconnect(paints.swapped)
+                cleanup_actions.extend((lambda: window.afterSynchronizing.disconnect(paints.synchronized),
+                                        lambda: window.frameSwapped.disconnect(paints.swapped)))
+            for cleanup in cleanup_actions:
+                try:
+                    assert cleanup() is not False, "The scoped Info/Halt observer must disconnect"
+                except BaseException:
+                    traceback.print_exc()
+                    failures.append(True)
+            observations.clear()
+            info_graph.clear()
+            stop_graph.clear()
             app.quit()
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
@@ -2854,6 +2947,14 @@ def factory(argv):
         'patch("PySide6.QtGui.QGuiApplication", side_effect=factory),',
     )
 )
+
+
+@pytest.mark.qt_gui
+def test_roster_info_halt_checks_require_the_current_publication_receipt():
+    result = run_native_program(ALL_STOP_POPUP_CHILD, arguments=("withheld-info-publication",), timeout=60)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "CURRENT_INFO_PUBLICATION_WITHHELD" in result.stdout
+    assert "The intended Info publication and owning view did not bind" in result.stderr
 
 
 @pytest.mark.qt_gui
