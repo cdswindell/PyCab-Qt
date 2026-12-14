@@ -35,6 +35,13 @@ the current QML and production controllers with an offscreen software renderer.
 Command delivery is blocked, and no railroad equipment or server is contacted.
 System fonts and window decorations can differ on the Pi, Mac, and Windows.
 
+`pyroutes-builder-screenshot.png` is a 960 × 720 capture of the real standalone
+Route Builder from source `151b168`, using the same isolated capture setup.
+Its four elements are three switches (1 Thru, 2 Out Left, and 4 Thru), followed
+by subroute 6, Roundhouse to Service Track. All four elements, editing controls,
+Save/Cancel, and the application's All Stop header are visible. No route is
+saved or sent to the railroad during capture.
+
 ## Illustrative mockups
 
 The SVG files are original schematic illustrations of current controls, labels,

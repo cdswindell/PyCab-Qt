@@ -51,6 +51,12 @@ Create, edit, and operate routes on your layout.
 
 <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="640"></a>
 
+
+**Route Builder:** this example combines three switches and the
+**Roundhouse to Service Track** subroute.
+
+<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png" alt="Route Builder with four elements: Switch 1 Thru, Switch 2 Out Left, Switch 4 Thru, and Route 6 Roundhouse to Service Track" width="640"></a>
+
 ### Make Pycab
 
 Configure a launcher for PyCab or PyControls, including automatic startup when you turn on your Raspberry Pi.

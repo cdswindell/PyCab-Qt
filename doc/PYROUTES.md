@@ -70,11 +70,11 @@ running a train through a newly configured route.
 6. Set the selected turnout positions and arrange the sequence as described below.
 7. Review the entire draft, then **Save**.
 
-![Illustrative Route Builder showing identity fields, turnout elements, editing actions, and Save/Cancel](images/pyroutes-builder.svg)
+![Route Builder showing three switches and the Roundhouse to Service Track subroute, with editing controls and Save/Cancel](images/pyroutes-builder-screenshot.png)
 
-*Illustrative detail of the builder panel, with the application's emergency
-header outside this cropped view. Adding or selecting an element edits the
-draft; Align in the roster requests the saved route.*
+*This example combines Switch 1 Thru, Switch 2 Out Left, Switch 4 Thru, and the
+Roundhouse to Service Track subroute (Route 6). Adding or selecting an element
+edits the draft; Align in the roster requests the saved route.*
 
 ## Edit its elements
 
