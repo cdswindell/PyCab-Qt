@@ -9,8 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QCoreApplication, QMetaObject, Qt
 
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.db.comp_data import RouteData
@@ -26,6 +25,129 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1SwitchCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
 from pytrain_ui.qt import ops_controller as module
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
+from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.test_qt_info_snapshot import require_release
+from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries
+
+
+# This observer is scoped to the Route owner's existing detached snapshot stream.
+# noinspection PyProtectedMember
+def observe_route_reads(controller):
+    from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+
+    loader = controller._loader
+    assert loader is not None
+    reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    loader._read, loader._submit = reads.read, reads.submit
+    loader.ready.connect(reads.published)
+    return reads
+
+
+# noinspection PyProtectedMember
+def route_publication_current(controller, reads, after=None):
+    snapshot = controller._read_snapshot
+    if controller._closed or snapshot is None or controller.rows != snapshot.rows:
+        return False
+    if after is None:
+        return True  # The fixture's equivalent synchronous initial publication is valid.
+    return any(
+        request.result is snapshot and reads.worker_complete(request) and reads.delivered(request)
+        for request in reads.requests[after:]
+    )
+
+
+# Teardown only: close this instrumented loader, then restore its original hooks.
+# noinspection PyProtectedMember
+def retire_route_reads(controller, reads, waiter):
+    from PySide6.QtCore import QEvent
+
+    loader, problems = controller._loader, []
+    original_read, original_submit = reads._read, reads._submit
+
+    def disconnected():
+        assert loader.ready.disconnect(reads.published) is not False
+
+    def restore_read():
+        loader._read = original_read
+
+    def restore_submit():
+        loader._submit = original_submit
+
+    for action in (
+        loader.close,
+        lambda: waiter(
+            lambda: all(receipt.worker_finished.is_set() for receipt in reads.requests),
+            "The observed Route readers did not retire",
+        ),
+        lambda: QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall),
+        disconnected,
+        restore_read,
+        restore_submit,
+    ):
+        try:
+            action()
+        except BaseException as error:
+            problems.append(error)
+    for request in reads.requests:
+        if request.error is not None or not request.read_finished.is_set():
+            problems.append(AssertionError("Observed Route read failed: " + str(request.error)))
+    if all(request.worker_finished.is_set() for request in reads.requests):
+        reads.requests.clear()
+        reads.publications.clear()
+        reads._read = reads._submit = None
+    if problems:
+        primary = problems[0]
+        for secondary in problems[1:]:
+            primary.add_note("Route observation cleanup also failed: " + type(secondary).__name__)
+        raise primary
+
+
+def admit_route_row(controller, reads, window, workspace, profile, resolve, *, after=None, waiter=None, layout=None):
+    from tests.ui.native_deck_support import wait_for_native_layout, wait_until
+
+    waiter, layout = waiter or wait_until, layout or wait_for_native_layout
+
+    def bound(items):
+        if not items or any(item is None for item in items) or not route_publication_current(controller, reads, after):
+            return False
+        view, row, align = items
+
+        def belongs(item, owner):
+            while item is not None and item is not owner:
+                item = item.parentItem()
+            return item is owner
+
+        data = row.property("rowData")
+        data = data.toVariant() if hasattr(data, "toVariant") else data
+        current = next((value for value in controller.rows if value["tmccId"] == 2), None)
+        return (
+            belongs(view, workspace)
+            and belongs(row, view)
+            and belongs(align, row)
+            and workspace.property("activeScope") == "ROUTE"
+            and workspace.property("previewProfile") == profile
+            and view.property("controller") is controller
+            and view.property("deckLayout") is (profile == "deck")
+            and current is not None
+            and data == current
+            and align.property("text") == "Align"
+        )
+
+    waiter(lambda: bound(resolve()), "The current Route2 publication and owning row did not bind")
+
+    def measured():
+        items = resolve()
+        return items if bound(items) else None
+
+    observed = layout(window, measured)
+    current_items = resolve()
+    assert bound(current_items), "The current Route row changed during measured layout"
+    assert (
+        observed is not None
+        and len(observed) == len(current_items)
+        and all(first is second for first, second in zip(observed, current_items))
+    ), "The measured Route row was replaced before its outcome assertions"
+    return current_items
 
 
 @pytest.fixture
@@ -88,10 +210,11 @@ def test_repeat_requests_restart_only_their_own_timeout_without_gui_state_reads(
     # Expiration must use its local deadline, not acquire a component-state lock.
     monkeypatch.setattr(ComponentStateStore, "get_state", Mock(side_effect=AssertionError("GUI state read")))
     clock.return_value = 111.0
-    QTest.qWait(130)
+    assert controller._route_timer.interval() == 100
+    assert QMetaObject.invokeMethod(controller._route_timer, "timeout", Qt.ConnectionType.DirectConnection)
     assert controller.pendingRouteIds == [12]
     clock.return_value = 116.0
-    QTest.qWait(130)
+    assert QMetaObject.invokeMethod(controller._route_timer, "timeout", Qt.ConnectionType.DirectConnection)
     assert controller.pendingRouteIds == []
 
 
@@ -108,31 +231,92 @@ def test_invalid_closed_and_failed_requests_do_not_leave_pending_feedback(routes
     assert controller.pendingRouteIds == []
 
 
+# This test inspects only its owned sender/timer; worker bookkeeping stays primitive.
+# noinspection PyProtectedMember
 def test_standalone_route_controller_never_waits_for_its_owned_sender_on_close(routes, monkeypatch):
-    _injected, _requests, _store, app = routes
-    started, release, finished = Event(), Event(), Event()
-    threads = []
+    from pytrain_ui.qt.command_sender import QueuedCommandSender
 
-    def send(_request):
+    _injected, _requests, _store, _app = routes
+    started, release, expired = Event(), Event(), Event()
+    threads, returned, errors = [], {}, {}
+    original_run = QueuedCommandSender._run
+
+    def worker(sender, requests=None, emergency=False):
+        identity = id(sender)
+        terminal = returned.setdefault(identity, Event())
+        try:
+            original_run(sender, requests, emergency)
+        except BaseException as worker_failure:
+            errors[identity] = type(worker_failure).__name__
+            raise
+        finally:
+            # The original queue frame is gone; no GUI callback/object reads here.
+            del sender, requests
+            terminal.set()
+
+    selected_ids = set()
+
+    def send(request):
+        assert id(request) in selected_ids
+        assert request.command == TMCC2RouteCommandEnum.FIRE and request.address == 11
         threads.append(get_ident())
         started.set()
-        release.wait(2)
-        finished.set()
+        require_release(release, expired, 2)
 
+    monkeypatch.setattr(QueuedCommandSender, "_run", worker)
     monkeypatch.setattr(CommandReq, "send", send)
     controller = module.OpsController(CommandScope.ROUTE)
+    original_send = controller._request_sender
+
+    def submit(request, **kwargs):
+        selected_ids.add(id(request))
+        return original_send(request, **kwargs)
+
+    recorder = DeliveryRecorder(submit)
+    controller._request_sender = recorder.submit
     try:
         controller.fireRoute(11)
+        selected = current_deliveries(
+            recorder.admitted,
+            0,
+            lambda request: request.command == TMCC2RouteCommandEnum.FIRE and request.address == 11,
+        )
+        assert len(selected) == 1
         assert started.wait(1)
-        assert not finished.is_set()
+        assert not expired.is_set() and not selected[0].completed.is_set()
         assert len(threads) == 1 and threads[0] != get_ident()
-        app.processEvents()
         controller.close()
-        assert not finished.is_set(), "Closing must not join a blocked route sender"
+        assert controller._closed and not controller._route_timer.isActive() and not controller.pendingRouteIds
+        assert not expired.is_set() and not selected[0].completed.is_set(), (
+            "Closing must return while the selected route send is still explicitly held"
+        )
     finally:
+        primary, cleanup_errors = sys.exception(), []
         release.set()
-        controller.close()
-        assert finished.wait(1)
+
+        def completed_now(predicate, message):
+            assert predicate(), message
+
+        for cleanup in (
+            controller.close,
+            lambda: (
+                returned[id(controller._owned_sender)].wait(1) or pytest.fail("The selected queue frame did not return")
+            ),
+            lambda: finish_deliveries(tuple(recorder.admitted), completed_now),
+        ):
+            try:
+                cleanup()
+            except BaseException as error:
+                cleanup_errors.append(error)
+        controller._request_sender = original_send
+        recorder.admitted.clear()
+        if cleanup_errors:
+            if primary is not None:
+                for error in cleanup_errors:
+                    primary.add_note("Owned route cleanup failed: " + type(error).__name__)
+            else:
+                raise cleanup_errors[0]
+    assert not expired.is_set() and not errors
 
 
 # Reuse the actual application and hardware-isolated stores; Qt API spelling is fixed.
@@ -144,20 +328,33 @@ from threading import Event, get_ident
 from time import monotonic
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
 from tests.ui.native_row_size_steps import row_size_step
+from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.test_qt_info_snapshot import require_release
+from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries
+from tests.ui.test_qt_route_feedback import observe_route_reads, retire_route_reads, admit_route_row
+from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
 
 applications = []
 def app_factory(argv):
     app = QGuiApplication(argv)
     applications.append(app)
-    release, started, finished = Event(), Event(), Event()
+    release, started, expired = Event(), Event(), Event()
     def checks():
         window = native_window(app, "cab")
+        reads, recorder, controller, original_sender = None, None, None, None
         try:
             workspace = window.property("workspace")
             context = QQmlEngine.contextForObject(workspace.childItems()[0])
             controller = context.contextProperty("routeOpsController")
             gui_thread = get_ident()
-            delivery_threads = []
+            delivery_threads, selected_ids = [], set()
+            reads = observe_route_reads(controller)
+            original_sender = controller._request_sender
+            def submit(request, **kwargs):
+                selected_ids.add(id(request))
+                return original_sender(request, **kwargs)
+            recorder = DeliveryRecorder(submit)
+            controller._request_sender = recorder.submit
             def evaluate(source):
                 expression = QQmlExpression(context,workspace,source)
                 result = expression.evaluate()
@@ -177,72 +374,126 @@ def app_factory(argv):
             def row_data(item):
                 value = item.property("rowData")
                 return value.toVariant() if hasattr(value,"toVariant") else value
+            def resolve_route():
+                view = evaluate("routeOpsView")
+                view = view.toQObject() if hasattr(view, "toQObject") else view
+                if view is None:
+                    return None
+                candidates = [item for item in descendants(view) if item.objectName()=="operationsRosterRow"
+                              and item.isVisible() and row_data(item)["tmccId"]==2]
+                if not candidates:
+                    return None
+                assert len(candidates) == 1
+                row = candidates[0]
+                buttons = [item for item in descendants(row) if item.property("text")=="Align"
+                           and item.metaObject().indexOfSignal("clicked()") >= 0]
+                assert len(buttons) == 1
+                return view, row, buttons[0]
+            def current_row(profile, after=None):
+                return admit_route_row(controller, reads, window, workspace, profile, resolve_route,
+                                       after=after, waiter=wait_for)
             def send(request, **_kwargs):
                 if request.command == TMCC2RouteCommandEnum.FIRE:
+                    assert id(request) in selected_ids and request.address == 2
                     delivery_threads.append(get_ident())
                     started.set()
-                    release.wait(10)
-                    finished.set()
+                    require_release(release, expired, 10)
             yield row_size_step(context.contextProperty("rowHeightPreferences"), "large")
             with patch.object(CommandReq,"send",send):
-                for profile,width,height in (("pi",720,1280),("pycab",720,1280),("deck",639,800)):
+                for index,(profile,width,height) in enumerate((("pi",720,1280),("pycab",720,1280),("deck",639,800))):
                     window.resize(width,height+44)
                     workspace.setProperty("previewProfile",profile)
                     workspace.setProperty("previewWidth",width)
                     workspace.setProperty("previewHeight",height)
                     evaluate('window.changeScope("ROUTE",false)')
+                    data_checkpoint = len(reads.requests) if index else None
                     store.get_state(CommandScope.SWITCH,2).update(CommandReq.build(TMCC1SwitchCommandEnum.OUT,2))
-                    QTest.qWait(80)
-                    release.clear(); started.clear(); finished.clear()
-                    row = next(item for item in descendants(workspace)
-                               if item.objectName()=="operationsRosterRow" and item.isVisible()
-                               and row_data(item)["tmccId"]==2)
-                    align = next(item for item in descendants(row) if item.property("text")=="Align")
+                    _view, row, align = current_row(profile, data_checkpoint)
+                    release.clear(); started.clear(); expired.clear(); selected_ids.clear()
+                    checkpoint = len(recorder.admitted)
                     QTest.mouseClick(window,Qt.LeftButton,pos=align.mapToScene(align.boundingRect().center()).toPoint())
+                    selected = current_deliveries(recorder.admitted, checkpoint,
+                        lambda request: request.command == TMCC2RouteCommandEnum.FIRE and request.address == 2)
+                    assert len(selected) == 1
                     wait_for(started.is_set)
-                    assert not finished.is_set(), "The GUI must return while route delivery is still blocked"
+                    assert not expired.is_set() and not selected[0].completed.is_set(), (
+                        "The GUI must return while the selected route delivery remains explicitly held")
                     assert controller.pendingRouteIds == [2]
-                    glow = named("routePendingGlow-2")
+                    _view, row, _align = current_row(profile)
+                    glow = next(item for item in descendants(row) if item.objectName()=="routePendingGlow-2")
                     # Observe every animation update, not two arbitrary phases that may coincide.
                     opacity_samples = [glow.opacity()]
+                    observing = [True]
                     def record_opacity():
-                        opacity_samples.append(glow.opacity())
+                        if observing[0]:
+                            assert get_ident() == gui_thread
+                            opacity_samples.append(glow.opacity())
                     glow.opacityChanged.connect(record_opacity)
                     try:
                         wait_for(lambda: max(opacity_samples)-min(opacity_samples) > 0.02,
                                  "The pending row must visibly pulse")
                     finally:
-                        glow.opacityChanged.disconnect(record_opacity)
+                        observing[0] = False
+                        pulse_primary = sys.exception()
+                        try:
+                            assert glow.opacityChanged.disconnect(record_opacity) is not False
+                        except BaseException as disconnect_error:
+                            if pulse_primary is None:
+                                raise
+                            pulse_primary.add_note("Route pulse disconnect also failed: " +
+                                                   type(disconnect_error).__name__)
                     assert not window.grabWindow().isNull()
                     engine_key = named("scopeButton-ENGINE")
                     QTest.mouseClick(window,Qt.LeftButton,
                         pos=engine_key.mapToScene(engine_key.boundingRect().center()).toPoint())
                     assert workspace.property("activeScope")=="ENGINE"
-                    assert not finished.is_set(), "Another control must work before transport is released"
+                    assert not expired.is_set() and not selected[0].completed.is_set(), (
+                        "Another control must work before the selected transport is released")
                     evaluate('window.changeScope("ROUTE",false)')
                     release.set()
-                    wait_for(finished.is_set)
-                    assert delivery_threads[-1] != gui_thread
+                    finish_deliveries(selected, wait_for)
+                    assert not expired.is_set() and delivery_threads[-1] != gui_thread
+                    data_checkpoint = len(reads.requests)
                     store.get_state(CommandScope.SWITCH,2).update(CommandReq.build(TMCC1SwitchCommandEnum.THRU,2))
-                    wait_for(lambda: not controller.pendingRouteIds)
-                    QTest.qWait(30)
-                    glow = next(item for item in descendants(workspace) if item.objectName()=="routePendingGlow-2")
+                    _view, row, _align = current_row(profile, data_checkpoint)
+                    assert next(value for value in controller.rows if value["tmccId"] == 2)["stateText"] == "Aligned"
+                    assert not controller.pendingRouteIds
+                    glow = next(item for item in descendants(row) if item.objectName()=="routePendingGlow-2")
                     assert not glow.isVisible()
                     row = glow.parentItem()
                     assert row.property("color").name()=="#264c40"
                     with patch("pytrain_ui.qt.ops_controller.monotonic",return_value=100.0) as clock:
+                        checkpoint = len(recorder.admitted)
                         controller.select(2)
                         controller.operate("SET")
                         assert controller.pendingRouteIds == [2]
                         clock.return_value = 111.0
                         wait_for(lambda: not controller.pendingRouteIds)
+                    timeout_send = current_deliveries(recorder.admitted, checkpoint,
+                        lambda request: request.command == TMCC2RouteCommandEnum.FIRE and request.address == 2)
+                    finish_deliveries(timeout_send, wait_for)
+                    _view, row, _align = current_row(profile)
                     assert row.property("color").name()=="#264c40", "Timeout must preserve the observed state color"
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
             release.set()
+            for cleanup in (
+                lambda: finish_deliveries(tuple(recorder.admitted), wait_for) if recorder is not None else None,
+                lambda: retire_route_reads(controller, reads, wait_for) if reads is not None else None,
+            ):
+                try:
+                    cleanup()
+                except BaseException:
+                    traceback.print_exc()
+                    failures.append(True)
+            if recorder is not None:
+                recorder.admitted.clear()
+            if original_sender is not None:
+                controller._request_sender = original_sender
             window.close()
+            print("ROUTE_FEEDBACK_FAILURE_COUNT", len(failures), flush=True)
             app.exit(1 if failures else 0)
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'cab'),
@@ -288,3 +539,4 @@ def test_route_pending_feedback_rejects_a_visible_but_stopped_animation():
     result = run_route_feedback_child(source)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "AssertionError: The pending row must visibly pulse" in result.stderr, result.stderr
+    assert "ROUTE_FEEDBACK_FAILURE_COUNT 1" in result.stdout, result.stdout + result.stderr
