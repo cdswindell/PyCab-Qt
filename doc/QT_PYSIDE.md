@@ -44,7 +44,6 @@ installations to solve a display problem.
 - [Architecture](pycab-qt/QT_ARCHITECTURE.md): how the programs are organized,
   including threads, state updates, and shared controls.
 - [Installation](INSTALLATION.md): the practical setup instructions.
-- [Linux soak testing](ci/LINUX_SOAK.md): repeatability checks for contributors.
 - [PyCab](PYCAB.md) and [PyControls](PYCONTROLS.md): operating instructions.
 
 ## Glossary

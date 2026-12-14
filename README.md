@@ -66,9 +66,8 @@ use demonstration names and addresses.
 Start with [Qt and PySide explained](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/QT_PYSIDE.md), then the
 [PyCab and PyControls architecture](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/QT_ARCHITECTURE.md).
 The architecture describes the Python controllers, QML screens, PyTrain boundary,
-event loop, and testing. [Linux soak testing](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/ci/LINUX_SOAK.md),
-[controller input](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/WORKSPACE_INPUT.md), and the
-[selection API](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/SELECTION_API.md) provide additional technical detail.
+event loop, and testing. See [controller input](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/WORKSPACE_INPUT.md)
+and the [selection API](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/SELECTION_API.md) for additional technical detail.
 
 The installed commands are `pycab-qt`, `pycontrols`, `pylcs-qt`, `pyroutes-qt`, and
 `make_pycab`. Use these command names when following the guides.
