@@ -28,9 +28,28 @@ For Mac and Windows installation, see [Other computers](https://github.com/cdswi
 
 ## Get running on a Raspberry Pi
 
-Use a Raspberry Pi 5 with **64-bit Raspberry Pi OS Trixie with Desktop** and a
-working network connection. The preferred installation is the released PyPI
-package in its own Python virtual environment. The
+A [Raspberry Pi](https://www.raspberrypi.com/products/raspberry-pi-5/) is a small,
+**single-board computer**: a computer built on one circuit board. Connected to a
+screen, it can serve as a dedicated controller for your railroad.
+
+<a href="https://www.raspberrypi.com/products/raspberry-pi-5/">
+  <img src="https://assets.raspberrypi.com/static/c671804c05a51efc4e3c2a1bdcbafbcf/e58b5/raspberry-pi-5.png" alt="Raspberry Pi 5 single-board computer, showing its circuit board and connectors" width="360">
+</a>
+
+*Raspberry Pi 5. Product photograph from [Raspberry Pi](https://www.raspberrypi.com/products/raspberry-pi-5/).*
+
+Use a Raspberry Pi 5 running **Raspberry Pi OS Trixie (64-bit) with Desktop** and
+a working network connection. An **operating system** is the main software that
+runs a computer or mobile device, such as Windows, macOS, or iOS. **Trixie** is
+the release name of the Raspberry Pi operating system used in this guide;
+**64-bit** identifies the operating-system version to choose.
+
+**With Desktop** means it includes a familiar screen with windows, menus, and
+icons. These programs use that desktop to display their controls. Choose this
+edition from the [official Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/).
+
+The preferred installation is the released PyPI package in its own Python
+virtual environment. The
 [installation guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) explains those terms, lists the packages
 needed on the Pi, and gives copyable commands. It also documents installation
 from GitHub for people who want to work with the source.

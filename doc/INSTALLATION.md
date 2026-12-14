@@ -1,7 +1,7 @@
 # Install PyCab-Qt on your Raspberry Pi
 
-This guide gets the software onto a **Raspberry Pi 5 running 64-bit Raspberry Pi
-OS Trixie with Desktop**. The same installation provides PyCab, PyControls,
+This guide gets the software onto a **Raspberry Pi 5 running Raspberry Pi OS
+Trixie (64-bit) with Desktop**. The same installation provides PyCab, PyControls,
 PyLCS, PyRoutes, and the `make_pycab` setup tool.
 
 Use the **PyPI package method** for an operating railroad. Choose the GitHub
@@ -28,6 +28,26 @@ the Pi's system Python.
 
 ## Before you begin
 
+A [Raspberry Pi](https://www.raspberrypi.com/products/raspberry-pi-5/) is a small,
+**single-board computer**: a computer built on one circuit board. Connected to a
+screen, it can serve as a dedicated controller for your railroad.
+
+<a href="https://www.raspberrypi.com/products/raspberry-pi-5/">
+  <img src="https://assets.raspberrypi.com/static/c671804c05a51efc4e3c2a1bdcbafbcf/e58b5/raspberry-pi-5.png" alt="Raspberry Pi 5 single-board computer, showing its circuit board and connectors" width="360">
+</a>
+
+*Raspberry Pi 5. Product photograph from [Raspberry Pi](https://www.raspberrypi.com/products/raspberry-pi-5/).*
+
+Use a Raspberry Pi 5 running **Raspberry Pi OS Trixie (64-bit) with Desktop** and
+a working network connection. An **operating system** is the main software that
+runs a computer or mobile device, such as Windows, macOS, or iOS. **Trixie** is
+the release name of the Raspberry Pi operating system used in this guide;
+**64-bit** identifies the operating-system version to choose.
+
+**With Desktop** means it includes a familiar screen with windows, menus, and
+icons. These programs use that desktop to display their controls. Choose this
+edition from the [official Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/).
+
 You need:
 
 - A Pi 5, suitable power supply, display, and a working graphical desktop.
@@ -38,8 +58,10 @@ You need:
   the additional serial connection when your layout uses it.
 - The account name and password you chose while installing Raspberry Pi OS.
 
-Choose the **64-bit Desktop** edition in Raspberry Pi Imager. The Lite edition
-does not supply the desktop used by these programs. Current PySide6 6.12.1 ARM64
+Choose **Raspberry Pi OS Trixie (64-bit) with Desktop** in Raspberry Pi Imager,
+the tool that installs the operating system on the Pi's memory card. The Lite
+edition supplies written commands without the windows-and-menus desktop used
+by these programs. Current PySide6 6.12.1 ARM64
 wheels require glibc 2.39 or newer; Trixie provides glibc 2.41 and Python 3.13.
 An older OS or a 32-bit installation can therefore need a different solution;
 do not assume the commands below apply unchanged.
