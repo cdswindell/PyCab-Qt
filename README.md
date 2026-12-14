@@ -46,7 +46,7 @@ View and configure supported Lionel LCS modules on your layout.
 
 ### PyRoutes
 
-Find and align routes, or use the edit controls to build and change their turnout sequences.
+Create, edit, and operate routes on your layout.
 [Read the PyRoutes guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md).
 
 <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="640"></a>
