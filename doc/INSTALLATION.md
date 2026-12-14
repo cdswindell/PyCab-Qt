@@ -87,9 +87,17 @@ Enter. Copy only the commands inside the boxes; they do not include a prompt.
 password entry may show no characters while you type.
 
 **SSH** lets you use the Pi's Terminal from another computer. It is useful for
-installation and updates, but it does **not** display the Pi's desktop. Enable it
-in Raspberry Pi Imager's remote-access options or the Pi's **Control Centre →
-Interfaces → SSH** setting.
+installation and updates, but it does **not** display the Pi's desktop.
+
+If you have a **Mac or Windows PC with a keyboard and mouse**, you may find it
+much easier to install and update the software from that computer, especially
+when the Pi has a small touchscreen. Open this guide on your computer and use
+an **SSH window connected to the Pi**. You can then copy commands from the guide
+and paste them into that window, using your computer's larger screen, keyboard,
+and mouse. The commands run on the **Pi**, so the software is installed there.
+
+First, enable SSH on the Pi in Raspberry Pi Imager's remote-access options or
+the Pi's **Control Centre → Interfaces → SSH** setting.
 
 You can also enable SSH using the Pi's **raspi-config** setup program. Open
 Terminal on the Pi and run:
