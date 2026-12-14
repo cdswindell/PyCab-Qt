@@ -2,8 +2,12 @@
 
 PyCab-Qt puts train operation and layout controls on a Raspberry Pi touchscreen.
 It uses PyTrain to communicate with your **Lionel Base 3** and supported
-**Lionel Layout Control System (LCS) modules**. Your railroad's names, numbers,
-and reported equipment states appear on the screen.
+**Lionel Layout Control System (LCS) modules**. With Python installed, these
+programs also run on Macs and Windows PCs, including desktops, laptops, and
+Windows tablets, for layout control and monitoring. Your railroad's names,
+numbers, and reported equipment states appear on the screen.
+
+For Mac and Windows installation, see [Other computers](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md#other-computers).
 
 ## Contents
 
@@ -22,12 +26,6 @@ and reported equipment states appear on the screen.
 | Watch layout status and reach switches, track power, and other controls quickly | **PyControls** (`pycontrols`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), [choose your control panels](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md#configure-pycontrols), then follow the [PyControls guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md). |
 | Set up supported Lionel LCS modules and inspect the modules found on my layout | **PyLCS** (`pylcs-qt`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), then follow the [PyLCS guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md). |
 | Build, edit, and align routes without opening the cab | **PyRoutes** (`pyroutes-qt`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), then follow the [PyRoutes guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md). |
-
-A **power district** is a section of track whose power you control separately.
-**Track Power** is the screen name for that job. A **Lionel LCS BPC2 module** is
-hardware that can switch those districts. These names therefore describe the
-same operating task, but the district, the screen, and the module are different
-parts of it. [See an example](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md#track-power-and-power-districts).
 
 ## Get running on a Raspberry Pi
 
@@ -78,6 +76,7 @@ the separate legacy Tk interfaces. Use the Qt command names when following these
 
 - **Cab:** the screen used to operate a selected locomotive or train.
 - **LCS:** Lionel's Layout Control System; its modules connect layout devices to commands.
+- **Power district:** a separately switched section of track; see [Track Power and the Lionel LCS BPC2 module](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md#track-power-and-power-districts).
 - **PyTrain Client:** a device that operates through an existing PyTrain Server.
 - **PyTrain Server:** the device connected to the Lionel Base 3 and, where used, the Lionel LCS SER2 module.
 - **Virtual environment:** a private collection of Python software for this installation.
