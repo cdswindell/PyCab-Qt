@@ -132,6 +132,10 @@ class LayoutController(QObject):
         return self._bundle["accessoryCatalogController"]
 
     @Property(QObject, constant=True)
+    def routes(self):
+        return self._bundle["routeOpsController"]
+
+    @Property(QObject, constant=True)
     def admin(self):
         return self._bundle["managePyTrainController"]
 

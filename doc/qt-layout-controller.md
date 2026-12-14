@@ -181,8 +181,11 @@ information arrives, without reopening the panel.
   higher. Two off motors leave Synchronize disabled.
   Narrow panes split Lights into Lights 1–2 and Lights 3–4; wider panes show all
   four outputs together. Tab scrollbars reserve space only when the strip overflows.
-- Operating accessories use configured button artwork, labels, command bindings,
-  and analog ranges. Standard On/Off images are replaced by the shared Qt icons.
+- Operating accessories reuse PyCab's control view, configured operation artwork,
+  labels, command bindings, and analog ranges. Where the panel is wide enough,
+  the main roster illustration sits beside the controls in either orientation;
+  narrow panels keep PyCab's image above them when space permits. Operation images,
+  such as the milk loader's Eject image, stay on their action buttons. Standard On/Off images are replaced by the shared Qt icons.
   Held outputs are released when leaving their page.
 - Administration retains three-second hold guards and the shared network meter.
 - Launch Pad preserves its Launch/Abort artwork, beacon images, communications,
@@ -242,3 +245,7 @@ Native regression coverage includes single- and two-pane 800 × 480 layouts,
 header spacing, power filters, motor single/double taps, metadata artwork, Info
 navigation, and Launch Pad controls. Physical Pi touch, installed Mac display,
 and real-device operation should also be exercised before retiring legacy GUIs.
+
+Route tiles flash using PyCab's pending-route feedback while an alignment request
+is outstanding. They stay green after authoritative state reports the route aligned;
+expiration or a failed request does not manufacture a successful alignment.

@@ -238,13 +238,30 @@ ColumnLayout {
             bottomPadding: topPadding
             leftPadding: topPadding
             rightPadding: topPadding
+            readonly property bool routePending: root.panel === "routes"
+                && (root.controller.routes.pendingRouteIds || []).indexOf(modelData.tmccId) >= 0
             property color color: modelData.state === 1 ? "#264c40" : modelData.state === 0 ? "#51442f" : "#27343f"
             background: Rectangle {
                 radius: 8
                 color: tile.color
                 border.color: tile.modelData.state === 1 ? "#567d69" : tile.modelData.state === 0 ? "#8b7652" : "#5b6c7d"
+                Rectangle {
+                    objectName: "layoutRoutePendingGlow:" + tile.modelData.tmccId
+                    anchors.fill: parent
+                    radius: parent.radius
+                    visible: tile.routePending
+                    color: "#8fd9ff"
+                    opacity: 0
+                    SequentialAnimation on opacity {
+                        objectName: "layoutRoutePendingAnimation"
+                        running: tile.routePending && tile.visible
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 0; to: 0.3; duration: 300 }
+                        NumberAnimation { from: 0.3; to: 0; duration: 300 }
+                    }
+                }
             }
-            readonly property string stateText: modelData.state < 0 ? "Unknown" : root.panel === "switches"
+            readonly property string stateText: routePending ? "Activating" : modelData.state < 0 ? "Unknown" : root.panel === "switches"
                 ? modelData.state ? "Thru" : "Out" : root.panel === "routes"
                 ? modelData.state ? "Aligned" : "Unset" : modelData.state ? "On" : "Off"
             Accessible.role: Accessible.Button

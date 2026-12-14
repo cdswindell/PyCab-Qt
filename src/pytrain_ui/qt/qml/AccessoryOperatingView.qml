@@ -46,6 +46,7 @@ Rectangle {
     signal sensorSequenceChosen()
     property bool configurationVisible: false
     property bool controlsOnly: false
+    property bool showArtworkHeader: true
     readonly property bool shortControls: controlsOnly && height < 400
     readonly property real visibleHeaderHeight: controlsOnly ? 0 : cabHeader.height
     readonly property real visibleTabHeight: controlsOnly ? 0 : operatingTabs.height
@@ -189,7 +190,7 @@ Rectangle {
             Layout.rightMargin: root.fullHeightAccessoryThrottle ? deckAccessoryThrottle.width + 8 : 0
             spacing: 10
             enabled: !root.configurationVisible
-            visible: !root.launchPad && !(root.deckLayout && ["AMC2", "SENSOR"].includes(root.kind))
+            visible: root.showArtworkHeader && !root.launchPad && !(root.deckLayout && ["AMC2", "SENSOR"].includes(root.kind))
                 && (root.hasArtwork || (!!root.accessory.tmccId && root.kind !== "TMCC"))
                 && (!root.controlsOnly || root.height > operationFrame.implicitHeight + 100)
             Item {

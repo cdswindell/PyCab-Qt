@@ -103,7 +103,16 @@ Rectangle {
                             anchors.centerIn: parent
                             spacing: 4
                             Label { text: root.state.prefix; font.family: "Arial"; font.italic: true; font.pixelSize: root.width < 500 ? 12 : 18; color: "white" }
-                            Label { objectName: "layoutLaunchCountdown"; text: root.state.countdown; font.family: digital.status === FontLoader.Ready ? digital.name : "monospace"; font.pixelSize: root.width < 500 ? 16 : 23; font.italic: true; color: "white" }
+                            Label {
+                                objectName: "layoutLaunchCountdown"
+                                text: root.state.countdown
+                                font.family: digital.status === FontLoader.Ready ? digital.name
+                                    : (typeof platformFixedFontFamily !== "undefined"
+                                        ? platformFixedFontFamily : Qt.application.font.family)
+                                font.pixelSize: root.width < 500 ? 16 : 23
+                                font.italic: true
+                                color: "white"
+                            }
                         }
                     }
                 }

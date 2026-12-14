@@ -21,6 +21,16 @@ def display_dimensions(screen, width=None, height=None, *, layout=False, deck=Fa
     return fallback[0] if width is None else width, fallback[1] if height is None else height
 
 
+def fixed_font_family(database, default_family):
+    """Choose an installed fixed font without resolving a missing generic alias."""
+    families = database.families()
+    preferred = database.systemFont(database.SystemFont.FixedFont).family()
+    for family in (preferred, "Menlo", "Consolas", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"):
+        if family in families and database.isFixedPitch(family):
+            return family
+    return next((family for family in families if database.isFixedPitch(family)), default_family)
+
+
 def run_cab(
     scope,
     tmcc_id: int | None,
@@ -213,7 +223,7 @@ def _run(
         raise ValueError("The row height must be small or large")
     try:
         from PySide6.QtCore import QTimer, QUrl
-        from PySide6.QtGui import QGuiApplication, QIcon, QPixmap
+        from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon, QPixmap
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuickControls2 import QQuickStyle
         from shiboken6 import delete
@@ -303,6 +313,9 @@ def _run(
         scopes.update({CommandScope.ACC, CommandScope.IRDA, CommandScope.BASE, CommandScope.SYNC})
     state_bridge = QtStateChangeBridge(scopes, app)
     engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty(
+        "platformFixedFontFamily", fixed_font_family(QFontDatabase, app.font().family())
+    )
     network = NetworkMonitor(app)
     haptics = HapticFeedback(parent=app, headless=app.platformName() in ("offscreen", "minimal"))
     engine.rootContext().setContextProperty(

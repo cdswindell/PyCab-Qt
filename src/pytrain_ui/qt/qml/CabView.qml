@@ -1007,7 +1007,8 @@ Rectangle {
                                 text: cab.isCab1
                                     ? (throttle.displayValue() > 0 ? "+" : "") + throttle.displayValue()
                                     : ("000" + Math.max(0, Math.min(199, Math.round(cab.speed)))).slice(-3)
-                                font.family: speedFont.status === FontLoader.Ready ? speedFont.name : "monospace"
+                                font.family: speedFont.status === FontLoader.Ready ? speedFont.name
+                                    : (typeof platformFixedFontFamily !== "undefined" ? platformFixedFontFamily : Qt.application.font.family)
                                 color: "#e4f6ff"
                                 horizontalAlignment: Text.AlignHCenter
                                 font.pixelSize: root.compact ? 36 : 46
@@ -1284,7 +1285,8 @@ Rectangle {
                     objectName: "stateInfoSpeedReadout"
                     Layout.fillWidth: true
                     text: root.stateInfoFromRoster ? "—" : ("000" + Math.max(0, Math.min(199, Math.round(cab.speed)))).slice(-3)
-                    font.family: speedFont.status === FontLoader.Ready ? speedFont.name : "monospace"
+                    font.family: speedFont.status === FontLoader.Ready ? speedFont.name
+                        : (typeof platformFixedFontFamily !== "undefined" ? platformFixedFontFamily : Qt.application.font.family)
                     color: "#e4f6ff"
                     horizontalAlignment: Text.AlignHCenter
                     font.pixelSize: root.compact ? 36 : 46

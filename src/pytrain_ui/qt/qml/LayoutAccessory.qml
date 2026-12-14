@@ -106,21 +106,61 @@ ColumnLayout {
             }
         }
     }
-    AccessoryOperatingView {
-        id: operatingControls
-        objectName: "layoutOperatingControls"
+    Item {
+        id: operatingBody
+        objectName: "layoutOperatingBody"
         visible: !root.device && root.page === 0
         Layout.fillWidth: true
         Layout.fillHeight: true
-        controlsOnly: true
-        controller: root.controller.accessories
-        accessory: root.accessory
-        infoController: root.controller.info
-        requestNavigation: root.navigate
-        onInfoRequested: root.navigate(() => {
-            root.page = 2
-            root.controller.info.openFor("ACC",root.accessory.tmccId,false,"OPERATING")
-        })
+        readonly property bool sideArtwork: root.width >= 650 * root.controlScale
+            && root.accessory.presentation !== "launch_pad"
+            && (root.accessory.artworkSource || "").length > 0
+        Image {
+            id: operatingArtwork
+            objectName: "layoutOperatingArtwork"
+            visible: operatingBody.sideArtwork
+            anchors.left: parent.left
+            anchors.top: parent.top
+            width: Math.min(180 * root.controlScale, root.width * 0.22)
+            height: parent.height
+            source: visible ? root.accessory.artworkSource || "" : ""
+            fillMode: Image.PreserveAspectFit
+            verticalAlignment: Image.AlignTop
+            asynchronous: true
+            Accessible.role: Accessible.Graphic
+            Accessible.name: root.accessory.title || "Accessory"
+            ControlTapHandler {
+                holdEnabled: true
+                function showInfo() {
+                    root.navigate(() => {
+                        root.page = 2
+                        root.controller.info.openFor("ACC", root.accessory.tmccId, false, "OPERATING")
+                    })
+                }
+                onTappedTwice: showInfo()
+                onHeldGesture: showInfo()
+            }
+        }
+        AccessoryOperatingView {
+            id: operatingControls
+            objectName: "layoutOperatingControls"
+            visible: !root.device && root.page === 0
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.left: operatingArtwork.visible ? operatingArtwork.right : parent.left
+            anchors.leftMargin: operatingArtwork.visible ? 12 : 0
+            anchors.right: parent.right
+            controlsOnly: true
+            showArtworkHeader: !operatingArtwork.visible
+            controller: root.controller.accessories
+            accessory: root.accessory
+            infoController: root.controller.info
+            requestNavigation: root.navigate
+            onInfoRequested: root.navigate(() => {
+                root.page = 2
+                root.controller.info.openFor("ACC",root.accessory.tmccId,false,"OPERATING")
+            })
+        }
     }
     AccessoryDeviceControls {
         objectName: "layoutOperatingAcc"

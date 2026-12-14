@@ -114,7 +114,8 @@ native_trace_written = False
 sent = []
 def capture_qml_warning(_type, _context, message):
     global native_trace_written
-    if ".qml" in message or "TypeError" in message or "ReferenceError" in message:
+    if (".qml" in message or "TypeError" in message or "ReferenceError" in message
+            or ('missing font family "monospace"' in message.casefold())):
         # Retain the interaction that triggered the warning, including event delivery.
         qml_warnings.append(message + "\n" + "".join(traceback.format_stack(limit=4)))
     if sys.platform == "linux" and "Cannot find member data" in message and not native_trace_written:
@@ -383,8 +384,19 @@ def app_factory(argv):
                 store.get_state(CommandScope.ROUTE, 2).is_aligned,
                 controller.rows,
             )
+            route_tile = named("layoutTile:ROUTE:2", pane)
+            click(route_tile)
+            wait_until(lambda: route_tile.property("routePending"))
+            route_glow = named("layoutRoutePendingGlow:2", route_tile)
+            animation = route_glow.findChild(QObject, "layoutRoutePendingAnimation")
+            assert route_glow.isVisible() and animation.property("running")
+            assert route_tile.property("stateText") == "Activating"
+            assert 2 in controller.routes.pendingRouteIds
             store.get_state(CommandScope.SWITCH, 2).update(CommandReq.build(TMCC1SwitchCommandEnum.THRU, 2))
-            pump_events(40)
+            wait_until(lambda: route_tile.property("stateText") == "Aligned")
+            assert not route_tile.property("routePending")
+            assert not route_glow.isVisible() and not animation.property("running")
+            assert evaluate("String(color)", route_tile) == "#264c40"
             assert grid.property("columns") == 1
             controller.selectPanel("power")
             pump_events(40)
@@ -718,6 +730,14 @@ def app_factory(argv):
             fixed_controls = named("layoutOperatingControls", pane)
             assert fixed_controls.property("controlsOnly")
             assert not evaluate("parent instanceof Flickable", fixed_controls)
+            settle_geometry("layoutOperatingBody", "layoutOperatingArtwork", "layoutOperatingControls")
+            illustration = named("layoutOperatingArtwork", pane)
+            assert illustration.isVisible()
+            assert illustration.property("source").toString() == controller.detail["artworkSource"]
+            assert not fixed_controls.property("showArtworkHeader")
+            picture_right = illustration.mapToScene(QPointF(illustration.width(), 0)).x()
+            controls_left = fixed_controls.mapToScene(QPointF(0, 0)).x()
+            assert picture_right + 11 <= controls_left, "The roster illustration belongs outside the controls"
             accessory_tabs = named("layoutAccessoryTabs", pane)
             accessory_header = named("layoutAccessoryHeader", pane)
             back = named("layoutAccessoryBack", pane)
@@ -756,12 +776,20 @@ def app_factory(argv):
                     caption_bottom = caption.mapToItem(button, QPointF(0, caption.height())).y()
                     assert caption_bottom <= button.height() - 6, "Caption ink must stay clear of the button border"
             window.setHeight(1280)
+            settle_geometry(operating_geometry, "layoutOperatingArtwork")
+            assert illustration.isVisible(), "Wide portrait panels also keep artwork beside the controls"
+            assert not fixed_controls.property("showArtworkHeader")
+            window.setWidth(480 * len(panes))
             settle_geometry(operating_geometry, "accessoryArtwork")
+            assert not illustration.isVisible()
+            assert fixed_controls.property("showArtworkHeader")
             artwork = named("accessoryArtwork", fixed_controls)
             controls_frame = named("accessoryOperationFrame", fixed_controls)
             image_bottom = artwork.mapToItem(fixed_controls, QPointF(0, artwork.height())).y()
             controls_top = controls_frame.mapToItem(fixed_controls, QPointF(0, 0)).y()
             assert 0 <= controls_top - image_bottom <= 20, "Controls must sit directly below the image"
+            window.setWidth(800 * len(panes))
+            settle_geometry(operating_geometry, "layoutOperatingArtwork")
             acc = next(item for item in descendants(pane) if item.property("text") == "ACC" and item.isVisible())
             click(acc)
             acc_page = named("layoutOperatingAcc", pane)
