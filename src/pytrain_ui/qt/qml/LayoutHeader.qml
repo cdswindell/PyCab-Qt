@@ -144,6 +144,8 @@ GridLayout {
         Layout.fillHeight: true
         Layout.minimumHeight: root.smallRows ? 72 : 86
         text: "ALL\nSTOP"
+        // Preserve the requested caption size across platform font metrics.
+        leftPadding: root.smallRows ? 4 : padding + 8
         Accessible.name: "ALL STOP"
         font.pixelSize: (root.smallRows ? 22 : root.stopWidth < 76 ? 22 : 28) * root.controlScale
         normalColor: "#9d2020"
