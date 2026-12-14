@@ -39,6 +39,8 @@ screen, it can serve as a dedicated controller for your railroad.
 
 *Raspberry Pi 5. Product photograph from [Raspberry Pi](https://www.raspberrypi.com/products/raspberry-pi-5/).*
 
+### Operating system
+
 Use a Raspberry Pi 5 running **Raspberry Pi OS Trixie (64-bit) with Desktop** and
 a working network connection. An **operating system** is the main software that
 runs a computer or mobile device, such as Windows, macOS, or iOS. **Trixie** is
@@ -51,9 +53,18 @@ edition from the [official Raspberry Pi OS downloads](https://www.raspberrypi.co
 
 You need:
 
-- A Pi 5, suitable power supply, display, and a working graphical desktop.
-- A network connection to your railroad. Internet access is needed to download
-  the software and updates.
+- A **Raspberry Pi 5 with at least 4GB of memory**, a suitable power supply,
+  and a touchscreen that is connected and working. Install and configure
+  [Raspberry Pi OS Trixie (64-bit) with Desktop, as described above](#operating-system).
+  Connect the Pi to your network using **Wi-Fi or a wired Ethernet cable**.
+
+  For the screen, consider Raspberry Pi's official **5-inch, 7-inch, or 10-inch
+  Touch Display 2 LCD touchscreens**. [Compare the screen options](https://www.raspberrypi.com/products/touch-display-2/)
+  and follow the [illustrated setup guide](https://www.raspberrypi.com/documentation/accessories/touch-display-2.html)
+  for the hardware connections and software settings, including portrait or
+  landscape orientation.
+- A connection to your **Lionel Base 3's local network**, plus **internet access**
+  on the Pi to download the software and updates.
 - A **Lionel Base 3**, reached directly by this Pi or through another computer
   already running a **PyTrain Server**. A **Lionel LCS SER2 module** can provide
   the additional serial connection when your layout uses it.
