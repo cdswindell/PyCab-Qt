@@ -61,8 +61,10 @@ You need:
   For the screen, consider Raspberry Pi's official **5-inch, 7-inch, or 10-inch
   Touch Display 2 LCD touchscreens**. [Compare the screen options](https://www.raspberrypi.com/products/touch-display-2/)
   and follow the [illustrated setup guide](https://www.raspberrypi.com/documentation/accessories/touch-display-2.html)
-  for the hardware connections and software settings, including portrait or
-  landscape orientation.
+  for the hardware connections and software settings, including screen orientation.
+  For **PyCab** on the Pi, use **portrait mode** (taller than it is wide).
+  **PyControls, PyLCS, and PyRoutes** can use either portrait mode or
+  **landscape mode** (wider than it is tall).
 - A connection to your **Lionel Base 3's local network**, plus **internet access**
   on the Pi to download the software and updates.
 - A **Lionel Base 3**, reached directly by this Pi or through another computer
