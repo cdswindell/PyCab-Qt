@@ -23,9 +23,10 @@ the Pi's system Python.
 9. [Start again and update](#start-again-and-update)
 10. [Other computers](#other-computers)
 11. [Troubleshooting](#troubleshooting)
-12. [Sources](#sources)
-13. [Glossary](#glossary)
-14. [Index](#index)
+12. [Appendix A: prepare a new Pi with Raspberry Pi Imager](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager)
+13. [Sources](#sources)
+14. [Glossary](#glossary)
+15. [Index](#index)
 
 ## Before you begin
 
@@ -72,11 +73,11 @@ You need:
   the additional serial connection when your layout uses it.
 - The account name and password you chose while installing Raspberry Pi OS.
 
-Installing and configuring the Pi's operating system is outside the scope of
-this guide. Follow [Raspberry Pi's official OS installation instructions](https://www.raspberrypi.com/documentation/computers/getting-started.html),
-choosing **Raspberry Pi OS Trixie (64-bit) with Desktop**. Continue with this
-guide once your Pi starts successfully and its touchscreen and network
-connection are working.
+The PyCab-Qt installation steps below assume that your Pi, touchscreen, and
+network connection are already working. If you are preparing a new Pi, start
+with [Appendix A: Raspberry Pi Imager](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager).
+It walks through installing the operating system and choosing the Pi's name,
+user account, network connection, and SSH access.
 
 ## Terminal and SSH
 
@@ -88,6 +89,11 @@ password entry may show no characters while you type.
 
 **SSH** lets you use the Pi's Terminal from another computer. It is useful for
 installation and updates, but it does **not** display the Pi's desktop.
+
+**Raspberry Pi Imager** is where you can choose the Pi's computer name, user
+name and password, Wi-Fi connection, and SSH access before its first startup.
+See [the Imager appendix](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager)
+for the download link and instructions.
 
 If you have a **Mac or Windows PC with a keyboard and mouse**, you may find it
 much easier to install and update the software from that computer, especially
@@ -411,6 +417,73 @@ Terminal alone does not refresh the desktop's group membership. Use your actual
 device path in the check. USB serial adapters do not require enabling the Pi's
 separate GPIO UART. [Debian's serial-access group guidance](https://wiki.debian.org/SystemGroups/).
 
+## Appendix A: prepare a new Pi with Raspberry Pi Imager
+
+**Raspberry Pi Imager** prepares the Pi's memory card on your Mac or Windows PC.
+Use this appendix for a new Pi; if yours already starts with a working desktop,
+touchscreen, and network connection, return to [Prepare the Pi](#prepare-the-pi).
+
+### Download Imager
+
+Visit the [official Raspberry Pi Imager download page](https://www.raspberrypi.com/software/)
+on your Mac or Windows PC and select the download for that computer.
+On a Mac, open the downloaded `.dmg` file and drag Imager into Applications.
+On Windows, run the downloaded installer and follow its prompts. Open Imager.
+
+Have a microSD memory card and a card reader that connects to your computer.
+A **32GB or larger card** is a useful starting point for this setup.
+
+### Choose the Pi, operating system, and memory card
+
+1. In **Device**, select **Raspberry Pi 5**.
+2. In **OS**, choose **Raspberry Pi OS Trixie (64-bit) with Desktop**.
+   Check the description for Trixie and the desktop edition.
+3. Insert the microSD card into the reader. In **Storage**, select that card.
+   **Writing the operating system erases the selected card.** Check its size
+   and identity before continuing.
+
+Select **Next** after each choice. Raspberry Pi's
+[illustrated installation instructions](https://www.raspberrypi.com/documentation/computers/getting-started.html#install-using-imager)
+show these steps.
+
+### Choose your Pi's name, login, and network
+
+Complete the **Customisation** screens before writing the card:
+
+| Setting | What to enter |
+| --- | --- |
+| **Hostname** (computer name) | A name such as `railroad-pi`. Give each Pi on your layout a different name. |
+| **Localisation** | Your location, time zone, and keyboard layout. |
+| **User** | A lowercase user name, such as `railroad`, and a password you will remember. This is your Pi login; it can differ from your Mac or Windows login. |
+| **Wi-Fi** | Your network's name and password. Use the local network that reaches your Lionel Base 3 or PyTrain Server. With wired Ethernet, connect the Pi to your router using a cable instead. |
+| **Remote access** | Turn on **SSH**. For the connection example below, select **password authentication**, which uses the Pi user name and password above. |
+
+Record the computer name and user name, and keep the password somewhere safe.
+Raspberry Pi's [Imager instructions](https://www.raspberrypi.com/documentation/computers/imager.html#customise-your-operating-system)
+include pictures of these settings.
+
+### Write the card and start the Pi
+
+1. Review your choices in **Writing**, then select **Write** and confirm the
+   card can be erased. Allow writing and verification to finish.
+2. Eject the card safely. With the Pi powered off, insert the card into the Pi.
+3. Follow the [touchscreen connection instructions](https://www.raspberrypi.com/documentation/accessories/touch-display-2.html).
+   Connect Ethernet if you chose a wired network, then connect the Pi's power.
+4. Let the Pi complete its first startup. Confirm that its desktop appears and
+   that the touchscreen and network work.
+
+From another computer on the same network, the example names above give this
+SSH command:
+
+```sh
+ssh railroad@railroad-pi.local
+```
+
+Here, `railroad` is the **user name** and `railroad-pi` is the **computer name**.
+Substitute your choices and enter the **Pi's password** when prompted.
+See [Terminal and SSH](#terminal-and-ssh) for using this connection, then
+continue with [Prepare the Pi](#prepare-the-pi) to install PyCab-Qt.
+
 ## Sources
 
 Installation prerequisites were checked against current project requirements and
@@ -433,6 +506,8 @@ for trying the installation on your particular display and Pi.
 - **Checkout:** a local copy of a GitHub repository.
 - **Client / Server:** the touchscreen using a shared connection / the PyTrain device connected to the railroad.
 - **GPIO:** the Pi's general-purpose input/output pins, used by custom hardware integrations.
+- **Hostname:** the Pi's computer name on your network, such as `railroad-pi`.
+- **Imager:** Raspberry Pi's program for preparing a memory card with an operating system and initial settings.
 - **IP address:** a network address such as `192.168.1.20`.
 - **Launcher:** a small file that starts a program with your chosen settings.
 - **PyPI:** the download service for released Python packages.
@@ -446,6 +521,7 @@ for trying the installation on your particular display and Pi.
 [64-bit OS](#before-you-begin) · [Automatic startup](#create-a-launcher) ·
 [Connection](#choose-the-railroad-connection) · [Folders](#choose-organized-folders) ·
 [GitHub](#method-2-install-from-github) · [GPIO prerequisites](#prepare-the-pi) ·
+[Imager](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager) ·
 [make_pycab](#create-a-launcher) · [Packages](#method-1-install-the-pypi-package) ·
 [Serial connection](#choose-the-railroad-connection) · [SSH](#terminal-and-ssh) ·
 [Terminal](#terminal-and-ssh) · [Troubleshooting](#troubleshooting) ·
