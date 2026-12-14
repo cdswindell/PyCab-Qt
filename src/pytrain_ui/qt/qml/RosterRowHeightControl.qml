@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -11,6 +12,14 @@ RowLayout {
     property int pickerWidth: 132
     readonly property int selectedIndex: !preferences ? 0
         : preferences.preferredSize === "large" ? 1 : 0
+
+    function registerHost() {
+        if (preferences && typeof preferences.registerHost === "function" && root.Window.window)
+            preferences.registerHost(root.Window.window)
+    }
+    Component.onCompleted: registerHost()
+    Window.onWindowChanged: registerHost()
+    onPreferencesChanged: registerHost()
 
     objectName: objectPrefix + "RowHeightControls"
     Layout.alignment: Qt.AlignLeft
@@ -33,7 +42,10 @@ RowLayout {
         model: ["Small", "Large"]
         font.pixelSize: root.pickerPixelSize
         currentIndex: root.selectedIndex
-        enabled: !!root.preferences
+        enabled: !!root.preferences && !root.preferences.pending
+        ToolTip.text: root.preferences ? root.preferences.changeStatus : ""
+        ToolTip.visible: !!root.preferences && root.preferences.changeStatus.length > 0
+        ToolTip.timeout: 6000
         Accessible.name: "Roster row height"
         delegate: ItemDelegate {
             ButtonHaptics {}
@@ -46,7 +58,7 @@ RowLayout {
         }
         onActivated: index => {
             if (root.preferences)
-                root.preferences.setPreferredSize(model[index].toLowerCase())
+                root.preferences.requestPreferredSize(model[index].toLowerCase(), root.Window.window)
             currentIndex = Qt.binding(() => root.selectedIndex)
         }
     }

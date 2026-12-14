@@ -15,6 +15,10 @@ on:
         description: First Python hash seed (incremented once per iteration)
         type: number
         default: 1
+      verification_environment:
+        description: Exact QT_FULL_ENVIRONMENT JSON from the successful source-bound3.13full run
+        type: string
+        default: ""
       campaign:
         description: Unique campaign label for monitoring this one run
         type: string
@@ -63,12 +67,16 @@ jobs:
           matrix=$(python soak-harness/tests/soak/runner.py plan --iterations "$ITERATIONS" --seed-start "$SEED_START")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - run: python -m pip install -r source/tests/requirements.txt
-      - name: Build and install exactly one source wheel
+      - name: Build and install exactly one source wheel with verified dependencies
         working-directory: source
+        env:
+          QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
         run: |
+          python ../soak-harness/tests/soak/verification_environment.py write --source-sha "$(git rev-parse HEAD)" --output ../verified-requirements.txt
           python scripts/build_nogpio.py --wheel
-          python -m pip install dist-nogpio/*.whl
+          python -m pip install -r ../verified-requirements.txt dist-nogpio/*.whl
           python -m pip check
+          python ../soak-harness/tests/soak/verification_environment.py check --source-sha "$(git rev-parse HEAD)"
       - name: Freeze shared inputs
         env:
           SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
@@ -108,7 +116,20 @@ jobs:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: source/tests/requirements.txt
-      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+      - name: Install Qt dependencies using signed Ubuntu sources only
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$qt_ubuntu_sources"
+          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
+          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
+          sudo chown root:root "$qt_apt_lists"
+          sudo chmod 755 "$qt_apt_lists"
+          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+                          -o "Dir::State::lists=$qt_apt_lists")
+          sudo apt-get "${qt_apt_options[@]}" update
+          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
       - uses: actions/download-artifact@v7
         with:
           name: soak-inputs
@@ -119,10 +140,14 @@ jobs:
           HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
         run: python soak-harness/tests/soak/runner.py check-inputs --directory soak-inputs --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
       - name: Install frozen dependencies and wheel
+        env:
+          QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
+          VERIFIED_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
         run: |
           python -m pip install -r soak-inputs/requirements-soak.txt
           python -m pip install --no-deps soak-inputs/*.whl
           python -m pip check
+          python soak-harness/tests/soak/verification_environment.py check --source-sha "$VERIFIED_SOURCE_SHA"
       - name: Run units and functional GUI; performance is a separate diagnostic
         env:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}

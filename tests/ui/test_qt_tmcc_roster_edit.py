@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from pytrain_ui.controls.control_labels import button_label
 from pytrain_ui.controls.steam_deck_input import DeckAction
 from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until
+from tests.ui.native_row_size_steps import row_size_step
 
 populate_deck_store()
 
@@ -38,7 +39,7 @@ def checks(app, window, deck):
             pane.workspace.setProperty("deckPane",False)
             pane.workspace.setProperty("previewProfile",profile)
             for size in ("small","large"):
-                preferences.setPreferredSize(size)
+                yield row_size_step(preferences, size)
                 pane.evaluate('window.changeScope("ACCESSORY",false); '
                               'window.accessoryOperatingVisible=false; accessoryCatalog.typeFilter="TMCC"; '
                               'window.controllerNavigate(0,-1)')

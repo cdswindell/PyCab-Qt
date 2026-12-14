@@ -316,6 +316,14 @@ def _run(
     if layout_panels:
         scopes.update({CommandScope.ACC, CommandScope.IRDA, CommandScope.BASE, CommandScope.SYNC})
     state_bridge = QtStateChangeBridge(scopes, app)
+    row_preferences = None
+    if not layout_panels:
+        from .row_height_preferences import RowHeightPreferences
+
+        row_preferences = RowHeightPreferences(parent=app)
+        if row_height is not None:
+            row_preferences.setPreferredSize(row_height)
+        row_preferences.prepare_runtime(app)
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty(
         "platformFixedFontFamily", fixed_font_family(QFontDatabase, app.font().family())
@@ -351,11 +359,6 @@ def _run(
         if layout_columns is not None:
             tile_view.setPreferredColumns(layout_columns)
     else:
-        from .row_height_preferences import RowHeightPreferences
-
-        row_preferences = RowHeightPreferences(parent=app)
-        if row_height is not None:
-            row_preferences.setPreferredSize(row_height)
         engine.rootContext().setContextProperty("rowHeightPreferences", row_preferences)
     catalog = None
     pane_sessions = {}
@@ -488,14 +491,24 @@ def _run(
         if deck
         else "Main.qml"
     )
-    with as_file(qml) as qml_path:
-        engine.load(QUrl.fromLocalFile(str(qml_path)))
+    try:
+        with as_file(qml) as qml_path:
+            engine.load(QUrl.fromLocalFile(str(qml_path)))
+    except BaseException:
+        if row_preferences is not None:
+            try:
+                row_preferences.close()
+            except Exception:
+                log.exception("Unable to stop row-height preferences after QML construction failed")
+        raise
     if not deck and engine.rootObjects():
         window = engine.rootObjects()[0]
         window.setProperty("width", width)
         window.setProperty("height", height)
         if initial_selection is not None and not layout_panels:
             window.setProperty("activeScope", initial_selection.workspace_scope)
+    if row_preferences is not None:
+        row_preferences.start_runtime(engine.rootObjects())
     session_observers = []
     if deck and engine.rootObjects():
         window = engine.rootObjects()[0]
@@ -547,6 +560,7 @@ def _run(
         signal_timer.stop()
         signal.signal(signal.SIGINT, previous_sigint)
         cleanup = [
+            ("row-height preferences", row_preferences.close if row_preferences is not None else lambda: None),
             ("state-change bridge", state_bridge.close),
             ("network monitor", network.close),
             ("session preferences", remember_current_target),

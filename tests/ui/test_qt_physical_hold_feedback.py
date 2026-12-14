@@ -10,12 +10,14 @@ from tests.ui.native_deck_support import run_native_program
 PHYSICAL_HOLD = r"""
 from unittest.mock import patch
 from PySide6.QtTest import QTest
+from PySide6.QtQml import QQmlEngine
 from pytrain_ui.controls.steam_deck_input import DeckAction
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Asc2Action, PdiCommand
 from pytrain.pdi.pdi_state_store import PdiStateStore
 from pytrain.protocol.constants import CommandScope
 from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, visual_named, wait_until
+from tests.ui.native_row_size_steps import row_size_step
 
 store = populate_deck_store()
 config = Asc2Req(90, PdiCommand.ASC2_RX, Asc2Action.CONFIG, mode=0)
@@ -33,11 +35,12 @@ def descendants(item):
 
 def checks(app,window,deck):
     deck._timer.stop()
+    preferences = QQmlEngine.contextForObject(window).contextProperty("rowHeightPreferences")
     for size in ("small","large"):
         for target,pane in (("left",deck.left),("right",deck.right)):
             deck.focusPane(target)
-            pane.evaluate('rowHeightPreferences.setPreferredSize("'+size+'"); '
-                'window.changeScope("ACCESSORY",false); window.accessoryOperatingVisible=false; '
+            yield row_size_step(preferences, size)
+            pane.evaluate('window.changeScope("ACCESSORY",false); window.accessoryOperatingVisible=false; '
                 'accessoryCatalog.showUnnamedAccessories=true; accessoryCatalog.clearSearch()')
             wait_until(lambda: any(row["kind"]=="ASC2" and any(a["key"]=="HOLD" for a in row["quickActions"])
                                    for row in pane.controllers["accessoryCatalogController"].rows))

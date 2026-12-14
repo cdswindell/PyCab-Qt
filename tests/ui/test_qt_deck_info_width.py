@@ -5,12 +5,41 @@ import pytest
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP, run_native_program
 
 
+def assert_info_width(details, name, scope, from_roster):
+    """Check the original width contract only after independent layout admission."""
+    from PySide6.QtCore import QPointF
+
+    left = name.mapToItem(details, QPointF(0, 0)).x()
+    right = name.mapToItem(details, QPointF(name.width(), 0)).x()
+    assert abs(left) < 1 and abs(right - details.width()) < 1, (scope, from_roster, left, right, details.width())
+
+
+@pytest.mark.parametrize("actual_width", [239, 240])
+def test_original_info_width_assertion_rejects_stable_wrong_geometry(actual_width):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QPointF
+
+    details, name = Mock(), Mock()
+    details.width.return_value = 240
+    name.width.return_value = actual_width
+    name.mapToItem.side_effect = [QPointF(0, 0), QPointF(actual_width, 0)]
+    if actual_width == 240:
+        assert_info_width(details, name, "ENGINE", False)
+    else:
+        with pytest.raises(AssertionError):
+            assert_info_width(details, name, "ENGINE", False)
+    assert name.mapToItem.call_count == 2
+
+
 # Native Qt and QML identifiers retain their framework spelling.
 # noinspection SpellCheckingInspection
 INFO_WIDTH_CHILD = (
     DECK_SETUP
     + r"""
 from PySide6.QtQml import QQmlEngine
+from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.test_qt_state_info import InfoPublication, admit_info_view, info_panel
+from tests.ui.test_qt_deck_info_width import assert_info_width
 
 def visible_named(item, name):
     if item.objectName() == name and item.isVisible():
@@ -24,18 +53,22 @@ def visible_named(item, name):
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
+        observations = {}
         try:
             window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
+            observations = {pane: InfoPublication(pane.controllers["stateInfoController"])
+                            for pane in (deck.left, deck.right)}
             for pane in (deck.left, deck.right):
                 for scope, address in (("ENGINE", 1), ("TRAIN", 41)):
                     for from_roster in (False, True):
                         pane.evaluate('window.changeScope(' + repr(scope) + ', false)')
                         assert pane.cab.selectAddress(scope, address)
                         pane.evaluate('window.engineCatalogVisible = ' + str(from_roster).lower())
-                        QTest.qWait(50)
                         if not from_roster:
+                            wait_for_native_layout(window, lambda: tuple(visible_named(pane.workspace, name)
+                                                   for name in ("cabPageTabs", "locomotiveArtwork")))
                             tabs = visible_named(pane.workspace, "cabPageTabs")
                             artwork = visible_named(pane.workspace, "locomotiveArtwork")
                             original_tabs = tabs.mapToScene(QPointF(0, 0))
@@ -43,9 +76,17 @@ def factory(argv):
                         pane.evaluate('window.openStateInfo(' + repr(scope) + ', ' + str(address) + ', '
                                       + str(from_roster).lower() + ')')
                         controller = pane.controllers["stateInfoController"]
-                        wait_until(lambda: controller.model.get("tmccId") == address
-                                   and controller.model.get("identity"))
-                        QTest.qWait(120)
+                        expected_record = store.get_state(CommandScope[scope], address, create=False)
+                        assert expected_record is not None, (scope, address, "The fixture target must already exist")
+                        def resolve_info():
+                            details = visible_named(pane.workspace, "stateInfoDetails")
+                            if details is None:
+                                return ()
+                            return (info_panel(details, controller), details,
+                                    visible_named(pane.workspace, "stateInfoIdentity-name"),
+                                    visible_named(pane.workspace, "stateInfoFooter"))
+                        admit_info_view(observations[pane], window, pane.workspace, resolve_info,
+                                        scope, address, expected_record)
                         if not from_roster:
                             current_tabs = tabs.mapToScene(QPointF(0, 0))
                             current_artwork = artwork.mapToScene(QPointF(0, 0))
@@ -54,25 +95,18 @@ def factory(argv):
                         details = visible_named(pane.workspace, "stateInfoDetails")
                         name = visible_named(pane.workspace, "stateInfoIdentity-name")
                         assert details is not None and name is not None
-                        def field_fills_details():
-                            left_edge = name.mapToItem(details, QPointF(0, 0)).x()
-                            right_edge = name.mapToItem(details, QPointF(name.width(), 0)).x()
-                            return abs(left_edge) < 1 and abs(right_edge - details.width()) < 1
-                        # The deferred width binding completes after the model's layout pass.
-                        wait_until(field_fills_details, "Info identity width must finish its deferred layout")
-                        left = name.mapToItem(details, QPointF(0, 0)).x()
-                        right = name.mapToItem(details, QPointF(name.width(), 0)).x()
-                        assert abs(left) < 1 and abs(right - details.width()) < 1, (
-                            scope, from_roster, left, right, details.width())
+                        assert_info_width(details, name, scope, from_roster)
                         footer = visible_named(pane.workspace, "stateInfoFooter")
                         bottom = name.mapToScene(QPointF(0, name.height())).y()
                         assert bottom <= footer.mapToScene(QPointF(0, 0)).y()
                         pane.evaluate("window.closeStateInfo()")
-                        QTest.qWait(30)
+                        wait_until(lambda: not pane.workspace.property("stateInfoVisible"))
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
+            for observation in observations.values():
+                observation.close()
             app.quit()
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),

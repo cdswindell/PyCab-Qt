@@ -21,6 +21,7 @@ from PySide6.QtTest import QTest
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
 from tests.ui.native_deck_support import native_window, when_native_ready
+from tests.ui.native_row_size_steps import row_size_step
 from tests.ui.native_deck_support import populate_deck_store, visual_named, wait_until
 
 settings = TemporaryDirectory()
@@ -87,7 +88,7 @@ def factory(argv):
                 workspace.setProperty("previewWidth", width)
                 workspace.setProperty("previewHeight", height)
                 for size in ("small", "large"):
-                    preferences.setPreferredSize(size)
+                    yield row_size_step(preferences, size)
                     for scope, roster_id, address in (
                         ("ENGINE", "engineCatalog", 2), ("TRAIN", "engineCatalog", 13),
                         ("SWITCH", "switchOpsView", 13), ("ROUTE", "routeOpsView", 13),

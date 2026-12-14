@@ -14,7 +14,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import ops_controller as module
 from pytrain_ui.qt.ops_controller import OpsController
 from pytrain_ui.qt.state_snapshot import detached_state
-from tests.ui.test_qt_info_snapshot import wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
 from tests.ui.test_qt_record_transactions import records as records
 
 
@@ -49,13 +49,17 @@ def test_detached_route_owns_alignment_and_component_data(operations):
 
 @pytest.mark.parametrize("locked_scope", [CommandScope.SWITCH, CommandScope.ROUTE])
 @pytest.mark.parametrize("close_pending", [False, True])
+@pytest.mark.parametrize("close_phase", ["read", "delivery"])
 def test_switch_and_route_editor_getters_and_drafts_never_wait_for_live_records(
-    operations, monkeypatch, locked_scope, close_pending
+    operations, monkeypatch, locked_scope, close_pending, close_phase
 ):
     app, states, controllers = operations
     switches, routes = controllers
     state = states[locked_scope][8]
-    held, release, entered, finished = Event(), Event(), Event(), Event()
+    # The Route reader owns both route and related-switch captures.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(routes._loader)
+    held, release, entered, expired = Event(), Event(), Event(), Event()
     capture = module.detached_state
     threads = []
     owner = get_ident()
@@ -65,15 +69,12 @@ def test_switch_and_route_editor_getters_and_drafts_never_wait_for_live_records(
         if value is state:
             entered.set()
             threads.append(get_ident())
-        result = capture(value)
-        if value is state:
-            finished.set()
-        return result
+        return capture(value)
 
     def hold():
         with state.synchronizer:
             held.set()
-            assert release.wait(3)
+            require_release(release, expired, 3)
 
     monkeypatch.setitem(vars(module), "detached_state", read)
     switches.select(8)
@@ -84,7 +85,9 @@ def test_switch_and_route_editor_getters_and_drafts_never_wait_for_live_records(
         assert held.wait(1)
         for _ in range(1000):
             routes.reload()
-        wait_for(app, entered.is_set)
+        selected = pending.start()
+        assert entered.wait(1)
+        assert not pending.receipts.worker_complete(selected)
         lookup = ComponentStateStore.get_state
 
         def checked_lookup(*args, **kwargs):
@@ -105,23 +108,45 @@ def test_switch_and_route_editor_getters_and_drafts_never_wait_for_live_records(
         expected = routes.property("routeComponents")
         assert [row["tmccId"] for row in expected] == [8, 9]
         assert routes.property("routeCandidates")
-        assert not finished.is_set()
+        assert not pending.receipts.worker_complete(selected)
+        # Retain the exact prior snapshot, not a draft value already true.
+        # noinspection PyProtectedMember
+        previous = routes._read_snapshot
+        if close_phase == "delivery":
+            release.set()
+            pending.returned(app, selected)
+            assert pending.results == [(selected.result, None)]
+            assert not pending.receipts.delivered(selected)
         if close_pending:
             routes.close()
             routes.changed.connect(changed)
+            if close_phase == "read":
+                assert not pending.receipts.worker_complete(selected)
+        assert not expired.is_set()
         release.set()
-        wait_for(app, finished.is_set)
-        app.processEvents()
+        pending.returned(app, selected)
+        if pending.results:
+            pending.deliver(selected)
         if close_pending:
+            pending.receipts.assert_discarded(selected)
             changed.assert_not_called()
+            # A completed old result must not replace a closed owner's cache.
+            # noinspection PyProtectedMember
+            assert routes._read_snapshot is previous
         else:
-            wait_for(app, lambda: routes.property("routeComponents") == expected)
+            assert pending.receipts.delivered(selected)
+            # Receipt identity proves the retained draft was checked after apply.
+            # noinspection PyProtectedMember
+            assert routes._read_snapshot is selected.result
+            assert routes.property("routeComponents") == expected
             assert routes.property("routeBuilderDirty")
         assert threads and all(thread != owner for thread in threads)
         assert len(threads) <= 2
     finally:
         release.set()
         holder.join(1)
+        assert not holder.is_alive() and not expired.is_set()
+        pending.close(app)
 
 
 def test_related_switch_name_refreshes_open_route_editor_without_changing_its_draft(operations):
