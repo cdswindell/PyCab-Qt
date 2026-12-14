@@ -51,12 +51,12 @@ to prepare your Pi, install the software, and set it up for your railroad.
 
 | Guide | What you will find |
 | --- | --- |
-| [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | Prepare the Pi, install a package or source checkout, connect to a PyTrain Server or directly to your Lionel equipment, update, and troubleshoot startup. |
-| [PyCab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md) | Select equipment, drive, use sound and lighting controls, operate accessories, and manage the connection. |
-| [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | Choose panels, operate compact tiles, adjust text size, and use motors, operating accessories, and Launch Pad. |
-| [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | Find Lionel LCS modules, choose modes and addresses, review assignments, and configure a module. |
-| [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | Find and align routes, build a route, and save or discard edits. |
-| [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | Set up PyCab or PyControls to launch automatically when you power up your Raspberry Pi. |
+| [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | How to prepare your Raspberry Pi, install the software, connect to a PyTrain Server or directly to your Lionel equipment, update, and troubleshoot startup. |
+| [PyCab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md) | How to install PyCab and use it to operate your layout, including engines, trains, switches, accessories, and routes. |
+| [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | How to set up PyControls to monitor and operate your layout, choose control panels, adjust text size, and use motors, operating accessories, and Launch Pad. |
+| [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | How to use PyLCS to find and configure your Lionel LCS modules, choose modes and addresses, and review assignments. |
+| [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | How to use PyRoutes to build, edit, and align routes on your layout. |
+| [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | How to set up PyCab or PyControls to launch automatically when you power up your Raspberry Pi. |
 
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
 use demonstration names and addresses. The [older user documents](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/deprecated/README.md)
