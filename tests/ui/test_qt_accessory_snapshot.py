@@ -33,6 +33,7 @@ from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
 from pytrain_ui.qt.state_snapshot import detached_state
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.native_deck_support import run_native_program
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
 
 
 def wait_for(app, predicate):
@@ -94,12 +95,18 @@ def test_motor_snapshot_owns_mutable_feedback(operating):
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
-def test_operating_controls_and_close_use_cached_feedback_during_state_lock(operating, monkeypatch, close_pending):
+@pytest.mark.parametrize("close_phase", ["read", "delivery"])
+def test_operating_controls_and_close_use_cached_feedback_during_state_lock(
+    operating, monkeypatch, close_pending, close_phase
+):
     app, controller, states, sender = operating
     motor_key = next(row["key"] for row in controller.property("rows") if row["kind"] == "AMC2")
     uncoupler_key = next(row["key"] for row in controller.property("rows") if row["primaryTmccId"] == 60)
     expected = controller.operatingView(motor_key)["motors"]
-    held, release, entered, finished = Event(), Event(), Event(), Event()
+    # Control only operating feedback, leaving catalog ownership unchanged.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(controller._operating_loader)
+    held, release, entered, expired = Event(), Event(), Event(), Event()
     owner, threads = get_ident(), []
     capture = reads_module.detached_state
 
@@ -107,15 +114,12 @@ def test_operating_controls_and_close_use_cached_feedback_during_state_lock(oper
         if state is states[25]:
             threads.append(get_ident())
             entered.set()
-        result = capture(state)
-        if state is states[25]:
-            finished.set()
-        return result
+        return capture(state)
 
     def hold():
         with states[25].synchronizer:
             held.set()
-            assert release.wait(3)
+            require_release(release, expired, 3)
             states[25].get_motor(1).speed = 42
 
     monkeypatch.setitem(vars(reads_module), "detached_state", read)
@@ -126,7 +130,8 @@ def test_operating_controls_and_close_use_cached_feedback_during_state_lock(oper
         # Exercise the same queued operating-only refresh used by feedback.
         # noinspection PyProtectedMember
         controller._refresh_operating()
-        wait_for(app, entered.is_set)
+        selected = pending.start()
+        assert entered.wait(1)
         assert controller.operatingView(motor_key)["motors"] == expected
         # Any live lookup on the owner thread would fail this assertion.
         lookup = ComponentStateStore.get_state
@@ -143,23 +148,44 @@ def test_operating_controls_and_close_use_cached_feedback_during_state_lock(oper
         controller.toggleQuickAction(40, "ASC2")
         assert controller.requestUncouplerRelays(uncoupler_key)
         assert controller.pulseUncoupler(uncoupler_key, 3)
-        assert not finished.is_set()
+        assert not pending.receipts.worker_complete(selected)
+        changes = Mock()
+        controller.operatingChanged.connect(changes)
+        if close_phase == "delivery":
+            release.set()
+            pending.returned(app, selected)
+            assert pending.results == [(selected.result, None)]
+            changes.assert_not_called()
         if close_pending:
-            begin = monotonic()
             controller.close()
-            assert monotonic() - begin < 0.2
-            assert not finished.is_set()
+            if close_phase == "read":
+                assert not pending.receipts.worker_complete(selected)
+        assert not expired.is_set(), "The owner must return before the controlled barrier expires"
         release.set()
-        wait_for(app, finished.is_set)
+        pending.returned(app, selected)
+        if pending.results:
+            pending.deliver(selected)
+        if close_pending:
+            pending.receipts.assert_discarded(selected)
+            changes.assert_not_called()
+        else:
+            assert pending.receipts.delivered(selected)
+            changes.assert_called_once_with()
         assert threads and all(thread != owner for thread in threads)
         assert sender.submit.call_count >= 6
     finally:
         release.set()
         holder.join(1)
+        assert not holder.is_alive()
+        assert not expired.is_set()
+        pending.close(app)
 
 
 def test_motor_feedback_never_invalidates_the_roster(operating, monkeypatch):
     app, controller, _states, _sender = operating
+    # Complete the selected capture before asserting no roster publication.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(controller._operating_loader)
     roster = Mock()
     updates = Mock()
     controller.changed.connect(roster)
@@ -174,16 +200,23 @@ def test_motor_feedback_never_invalidates_the_roster(operating, monkeypatch):
         return capture(state)
 
     monkeypatch.setitem(vars(reads_module), "detached_state", read)
-    for _ in range(1000):
-        # Dispatcher callbacks are the integration boundary for real feedback.
-        # noinspection PyProtectedMember
-        controller._accessory_command(CommandReq.build(TMCC1AuxCommandEnum.RELATIVE_SPEED, 25, -5))
-        # noinspection PyProtectedMember
-        controller._pdi_command(Amc2Req(25, PdiCommand.AMC2_RX, Amc2Action.MOTOR, motor=0, speed=35))
-    wait_for(app, lambda: bool(captures) and updates.call_count > 0)
-    assert len(captures) <= 2 and all(thread != get_ident() for thread in captures)
-    roster.assert_not_called()
-    assert controller.property("rows") == row_objects
+    try:
+        for _ in range(1000):
+            # Dispatcher callbacks are the integration boundary for real feedback.
+            # noinspection PyProtectedMember
+            controller._accessory_command(CommandReq.build(TMCC1AuxCommandEnum.RELATIVE_SPEED, 25, -5))
+            # noinspection PyProtectedMember
+            controller._pdi_command(Amc2Req(25, PdiCommand.AMC2_RX, Amc2Action.MOTOR, motor=0, speed=35))
+        selected = pending.start()
+        pending.returned(app, selected)
+        assert not pending.receipts.delivered(selected)
+        pending.deliver(selected)
+        assert pending.receipts.delivered(selected) and updates.call_count > 0
+        assert 1 <= len(captures) <= 2 and all(thread != get_ident() for thread in captures)
+        roster.assert_not_called()
+        assert controller.property("rows") == row_objects
+    finally:
+        pending.close(app)
 
 
 # Hold real AMC2 state while using its motor controls and the opposite Deck pane.
@@ -198,6 +231,7 @@ from tests.ui.native_deck_support import when_native_ready
 from threading import Event,Thread,get_ident
 from PySide6.QtCore import QCoreApplication,QEvent
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.test_qt_info_snapshot import require_release
 from time import monotonic,sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain_ui.qt import accessory_snapshot as reads_module
@@ -213,7 +247,7 @@ def wait_until(predicate):
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
-    held,release=Event(),Event()
+    held,release,expired=Event(),Event(),Event()
     def checks():
         print("ACCESSORY_CHECKS_STARTED", flush=True)
         window=None
@@ -250,7 +284,7 @@ def factory(argv):
             def hold():
                 with state.synchronizer:
                     held.set()
-                    assert release.wait(8)
+                    require_release(release,expired,8)
             def capture(value):
                 request=receipts.current
                 if value is state and request is not None: request.component_entered.set()
@@ -285,6 +319,7 @@ def factory(argv):
                 assert not receipts.worker_complete(selected)
                 assert not window.grabWindow().isNull()
                 window.close()
+                assert not expired.is_set(), "Close must not wait for the barrier watchdog"
                 assert not window.isVisible() and not receipts.worker_complete(selected)
                 closed_before_release=operating_loader._closed.is_set()
                 print("ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED", flush=True)
@@ -310,7 +345,10 @@ def factory(argv):
             failures.append(True)
         finally:
             release.set()
-            if holder is not None: holder.join(1)
+            if holder is not None:
+                holder.join(1)
+                assert not holder.is_alive()
+                assert not expired.is_set()
             if window is not None: window.close()
             app.quit()
     when_native_ready(app, checks,

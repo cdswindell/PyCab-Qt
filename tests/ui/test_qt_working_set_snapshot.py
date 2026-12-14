@@ -1,10 +1,13 @@
 """Active tiles use captured state while live components are unavailable."""
 
+import ast
+from collections.abc import Callable
 import os
 import subprocess
 import sys
 from threading import Event, Thread, get_ident
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
@@ -20,9 +23,10 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from pytrain_ui.qt import working_set_snapshot as module
 from pytrain_ui.qt.selection_controller import SelectedEngineController
-from tests.ui.test_qt_info_snapshot import wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_record_transactions import records as records
-from tests.ui.test_qt_retirement import RETIREMENT_CHILD
+from tests.ui.test_qt_cab_snapshot import CAB_CAPTURE_CHILD
 from tests.ui.test_qt_train_links import TrainCab
 
 
@@ -48,11 +52,17 @@ def working_set(records, monkeypatch):
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
-def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(working_set, monkeypatch, close_pending):
+@pytest.mark.parametrize("close_phase", ["read", "delivery"])
+def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(
+    working_set, monkeypatch, close_pending, close_phase
+):
     app, states, cab, selection = working_set
+    # Fence this working-set submission rather than an inner component copy.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(selection._working_loader)
     selection.selectEngine(8)
     cab.select("ENGINE", 1)
-    held, release, entered, finished = Event(), Event(), Event(), Event()
+    held, release, entered, expired = Event(), Event(), Event(), Event()
     original = module.detached_state
     threads = []
 
@@ -60,15 +70,12 @@ def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(wo
         if state is states[CommandScope.ENGINE][8]:
             threads.append(get_ident())
             entered.set()
-        result = original(state, copies)
-        if state is states[CommandScope.ENGINE][8]:
-            finished.set()
-        return result
+        return original(state, copies)
 
     def hold():
         with states[CommandScope.ENGINE][8].synchronizer:
             held.set()
-            assert release.wait(3)
+            require_release(release, expired, 3)
 
     monkeypatch.setitem(vars(module), "detached_state", capture)
     holder = Thread(target=hold)
@@ -79,12 +86,14 @@ def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(wo
         assert held.wait(1)
         for _ in range(1000):
             selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-        wait_for(app, entered.is_set)
+        selected = pending.start()
+        assert entered.wait(1)
         owner = get_ident()
+        lookup = ComponentStateStore.get_state
 
-        def forbidden(*_args, **_kwargs):
+        def forbidden(*args, **kwargs):
             assert get_ident() != owner, "Qt must use the captured working set"
-            return None
+            return lookup(*args, **kwargs)
 
         monkeypatch.setattr(ComponentStateStore, "get_state", forbidden)
         assert selection.property("count") == 1
@@ -94,19 +103,44 @@ def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(wo
         selection.dismissEngine(8)
         selection.selectEngine(9)
         assert selection.selectTrain(41)
-        assert not finished.is_set()
+        expected_navigation = selection.property("selectedEngines")
+        expected_target = cab.scope, cab.tmccId
+        assert not pending.receipts.worker_complete(selected)
+        # The retained snapshot itself identifies what may be replaced.
+        # noinspection PyProtectedMember
+        previous = selection._working_snapshot
+        if close_phase == "delivery":
+            release.set()
+            pending.returned(app, selected)
+            assert pending.results == [(selected.result, None)]
+            assert not pending.receipts.delivered(selected)
         if close_pending:
             selection.close()
             changed.reset_mock()
+            if close_phase == "read":
+                assert not pending.receipts.worker_complete(selected)
+        assert not expired.is_set()
         release.set()
-        wait_for(app, finished.is_set)
+        pending.returned(app, selected)
+        if pending.results:
+            pending.deliver(selected)
         if close_pending:
-            app.processEvents()
+            pending.receipts.assert_discarded(selected)
             changed.assert_not_called()
+            # noinspection PyProtectedMember
+            assert selection._working_snapshot is previous
+        else:
+            assert pending.receipts.delivered(selected)
+            # noinspection PyProtectedMember
+            assert selection._working_snapshot is selected.result
+        assert selection.property("selectedEngines") == expected_navigation
+        assert (cab.scope, cab.tmccId) == expected_target
         assert threads and all(thread != owner for thread in threads)
     finally:
         release.set()
         holder.join(1)
+        assert not holder.is_alive() and not expired.is_set()
+        pending.close(app)
 
 
 def test_working_set_refresh_preserves_dismissal_and_applies_membership_and_deletion(working_set):
@@ -145,6 +179,9 @@ def test_command_for_new_engine_is_retained_until_captured(working_set):
 
 def test_bluetooth_aliases_share_one_tile_and_unchanged_capture_does_not_reset_view(working_set):
     app, states, cab, selection = working_set
+    # No equality-only gate may acknowledge this unchanged-value capture.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(selection._working_loader)
     states[CommandScope.TRAIN][41].comp_data.consist_comps = []
     states[CommandScope.ENGINE][8].comp_data.bt_id = 1234
     states[CommandScope.ENGINE][9].comp_data.bt_id = 1234
@@ -154,40 +191,86 @@ def test_bluetooth_aliases_share_one_tile_and_unchanged_capture_does_not_reset_v
     selection.applyTrainStateChanges(
         frozenset({StateChange(CommandScope.ENGINE, 8), StateChange(CommandScope.ENGINE, 9)})
     )
-    # Wait for the completed snapshot, even when the visible row remains identical.
-    # noinspection PyProtectedMember
-    loader = selection._working_loader
-    received = Mock()
-    loader.ready.connect(received)
-    wait_for(app, lambda: received.call_count == 1)
-    selection.selectEngine(9)
-    cab.select("ENGINE", 1)
-    assert [row["tmccId"] for row in selection.property("selectedEngines")] == [9]
-    wait_for(app, lambda: received.call_count == 2)
-    changed = Mock()
-    selection.selectionChanged.connect(changed)
-    selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 9)}))
-    wait_for(app, lambda: received.call_count == 3)
-    changed.assert_not_called()
+    first = pending.start()
+    try:
+        pending.returned(app, first)
+        pending.deliver(first)
+        assert pending.receipts.delivered(first)
+        selection.selectEngine(9)
+        cab.select("ENGINE", 1)
+        assert [row["tmccId"] for row in selection.property("selectedEngines")] == [9]
+        second = pending.start()
+        pending.returned(app, second)
+        pending.deliver(second)
+        assert second is not first and pending.receipts.delivered(second)
+        changed = Mock()
+        selection.selectionChanged.connect(changed)
+        selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 9)}))
+        unchanged = pending.start()
+        pending.returned(app, unchanged)
+        assert unchanged is not second and not pending.receipts.delivered(unchanged)
+        pending.deliver(unchanged)
+        assert pending.receipts.delivered(unchanged)
+        changed.assert_not_called()
+    finally:
+        pending.close(app)
 
 
+# The Cab probe preserves target navigation, opposite-pane input and real paint;
+# substitute only the selected working-set reader and its invalidation boundary.
 # noinspection SpellCheckingInspection
-WORKING_SET_CHILD = RETIREMENT_CHILD.replace(
-    '            assert cab.selectAddress("ENGINE",2)',
-    """            from pytrain.db.state_changes import StateChange
-            from pytrain_ui.qt import working_set_snapshot
-            capturing=Event()
-            original=working_set_snapshot.detached_state
-            def capture(state,copies):
-                if state is store.get_state(CommandScope.ENGINE,1):
-                    capturing.set()
-                return original(state,copies)
-            working_set_snapshot.detached_state=capture
-            selection=deck.left.controllers["selectedEngineController"]
-            selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE,1)}))
-            wait_until(capturing.is_set)
-            assert cab.selectAddress("ENGINE",2)""",
+WORKING_SET_CHILD = (
+    CAB_CAPTURE_CHILD.replace("cab_snapshot", "working_set_snapshot")
+    .replace(
+        "loader=cab.presentation_cache._loader",
+        'selection=deck.left.controllers["selectedEngineController"]\n            loader=selection._working_loader',
+    )
+    .replace("cab.applyStateChanges", "selection.applyTrainStateChanges")
+    .replace("Cab capture checks did not complete", "Working-set capture checks did not complete")
 )
+
+
+@pytest.mark.parametrize("source", [CAB_CAPTURE_CHILD, WORKING_SET_CHILD], ids=["cab", "working-set"])
+@pytest.mark.parametrize("selected_loader", [False, True], ids=["other-loader", "selected-loader"])
+@pytest.mark.parametrize("matching_state", [False, True], ids=["other-state", "selected-state"])
+def test_native_capture_admits_only_its_current_loader_and_component(source, selected_loader, matching_state):
+    target, unrelated, copies, result = object(), object(), {}, object()
+    entered = Event()
+    observed = []
+    namespace = {"state": target, "entered": entered}
+    definition = next(
+        node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == "capture"
+    )
+    # Execute the actual native seam with plain data instead of a display.
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<native snapshot capture>", "exec"), namespace)
+    extracted = namespace["capture"]
+    assert isinstance(extracted, FunctionType)
+    capture = cast(Callable[[object, dict], object], extracted)
+    value = target if matching_state else unrelated
+    receipts = SnapshotReadReceipts(lambda: capture(value, copies), lambda work: work(), Event())
+    other = SnapshotReadReceipts(lambda: capture(value, copies), lambda work: work(), Event())
+
+    def detached(actual, actual_copies):
+        observed.append((receipts.current, other.current))
+        assert actual is value and actual_copies is copies
+        return result
+
+    namespace.update(receipts=receipts, original=detached)
+    # An older completed selected submission must not admit another loader.
+    receipts.submit(receipts.read)
+    prior = receipts.requests[0]
+    assert receipts.worker_complete(prior)
+    entered.clear()
+    observed.clear()
+    active = receipts if selected_loader else other
+    active.submit(active.read)
+    request = active.requests[-1]
+    assert request is not prior
+    assert active.worker_complete(request) and request.result is result
+    assert entered.is_set() is (selected_loader and matching_state)
+    assert observed == [(request, None) if selected_loader else (None, request)]
+    if not selected_loader:
+        assert receipts.requests == [prior], "Another loader cannot acknowledge a new selected capture"
 
 
 @pytest.mark.qt_gui
@@ -229,24 +312,54 @@ def test_pending_discovered_selections_survive_but_do_not_replace_newer_navigati
 )
 def test_reported_shutdown_removes_active_tile_and_startup_restores_it_without_switching_cab(working_set, shutdown):
     app, states, cab, selection = working_set
-    selection.selectEngine(8)
-    cab.select("ENGINE", 1)
-    selection.dismissTrain(41)
-    wait_for(app, lambda: any(row["tmccId"] == 8 for row in selection.selectedEngines))
-    state = states[CommandScope.ENGINE][8]
-    # Model completed Core state feedback without starting command delivery.
+    # Apply every current shutdown/rename/startup result before its assertions.
     # noinspection PyProtectedMember
-    state._start_stop = shutdown
-    selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: not any(row["tmccId"] == 8 for row in selection.selectedEngines))
-    assert selection.count == 0 and (cab.scope, cab.tmccId) == ("ENGINE", 1)
-    state.comp_data.road_name = "Renamed while shut down"
-    selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    app.processEvents()
-    assert not any(row["tmccId"] == 8 for row in selection.selectedEngines)
-    # A later startup changes eligibility without discarding the remembered identity.
-    # noinspection PyProtectedMember
-    state._start_stop = TMCC2EngineCommandEnum.START_UP_IMMEDIATE
-    selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: any(row["tmccId"] == 8 for row in selection.selectedEngines))
-    assert (cab.scope, cab.tmccId) == ("ENGINE", 1)
+    pending = PendingSnapshots(selection._working_loader)
+    try:
+        selection.selectEngine(8)
+        cab.select("ENGINE", 1)
+        selection.dismissTrain(41)
+        initial = pending.start()
+        pending.returned(app, initial)
+        pending.deliver(initial)
+        assert pending.receipts.delivered(initial)
+        assert any(row["tmccId"] == 8 for row in selection.selectedEngines)
+        state = states[CommandScope.ENGINE][8]
+        # Model completed Core state feedback without starting command delivery.
+        # noinspection PyProtectedMember
+        state._start_stop = shutdown
+        selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
+        shutdown_read = pending.start()
+        pending.returned(app, shutdown_read)
+        pending.deliver(shutdown_read)
+        assert pending.receipts.delivered(shutdown_read)
+        assert not any(row["tmccId"] == 8 for row in selection.selectedEngines)
+        assert selection.count == 0 and (cab.scope, cab.tmccId) == ("ENGINE", 1)
+        state.comp_data.road_name = "Renamed while shut down"
+        # Seed the reported identity that a completed Base metadata reply owns.
+        vars(state).update(_road_name="Renamed while shut down")
+        selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
+        renamed = pending.start()
+        pending.returned(app, renamed)
+        assert renamed is not shutdown_read and not pending.receipts.delivered(renamed)
+        captured = renamed.result.get_state(CommandScope.ENGINE, 8)
+        assert captured.road_name == "Renamed while shut down" and captured.is_shutdown
+        pending.deliver(renamed)
+        assert pending.receipts.delivered(renamed)
+        assert not any(row["tmccId"] == 8 for row in selection.selectedEngines)
+        # A later startup changes eligibility without discarding the remembered identity.
+        # noinspection PyProtectedMember
+        state._start_stop = TMCC2EngineCommandEnum.START_UP_IMMEDIATE
+        selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
+        startup_read = pending.start()
+        pending.returned(app, startup_read)
+        pending.deliver(startup_read)
+        assert startup_read is not renamed and pending.receipts.delivered(startup_read)
+        assert any(row["tmccId"] == 8 for row in selection.selectedEngines)
+        assert (
+            next(row for row in selection.selectedEngines if row["tmccId"] == 8)["roadName"]
+            == "Renamed while shut down"
+        )
+        assert (cab.scope, cab.tmccId) == ("ENGINE", 1)
+    finally:
+        pending.close(app)

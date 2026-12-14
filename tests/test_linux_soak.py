@@ -2,6 +2,10 @@
 
 import json
 import os
+import signal
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 from pathlib import Path
 import sys
 
@@ -54,10 +58,81 @@ def test_failure_retains_reports_and_does_not_prevent_later_phases(tmp_path, fai
     assert "retained failure" in (destination / f"{failed_phase}.log").read_text(encoding="utf-8")
 
 
-def test_timeout_retains_partial_output_and_reaps_process(tmp_path):
+@pytest.mark.parametrize("output_ready", [False, True], ids=["before-output", "partial-output"])
+def test_timeout_retains_exact_available_output_and_reaps_selected_process(tmp_path, monkeypatch, output_ready: bool):
+    log = tmp_path / "timeout.log"
+    log.write_text("stale prior process output", encoding="utf-8")
+    command, environment = ["selected-child", "--blocked"], {"SELECTED_ENV": "current"}
+    process = SimpleNamespace(pid=1234, returncode=None)
+    operations, output, retired = Mock(), [], []
+
+    def launch(actual_command, **options):
+        assert actual_command is command
+        assert options["cwd"] is tmp_path and options["env"] is environment
+        assert options["stderr"] is subprocess.STDOUT and options["start_new_session"] is True
+        output.append(options["stdout"])
+        assert output[0].name == str(log) and not output[0].closed
+        return process
+
+    def wait(*args, **kwargs):
+        assert not args
+        if kwargs:
+            assert kwargs == {"timeout": 1} and not retired
+            if output_ready:
+                output[0].write("current partial output\n")
+                output[0].flush()
+            raise subprocess.TimeoutExpired(command, 1)
+        assert retired == [process], "Only the selected process's actual cleanup can precede its final wait"
+        assert "SOAK TIMEOUT after 1 seconds" in log.read_text(encoding="utf-8")
+        # subprocess preserves this exact public result field spelling.
+        # noinspection SpellCheckingInspection
+        process.returncode = -signal.SIGTERM
+        return process.returncode
+
+    def cleanup(selected):
+        assert selected is process
+        retired.append(selected)
+        return True
+
+    process_factory, cleanup_group = Mock(side_effect=launch), Mock(side_effect=cleanup)
+    process.wait = Mock(side_effect=wait)
+    operations.attach_mock(process_factory, "launch")
+    operations.attach_mock(process.wait, "wait")
+    operations.attach_mock(cleanup_group, "cleanup")
+    clock = Mock(side_effect=[100.0, 100.5])
+    # Intercept the public subprocess constructor at its existing API seam.
+    # noinspection SpellCheckingInspection
+    monkeypatch.setattr(runner.subprocess, "Popen", process_factory)
+    monkeypatch.setattr(runner, "cleanup_process_group", cleanup_group)
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=clock))
+    result = runner.execute(command, tmp_path, environment, log, 1)
+    assert operations.mock_calls == [
+        call.launch(
+            command, cwd=tmp_path, env=environment, stdout=output[0], stderr=subprocess.STDOUT, start_new_session=True
+        ),
+        call.wait(timeout=1),
+        call.cleanup(process),
+        call.wait(),
+    ]
+    assert result == {
+        runner.RETURN_CODE: -signal.SIGTERM,
+        "timed_out": True,
+        "elapsed_seconds": 0.5,
+        "cleanup_needed": True,
+        "pid": process.pid,
+    }
+    text = log.read_text(encoding="utf-8")
+    assert "stale prior process output" not in text
+    assert ("current partial output" in text) is output_ready
+    assert text.startswith('Command: ["selected-child", "--blocked"]\n')
+    assert text.endswith("SOAK TIMEOUT after 1 seconds\n")
+    assert output[0].closed
+
+
+def test_real_timeout_reaps_blocked_process_without_assuming_interpreter_startup_output(tmp_path):
     log = tmp_path / "timeout.log"
     result = runner.execute(
-        [sys.executable, "-c", "import time; print('before sleep', flush=True); time.sleep(30)"],
+        [sys.executable, "-c", "import signal; signal.pause()"],
         tmp_path,
         dict(os.environ),
         log,
@@ -65,7 +140,6 @@ def test_timeout_retains_partial_output_and_reaps_process(tmp_path):
     )
     assert result["timed_out"]
     assert result[runner.RETURN_CODE] != 0
-    assert "before sleep" in log.read_text(encoding="utf-8")
     assert "SOAK TIMEOUT" in log.read_text(encoding="utf-8")
     with pytest.raises(ProcessLookupError):
         os.kill(result["pid"], 0)

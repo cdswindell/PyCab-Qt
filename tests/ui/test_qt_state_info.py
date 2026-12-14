@@ -28,6 +28,192 @@ from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum, TMCC1SwitchCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
+from tests.ui.test_qt_record_transactions import records as records
+
+
+# These observers read owner-thread publication and binding state without forcing a refresh.
+# noinspection PyProtectedMember
+class InfoPublication:
+    def __init__(self, controller):
+        from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+
+        self.controller = controller
+        self._active = True
+        self._publish_was_instance = "_publish" in vars(controller)
+        self._previous_publish = vars(controller).get("_publish")
+        self._loader = controller._snapshot_loader
+        self._apply_hook = self._original_apply = None
+        self.publications = []
+        self.reads = None
+        self.applied = []
+        original = controller._publish
+
+        def published(*args, **kwargs):
+            assert self._active, "The Info publication observer was retired"
+            original(*args, **kwargs)
+            self.publications.append((self.token(), dict(controller.model), controller._record_state))
+
+        self._publish_hook = published
+        controller._publish = published
+        loader = controller._snapshot_loader
+        if loader is not None:
+            self.reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+            loader._read, loader._submit = self.reads.read, self.reads.submit
+            original_apply = controller._apply_info
+            loader.ready.disconnect(original_apply)
+
+            def applied(context):
+                assert self._active, "The Info publication observer was retired"
+                checkpoint = len(self.publications)
+                original_apply(context)
+                self.applied.extend((index, context) for index in range(checkpoint, len(self.publications)))
+
+            self._apply_hook, self._original_apply = applied, original_apply
+            loader.ready.connect(applied)
+            loader.ready.connect(self.reads.published)
+        # Equivalent already-published data remains usable without manufacturing a reload.
+        self.initial = (self.token(), dict(controller.model), controller._record_state)
+
+    def close(self):
+        """End the test scope by closing its instrumented loader, not by making a view ready.
+
+        This is destructive teardown, not a detach/reuse API. Assert product Close
+        and shutdown behavior before calling it; unrelated streams are untouched.
+        """
+        if not self._active:
+            return
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from tests.ui.native_deck_support import wait_until
+
+        owner, loader, reads = self.controller, self._loader, self.reads
+        problems = []
+        if loader is not None:
+            loader.close()
+            wait_until(
+                lambda: all(request.worker_finished.is_set() for request in reads.requests),
+                "The observed Info workers did not retire",
+            )
+            read_errors = [
+                request.error or "Read did not complete"
+                for request in reads.requests
+                if request.error is not None or not request.read_finished.is_set()
+            ]
+            if read_errors:
+                problems.append("Observed Info read failed: " + ", ".join(read_errors))
+            counts = len(self.publications), len(self.applied)
+            QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
+            if counts != (len(self.publications), len(self.applied)):
+                problems.append("Closed Info must discard queued results")
+            disconnected = (loader.ready.disconnect(self._apply_hook), loader.ready.disconnect(reads.published))
+            if any(result is False for result in disconnected):
+                problems.append("An Info observer disconnect returned False")
+            loader.ready.connect(self._original_apply)
+            loader._read, loader._submit = reads._read, reads._submit
+        self._active = False
+        assert owner._publish is self._publish_hook, "The scoped Info hook was replaced unexpectedly"
+        if self._publish_was_instance:
+            owner._publish = self._previous_publish
+        else:
+            del owner._publish
+        self.controller = self._loader = self.reads = None
+        self._publish_hook = self._apply_hook = self._original_apply = self._previous_publish = None
+        self.initial = None
+        self.publications.clear()
+        self.applied.clear()
+        assert not problems, "; ".join(problems)
+
+    def token(self):
+        owner = self.controller
+        return owner._view_generation, owner._read_revision, owner._scope.name, owner._id
+
+    def checkpoint(self):
+        return len(self.publications), len(self.reads.requests) if self.reads is not None else 0
+
+    def current(self, scope, address, record, *, after=None):
+        if not self._active:
+            return False
+        owner = self.controller
+        token = self.token()
+        if token[2:] != (scope, address) or owner._record_state is not record:
+            return False
+        model = owner.model
+        if model.get("tmccId") != address or model.get("scopeTitle") != CommandScope[scope].title:
+            return False
+        if after is None and model.get("addingAccessory") and record is None and (scope, address) == ("ACC", 0):
+            return True
+        publication_index, request_index = after if after is not None else (0, 0)
+        candidates = self.publications[publication_index:]
+        if after is None and self.initial == (token, model, record) and model.get("status") != "Loading…":
+            return True
+        if not any(saved == token and values == model and live is record for saved, values, live in candidates):
+            return False
+        if self.reads is None or model.get("addingAccessory"):
+            return True
+        return any(
+            index >= publication_index
+            and context is not None
+            and (context.generation, context.revision, context._scope.name, context._id) == token
+            and context.edit_record is record
+            and any(
+                request.result is context and self.reads.worker_complete(request) and self.reads.delivered(request)
+                for request in self.reads.requests[request_index:]
+            )
+            for index, context in self.applied
+        )
+
+
+def info_panel(details, controller):
+    """Find the actual Info view owning these details, never another pane's view."""
+    item = details
+    while item is not None:
+        if item.property("controller") is controller and item.property("record") is not None:
+            return item
+        item = item.parentItem()
+    return None
+
+
+def admit_info_view(
+    observation, window, workspace, resolve, scope, address, record, *, after=None, waiter=None, layout=None
+):
+    from tests.ui.native_deck_support import wait_for_native_layout, wait_until
+
+    waiter = waiter or wait_until
+    layout = layout or wait_for_native_layout
+
+    def bound():
+        if not observation.current(scope, address, record, after=after):
+            return False
+        candidates = resolve()
+        if not candidates or candidates[0] is None:
+            return False
+        panel = candidates[0]
+        ancestor = panel
+        while ancestor is not None and ancestor is not workspace:
+            ancestor = ancestor.parentItem()
+        values = panel.property("record")
+        values = values.toVariant() if hasattr(values, "toVariant") else values
+        return (
+            ancestor is workspace
+            and panel.property("controller") is observation.controller
+            and values == observation.controller.model
+            and (not values.get("inlineIdentity") or panel.property("accessoryDraftId") == address)
+        )
+
+    diagnostic = {
+        "intent": (scope, address),
+        "token": observation.token(),
+        "checkpoint": after,
+        "publications": len(observation.publications),
+        "applied": len(observation.applied),
+    }
+    try:
+        waiter(bound, "The intended Info publication and owning view did not bind")
+    except AssertionError as error:
+        error.add_note(str(diagnostic))
+        raise
+    items = layout(window, resolve)
+    assert bound(), "The intended Info identity changed during layout admission"
+    return items
 
 
 def inline_action(work, completed):
@@ -704,13 +890,16 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QTimer, Q
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.constants import CommandScope
 from pytrain.pdi.pdi_req import PdiReq
 from pytrain.pdi.pdi_state_store import PdiStateStore
 from pytrain_ui.qt.app import run_cab
-from tests.ui.native_deck_support import native_window, when_native_ready
+from tests.ui.native_deck_support import (
+    native_window, when_native_ready, wait_for_native_layout, wait_for_native_target,
+)
+from tests.ui.test_qt_state_info import InfoPublication, admit_info_view, info_panel
 
 store = ComponentStateStore.build()
 for scope in (CommandScope.ENGINE, CommandScope.TRAIN):
@@ -744,18 +933,10 @@ store.get_state(CommandScope.ACC, 50)._parent = store.get_state(CommandScope.IRD
 
 failures = []
 
-def pump_events(milliseconds):
-    deadline = monotonic() + milliseconds / 1000
-    while monotonic() < deadline:
-        QGuiApplication.processEvents()
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-        sleep(.002)
+def hold_elapsed(milliseconds):
+    # This is the actual artwork hold gesture duration, not a completion proxy.
+    QTest.qWait(milliseconds)
 
-def wait_info():
-    deadline = monotonic() + 2
-    while not info.property("model").get("editable") and monotonic() < deadline:
-        pump_events(5)
-    assert info.property("model").get("editable"), info.property("model")
 
 info = None
 
@@ -765,9 +946,16 @@ def app_factory(argv):
 
     def checks():
         global info
+        observed = None
         try:
             window = native_window(app, "cab")
-            info = QQmlEngine.contextForObject(window.property("workspace")).contextProperty("stateInfoController")
+            workspace = window.property("workspace")
+            info = QQmlEngine.contextForObject(workspace).contextProperty("stateInfoController")
+            observed = InfoPublication(info)
+            expected_records = {(scope, address): store.get_state(CommandScope[scope], address, create=False)
+                                for scope, addresses in (("ENGINE", (1, 8)), ("TRAIN", (1,)),
+                                                        ("ACC", (0, 1, 20, 25, 30, 50, 60)))
+                                for address in addresses}
 
             def evaluate(source, target=window):
                 if target is window:
@@ -789,10 +977,32 @@ def app_factory(argv):
                 return next(item for item in descendants(window.contentItem())
                             if item.isVisible() and item.objectName() == name)
 
+            def observe_view():
+                if workspace.property("stateInfoVisible"):
+                    scope = workspace.property("stateInfoScope")
+                    address = workspace.property("stateInfoId")
+                    assert (scope, address) in expected_records, (scope, address)
+                    def resolve_info():
+                        details = next((item for item in descendants(workspace)
+                                        if item.isVisible() and item.objectName() == "stateInfoDetails"), None)
+                        if details is None:
+                            return ()
+                        return (info_panel(details, info), details)
+                    return admit_info_view(observed, window, workspace, resolve_info,
+                                           scope, address, expected_records[scope, address])
+                return wait_for_native_layout(window, lambda: (window.contentItem(),))
+
+            def wait_info():
+                observe_view()
+
             def click(item):
-                QTest.mouseClick(window, Qt.LeftButton,
-                                 pos=item.mapToScene(item.boundingRect().center()).toPoint())
-                pump_events(60)
+                item, point = wait_for_native_target(window, lambda: item)
+                clicked = QSignalSpy(item.clicked)
+                assert clicked.isValid()
+                QTest.mouseClick(window, Qt.LeftButton, pos=point)
+                wait_until(lambda: clicked.count() == 1,
+                           "The current target did not accept its click: " + item.objectName())
+                observe_view()
 
             def click_label(label):
                 click(next(item for item in descendants(window.contentItem())
@@ -827,33 +1037,37 @@ def app_factory(argv):
             touch_device = QTest.createTouchDevice()
             for pointer_kind in ("mouse", "touch"):
                 evaluate("cabMenu.open()")
-                pump_events(80)
+                observe_view()
                 close_button = visible("cabNavigationCloseButton")
                 position = close_button.mapToScene(close_button.boundingRect().center()).toPoint()
                 if pointer_kind == "mouse":
                     QTest.mousePress(window, Qt.LeftButton, pos=position)
                 else:
                     QTest.touchEvent(window, touch_device).press(0, position, window).commit()
-                pump_events(100)
+                observe_view()
                 assert evaluate("cabMenu.visible"), "The menu must stay open until Close is released"
                 assert covered_control.property("activationCount") == 0, "Menu presses must not reach covered controls"
                 if pointer_kind == "mouse":
                     QTest.mouseRelease(window, Qt.LeftButton, pos=position)
                 else:
                     QTest.touchEvent(window, touch_device).release(0, position, window).commit()
-                pump_events(100)
+                observe_view()
                 assert not evaluate("cabMenu.visible")
                 assert covered_control.property("activationCount") == 0, (
                     "Closing the menu must not activate covered controls")
             QTest.mouseClick(window, Qt.LeftButton, pos=position)
-            pump_events(60)
+            observe_view()
             assert covered_control.property("activationCount") == 1, (
                 "The covered control must respond after the menu closes")
+            retired = QSignalSpy(covered_control.destroyed)
+            assert retired.isValid()
             evaluate("destroy()", covered_control)
-            pump_events(20)
+            QCoreApplication.sendPostedEvents(covered_control, QEvent.DeferredDelete)
+            wait_until(lambda: retired.count() == 1, "The menu probe owner did not retire")
+            observe_view()
 
             evaluate('window.changeScope("ACCESSORY", false); window.openStateInfo("ACC", 0, true)')
-            pump_events(60)
+            observe_view()
 
             def check_add_panel(action_name, title):
                 action = visible(action_name)
@@ -883,15 +1097,11 @@ def app_factory(argv):
                 assert caption.property("lineCount") == 1, title + " must remain on one line"
                 assert not caption.property("truncated")
                 if panel.property("roomyEditor"):
-                    wait_until(
-                        lambda: details.childItems()[0].scale() == 1,
-                        "Larger editor layout did not settle at full text size",
-                    )
                     assert details.childItems()[0].scale() == 1, "Larger fields must fit without shrinking their text"
 
             for width, height in ((720, 1280), (639, 800), (480, 800)):
                 window.resize(width, height)
-                pump_events(60)
+                observe_view()
                 check_add_panel("addAccessoryButton", "Add Accessory")
                 instructions = visible("addAccessoryInstructions")
                 heading = visible("stateInfoTitle")
@@ -907,10 +1117,10 @@ def app_factory(argv):
             click(visible("closeStateInfoButton"))
 
             evaluate('window.changeScope("ENGINE", false); window.openStateInfo("ENGINE", 8, true)')
-            pump_events(60)
+            observe_view()
             for width, height in ((720, 1280), (639, 800), (480, 800), (1280, 650)):
                 window.resize(width, height)
-                pump_events(60)
+                observe_view()
                 check_add_panel("addEngineButton", "Add Engine")
                 address_button = visible("setEngineAddressButton")
                 panel = visible("stateInfoDetails").parentItem().parentItem()
@@ -931,15 +1141,21 @@ def app_factory(argv):
                 assert visible("addEngineButton").property("text") == "Add Engine"
             click(visible("closeStateInfoButton"))
             window.resize(720, 1280)
-            pump_events(60)
+            observe_view()
 
             for scope in ("ENGINE", "TRAIN"):
                 evaluate('window.activeScope = "' + scope + '"; window.engineCatalogVisible = false')
                 assert evaluate('cabController.selectAddress("' + scope + '", 1)')
-                pump_events(100)
+                cab = QQmlEngine.contextForObject(workspace).contextProperty("cabController")
+                wait_until(lambda: cab.scope == scope and cab.tmccId == 1 and cab._pending_target is None,
+                           "The selected cab snapshot did not publish its current target")
+                wait_for_native_layout(window, lambda: tuple(
+                    next((item for item in descendants(workspace)
+                          if item.isVisible() and item.objectName() == name), None)
+                    for name in ("locomotiveArtwork", "cabPageTabs")))
                 for width, height in ((720, 1280), (639, 800)):
                     window.resize(width, height)
-                    pump_events(80)
+                    observe_view()
                     artwork = visible("locomotiveArtwork")
                     def artwork_geometry():
                         point = artwork.mapToScene(artwork.boundingRect().topLeft())
@@ -971,7 +1187,7 @@ def app_factory(argv):
                     click(visible("driveTab"))
                     assert artwork_geometry() == expected_geometry
                 window.resize(720, 1280)
-                pump_events(80)
+                observe_view()
                 click(visible("cabInfoTab"))
                 assert evaluate("window.stateInfoVisible")
                 expected_title = "PyTrain — " + ("Train" if scope == "TRAIN" else "Engine") + " Information"
@@ -1002,7 +1218,7 @@ def app_factory(argv):
                 click(visible("closeStateInfoButton"))
                 assert visible("driveTab").property("checked"), "Close must always return to Controls"
                 evaluate('window.engineCatalogVisible = true; window.openStateInfo("' + scope + '", 1, true)')
-                pump_events(60)
+                observe_view()
                 if scope == "ENGINE":
                     assert visible("closeStateInfoButton").property("text") == "Cancel"
                     click(visible("closeStateInfoButton"))
@@ -1015,24 +1231,29 @@ def app_factory(argv):
                 assert visible("driveTab").property("checked")
 
                 evaluate('window.openStateInfo("' + scope + '", 1, false)')
-                pump_events(60)
+                observe_view()
                 click(visible("closeStateInfoButton"))
                 assert not evaluate("window.stateInfoVisible")
 
                 for destination in ("tab", "menu", "close"):
                     click(visible("cabInfoTab"))
-                    editor = next(obj for obj in window.findChildren(QObject)
-                                  if obj.objectName() == "stateInfoFieldEditor")
+                    current_panel = info_panel(visible("stateInfoDetails"), info)
+                    editor = current_panel.findChild(QObject, "stateInfoFieldEditor")
+                    assert editor is not None, "The current Info view must own its field editor"
                     evaluate('openFor(root.record.identity.find(field => field.key === "number"))', editor)
-                    pump_events(30)
-                    entry = visible("stateInfoFieldEntry")
+                    wait_until(lambda: bool(editor.property("visible")), "The current field editor did not open")
+                    def resolve_entry():
+                        return next((item for item in descendants(editor.property("contentItem"))
+                                     if item.objectName() == "stateInfoFieldEntry" and item.isVisible()), None)
+                    wait_for_native_layout(window, lambda: (resolve_entry(),))
+                    entry = resolve_entry()
                     entry.setProperty("text", "1234")
                     if destination == "tab":
                         click(visible("driveTab"))
                     elif destination == "close":
                         # Exercise the footer Close signal while retaining the open editor draft.
                         evaluate("clicked()", visible("closeStateInfoButton"))
-                        pump_events(60)
+                        observe_view()
                     else:
                         evaluate('window.navigateFromMenu("Manage PyTrain")')
                     confirmation = next(obj for obj in window.findChildren(QObject)
@@ -1047,7 +1268,7 @@ def app_factory(argv):
                     elif destination == "close":
                         # Exercise the footer Close signal while retaining the open editor draft.
                         evaluate("clicked()", visible("closeStateInfoButton"))
-                        pump_events(60)
+                        observe_view()
                     else:
                         evaluate('window.navigateFromMenu("Manage PyTrain")')
                     click_label("Discard")
@@ -1064,7 +1285,7 @@ def app_factory(argv):
                 row = next(row for row in rows if row["primaryTmccId"] == address)
                 assert row["kind"] == kind, row
                 evaluate('accessoryCatalog.accessoryRequested("' + row["key"] + '")')
-                pump_events(100)
+                observe_view()
                 artwork = visible("accessoryArtwork") if evaluate("accessoryOperatingView.hasArtwork") else None
                 artwork_height = artwork.height() if artwork is not None else 0
                 control_index = 1 if kind == "AMC2" else 0
@@ -1072,7 +1293,7 @@ def app_factory(argv):
                     slider_heights = []
                     for width, height in ((720, 1280), (1280, 800)):
                         window.resize(width, height)
-                        pump_events(80)
+                        observe_view()
                         synchronize = visible("amc2SynchronizeMotors")
                         controls = synchronize.parentItem()
                         scope_key = next(item for item in descendants(window.contentItem())
@@ -1087,16 +1308,16 @@ def app_factory(argv):
                         assert synchronize.mapToScene(QPointF(0, synchronize.height())).y() <= scope_top
                     assert slider_heights[0] > slider_heights[1] + 200, "Tall displays must expand both motor sliders"
                     window.resize(720, 1280)
-                    pump_events(80)
+                    observe_view()
                 if kind == "ASC2":
                     click(visible("accessoryDeviceControlTab1"))
-                    pump_events(50)
+                    observe_view()
                     click(visible("editRelayGroup"))
-                    pump_events(50)
+                    observe_view()
                     click(visible("asc2Relay1"))
                     for width, height in ((720, 1280), (639, 800)):
                         window.resize(width, height)
-                        pump_events(80)
+                        observe_view()
                         warning = visible("uncouplerRelayWarning")
                         bottom = warning.mapToScene(warning.boundingRect().bottomRight()).y()
                         scope_key = next(item for item in descendants(window.contentItem())
@@ -1104,7 +1325,7 @@ def app_factory(argv):
                         scope_top = scope_key.mapToScene(QPointF(0, 0)).y()
                         assert bottom <= scope_top, (width, height, bottom, scope_top)
                     window.resize(720, 1280)
-                    pump_events(80)
+                    observe_view()
                     click(visible("accessoryDeviceControlTab0"))
                     confirmation = next(obj for obj in window.findChildren(QObject)
                                         if obj.objectName() == "discardChangesConfirmation")
@@ -1118,39 +1339,39 @@ def app_factory(argv):
                     assert visible("accessoryDeviceInfoTab").property("checked")
                     click(visible("accessoryDeviceControlTab0"))
                     click(visible("configureAccessoryDevice"))
-                    pump_events(80)
+                    observe_view()
                     assert evaluate("accessoryLcsConfig.visible")
                     assert evaluate("accessoryLcsConfig.page") == 1
                     assert evaluate("accessoryLcsConfig.controller.deviceKey") == "asc2"
                     assert evaluate("accessoryLcsConfig.controller.baseId") == 20
                     assert evaluate("accessoryLcsConfig.controller.modeKey") == "acc_1"
                     evaluate("accessoryLcsConfig.close()")
-                    pump_events(40)
+                    observe_view()
                 if artwork is not None:
                     for gesture in ("double_click", "hold"):
                         point = artwork.mapToScene(artwork.boundingRect().center()).toPoint()
                         # Settle pointer hit testing before delivering the real gesture.
                         QTest.mouseMove(window, point)
-                        pump_events(30)
+                        observe_view()
                         if gesture == "hold":
                             QTest.mousePress(window, Qt.LeftButton, pos=point)
-                            pump_events(900)
+                            hold_elapsed(900)
                             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
                         else:
                             # Deliver the tap pair before draining unrelated queued UI work.
                             # The application's 400 ms limit still applies to both real events.
                             QTest.mouseClick(window, Qt.LeftButton, pos=point, delay=0)
                             QTest.mouseClick(window, Qt.LeftButton, pos=point, delay=0)
-                        pump_events(80)
+                        observe_view()
                         assert visible("accessoryDeviceInfoTab").property("checked"), (kind, gesture)
                         click(visible("accessoryDeviceControlTab0"))
                 click(visible("accessoryDeviceInfoTab"))
                 assert evaluate("window.stateInfoVisible && window.stateInfoFromTab")
                 assert visible("accessoryDeviceInfoTab").property("checked")
                 info_tab = visible("accessoryDeviceInfoTab")
-                info_panel = visible("accessoryDeviceStateInfo")
+                device_info_panel = visible("accessoryDeviceStateInfo")
                 tab_bottom = info_tab.mapToScene(info_tab.boundingRect().bottomLeft()).y()
-                info_top = info_panel.mapToScene(info_panel.boundingRect().topLeft()).y()
+                info_top = device_info_panel.mapToScene(device_info_panel.boundingRect().topLeft()).y()
                 assert 0 <= info_top - tab_bottom <= 5, (kind, info_top, tab_bottom)
                 assert visible("accessoryDeviceControlTab0").isVisible()
                 assert not any(item.isVisible() for item in descendants(window.contentItem())
@@ -1158,7 +1379,7 @@ def app_factory(argv):
                 if kind in ("AMC2", "SENSOR", "ASC2", "BPC2", "TMCC"):
                     for width, height in ((720, 1280), (639, 800)):
                         window.resize(width, height)
-                        pump_events(100)
+                        observe_view()
                         panel = visible("accessoryDeviceStateInfo")
                         check_clear_geometry(panel, kind, width, height)
                         assert visible("accessoryBackButton").property("beveled")
@@ -1177,7 +1398,7 @@ def app_factory(argv):
                         panel_top = panel.mapToScene(QPointF(0, 0)).y()
                         assert name_top >= panel_top
                     window.resize(720, 1280)
-                    pump_events(100)
+                    observe_view()
                 else:
                     assert artwork is None or artwork.height() == artwork_height
                 wait_info()
@@ -1214,17 +1435,17 @@ def app_factory(argv):
                     evaluate("window.manageVisible = false")
                 else:
                     QTest.keyClick(window, Qt.Key_Escape)
-                    pump_events(60)
+                    observe_view()
                     assert not evaluate("window.stateInfoVisible")
                     assert visible("accessoryDeviceControlTab" + str(control_index)).property("checked")
 
             # Roster Edit and standalone StateInfo share the same fixed layout.
             for address in (1, 30):
                 evaluate('window.openStateInfo("ACC", ' + str(address) + ', false)')
-                pump_events(60)
+                observe_view()
                 for width, height in ((720, 1280), (639, 800)):
                     window.resize(width, height)
-                    pump_events(60)
+                    observe_view()
                     panel = visible("accessoryRoadName").parentItem()
                     while panel.objectName() != "stateInfoDetails":
                         panel = panel.parentItem()
@@ -1233,11 +1454,11 @@ def app_factory(argv):
                             bottom = section.mapToItem(panel, section.boundingRect().bottomLeft()).y()
                             assert bottom <= panel.height() + 1, (address, width, height, bottom, panel.height())
                 window.resize(720, 1280)
-                pump_events(60)
+                observe_view()
                 click(visible("closeStateInfoButton"))
 
             evaluate('window.navigateFromMenu("Route Builder")')
-            pump_events(60)
+            observe_view()
             assert window.property("title") == "PyTrain — Route Builder"
             assert visible("routeBuilderAddButton").property("beveled") is False
             route_footer = visible("routeBuilderFooter")
@@ -1248,7 +1469,7 @@ def app_factory(argv):
             assert max(route_widths) - min(route_widths) <= 1
             assert len({button.height() for button in route_buttons}) == 1
             evaluate('window.navigateFromMenu("LCS Device Manager")')
-            pump_events(60)
+            observe_view()
             assert window.property("title") == "PyTrain — LCS Device Manager"
             evaluate('window.changeScope("SWITCH", false)')
             assert window.property("title") == "PyTrain — Switches"
@@ -1258,6 +1479,8 @@ def app_factory(argv):
             traceback.print_exc()
             failures.append(error)
         finally:
+            if observed is not None:
+                observed.close()
             app.exit(1 if failures else 0)
 
     when_native_ready(app, checks,
@@ -1297,3 +1520,368 @@ def test_cab_and_accessory_info_tabs_preserve_navigation_and_confirm_discard() -
     assert result.returncode == 0, result.stdout + result.stderr
     for diagnostic in ("Binding loop detected", "TypeError:", "ReferenceError:"):
         assert diagnostic not in result.stderr, result.stderr
+
+
+# These tests control only the selected loader's executor and publication stages.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize(
+    "edge",
+    ["withheld", "returned_undelivered", "prior_generation", "revision", "wrong_pane", "bound", "already_current"],
+)
+def test_info_admission_requires_current_publication_and_owning_view(records, edge):
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+    from tests.ui.test_qt_info_snapshot import PendingSnapshots
+
+    app, states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    jobs = []
+    controller._snapshot_loader._submit = jobs.append
+    pending = PendingSnapshots(controller._snapshot_loader)
+    observed = InfoPublication(controller)
+    workspace, other_workspace = object(), Mock()
+    other_workspace.parentItem.return_value = None
+    state = states[CommandScope.ENGINE][8]
+    operations = Mock()
+    panel = Mock()
+    panel.parentItem.return_value = other_workspace if edge == "wrong_pane" else workspace
+    values = {"controller": controller, "record": None, "accessoryDraftId": -1}
+    panel.property.side_effect = values.get
+    operations.layout.return_value = (panel,)
+
+    def wait_current(predicate, _message):
+        operations.wait()
+        assert predicate(), "Current Info admission rejected"
+
+    try:
+        controller.openFor("ENGINE", 8, False)
+        request = pending.start()
+        if edge != "withheld":
+            jobs.pop(0)()
+            assert pending.receipts.worker_complete(request)
+            if edge != "returned_undelivered":
+                pending.deliver(request)
+                values["record"] = dict(controller.model)
+        if edge == "prior_generation":
+            controller.openFor("ENGINE", 9, False)
+        if edge == "revision":
+            controller._read_revision += 1
+        if edge == "already_current":
+            # Equivalent valid data remains admissible while an ordinary refresh is queued.
+            controller.refresh(False)
+        arguments = (observed, object(), workspace, lambda: (panel,), "ENGINE", 8, state)
+        if edge in {"withheld", "returned_undelivered", "prior_generation", "revision", "wrong_pane"}:
+            with pytest.raises(AssertionError, match="Current Info admission rejected"):
+                admit_info_view(*arguments, waiter=wait_current, layout=operations.layout)
+            operations.layout.assert_not_called()
+        else:
+            assert admit_info_view(*arguments, waiter=wait_current, layout=operations.layout) == (panel,)
+            assert [operation[0] for operation in operations.mock_calls] == ["wait", "layout"]
+            operations.layout.assert_called_once_with(arguments[1], arguments[3])
+    finally:
+        controller.close()
+        while jobs:
+            jobs.pop(0)()
+        pending.close(app)
+        observed.close()
+        controller.shutdown()
+
+
+def test_inline_info_accepts_existing_equivalent_publication_without_reload(state_info):
+    controller, states = state_info
+    state = states[8]
+    populate(state, "Already current", "0008")
+    controller.openFor("ENGINE", 8, False)
+    observed = InfoPublication(controller)
+    refresh = Mock()
+    controller.refresh = refresh
+    assert observed.current("ENGINE", 8, state)
+    refresh.assert_not_called()
+    assert not observed.current("TRAIN", 8, state)
+    assert not observed.current("ENGINE", 9, state)
+    assert not observed.current("ENGINE", 8, object())
+    controller.close()
+    assert not observed.current("ENGINE", 8, state)
+    observed.close()
+
+
+# The controlled loader owns this test's submission and publication boundaries.
+# noinspection PyProtectedMember
+def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+    from tests.ui.test_qt_info_snapshot import PendingSnapshots
+
+    app, states = records
+    state = states[CommandScope.ENGINE][8]
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    jobs = []
+    controller._snapshot_loader._submit = jobs.append
+    pending = PendingSnapshots(controller._snapshot_loader)
+    observed = InfoPublication(controller)
+    try:
+        controller.openFor("ENGINE", 8, False)
+        first = pending.start()
+        jobs.pop(0)()
+        pending.deliver(first)
+        assert observed.current("ENGINE", 8, state)
+        original_identity = controller.model["identity"]
+        controller.refresh(True)
+        prior_queued = pending.start()
+        jobs.pop(0)()
+        assert pending.receipts.worker_complete(prior_queued)
+        checkpoint = observed.checkpoint()
+        pending.deliver(prior_queued)
+        assert not observed.current("ENGINE", 8, state, after=checkpoint)
+        controller.refresh(True)
+        second = pending.start()
+        assert not observed.current("ENGINE", 8, state, after=checkpoint)
+        jobs.pop(0)()
+        assert pending.receipts.worker_complete(second)
+        assert second.result is not first.result
+        assert not observed.current("ENGINE", 8, state, after=checkpoint)
+        pending.deliver(second)
+        assert observed.current("ENGINE", 8, state, after=checkpoint)
+        assert controller.model["identity"] == original_identity
+    finally:
+        controller.close()
+        while jobs:
+            jobs.pop(0)()
+        pending.close(app)
+        observed.close()
+        controller.shutdown()
+
+
+def test_add_accessory_has_explicit_current_no_live_record_path(state_info):
+    controller, _states = state_info
+    observed = InfoPublication(controller)
+    controller.openFor("ACC", 0, True)
+    assert controller.model["addingAccessory"]
+    assert observed.current("ACC", 0, None)
+    assert not observed.current("ENGINE", 0, None)
+    assert not observed.current("ACC", 0, object())
+    controller.close()
+    observed.close()
+
+
+def test_add_accessory_fresh_admission_rejects_no_op_and_held_publication(state_info):
+    controller, _states = state_info
+    observed = InfoPublication(controller)
+    controller.openFor("ACC", 0, True)
+    checkpoint = observed.checkpoint()
+    workspace = object()
+    panel = Mock()
+    panel.parentItem.return_value = workspace
+    values = {"controller": controller, "record": dict(controller.model), "accessoryDraftId": 0}
+    panel.property.side_effect = values.get
+    display = Mock(return_value=(panel,))
+
+    def wait_current(predicate, _message):
+        assert predicate(), "Fresh Add publication withheld"
+
+    def admit():
+        return admit_info_view(
+            observed,
+            object(),
+            workspace,
+            lambda: (panel,),
+            "ACC",
+            0,
+            None,
+            after=checkpoint,
+            waiter=wait_current,
+            layout=display,
+        )
+
+    controller.refresh(False)
+    with pytest.raises(AssertionError, match="Fresh Add publication withheld"):
+        admit()
+    queued = [lambda: controller._publish(dict(controller.model))]
+    with pytest.raises(AssertionError, match="Fresh Add publication withheld"):
+        admit()
+    display.assert_not_called()
+    queued.pop(0)()
+    assert admit() == (panel,)
+    display.assert_called_once()
+    controller.close()
+    observed.close()
+
+
+@pytest.mark.parametrize("resolution", ["none", "retired_name"])
+def test_info_admission_failure_diagnostics_preserve_original_error(state_info, resolution):
+    controller, states = state_info
+    state = states[8]
+    populate(state, "Diagnostic target", "0008")
+    controller.openFor("ENGINE", 8, False)
+    observed = InfoPublication(controller)
+    workspace = object()
+    panel = Mock()
+    panel.parentItem.return_value = workspace
+    panel.property.side_effect = {"controller": controller, "record": None}.get
+    panel.objectName.side_effect = RuntimeError("The QML object was retired")
+    resolve = Mock(return_value=None if resolution == "none" else (panel,))
+    display = Mock()
+
+    def wait_current(predicate, _message):
+        assert predicate(), "Original current-view admission failure"
+
+    try:
+        with pytest.raises(AssertionError, match="Original current-view admission failure") as failure:
+            admit_info_view(
+                observed, object(), workspace, resolve, "ENGINE", 8, state, waiter=wait_current, layout=display
+            )
+        assert any("intent" in note for note in failure.value.__notes__)
+        resolve.assert_called_once_with()
+        panel.objectName.assert_not_called()
+        display.assert_not_called()
+    finally:
+        controller.close()
+        observed.close()
+
+
+# The test inspects precisely the scoped hooks it installs and the selected loader.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("instance_hook", [False, True])
+def test_info_observer_teardown_restores_lookup_and_releases_scope(records, instance_hook):
+    from weakref import ref
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+
+    _app, _states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    loader = controller._snapshot_loader
+    jobs = []
+    loader._submit = jobs.append
+    original_read, original_submit = loader._read, loader._submit
+    prior_hook = Mock(wraps=controller._publish) if instance_hook else None
+    if instance_hook:
+        controller._publish = prior_hook
+    observed = InfoPublication(controller)
+    controller.openFor("ENGINE", 8, False)
+    loader._timer.stop()
+    loader._start()
+    jobs.pop(0)()
+    assert observed.reads.worker_complete(observed.reads.requests[0])
+    context = observed.reads.requests[0].result
+    saved_publish, saved_apply = controller._publish, observed._apply_hook
+    # Product close is asserted before the observer's destructive test-scope teardown.
+    controller.close()
+    assert controller.model == {}
+    observed.close()
+    assert loader._closed.is_set()
+    assert loader._read is original_read and loader._submit is original_submit
+    if instance_hook:
+        assert vars(controller)["_publish"] is prior_hook
+    else:
+        assert "_publish" not in vars(controller)
+        assert controller._publish.__func__ is StateInfoController._publish
+    assert not observed.current("ENGINE", 8, None)
+    with pytest.raises(AssertionError, match="observer was retired"):
+        saved_publish({"tmccId": 999})
+    with pytest.raises(AssertionError, match="observer was retired"):
+        saved_apply(context)
+    assert controller.model == {}
+    observer_ref = ref(observed)
+    del saved_publish, saved_apply, observed
+    assert observer_ref() is None, "Qt connections or scoped hooks must not retain the observer"
+    if instance_hook:
+        del controller._publish
+    controller.shutdown()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(controller, QEvent.Type.DeferredDelete)
+    assert not isValid(controller)
+
+
+# This negative exercises only the observed stream; no worker is joined or globally drained.
+# noinspection PyProtectedMember
+def test_info_observer_teardown_rejects_an_unreturned_selected_worker(records, monkeypatch):
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+    from tests.ui import native_deck_support
+
+    _app, _states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    jobs = []
+    loader = controller._snapshot_loader
+    loader._submit = jobs.append
+    observed = InfoPublication(controller)
+    controller.openFor("ENGINE", 8, False)
+    loader._timer.stop()
+    loader._start()
+
+    def require_returned(predicate, message):
+        assert predicate(), message
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(native_deck_support, "wait_until", require_returned)
+        with pytest.raises(AssertionError, match="observed Info workers did not retire"):
+            observed.close()
+    assert observed._active and controller._publish is observed._publish_hook
+    jobs.pop(0)()
+    controller.close()
+    assert controller.model == {}
+    observed.close()
+    assert "_publish" not in vars(controller)
+    controller.shutdown()
+
+
+# These controls own the exact reader and observer signal connections they replace.
+# noinspection PyProtectedMember
+def test_info_observer_restores_hooks_after_a_failed_terminal_read(records):
+    from weakref import ref
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+
+    _app, _states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    loader = controller._snapshot_loader
+    jobs = []
+    loader._submit = jobs.append
+    failed_read = Mock(side_effect=OSError("Controlled read failure"))
+    loader._read = failed_read
+    observed = InfoPublication(controller)
+    controller.openFor("ENGINE", 8, False)
+    loader._timer.stop()
+    loader._start()
+    jobs.pop(0)()
+    receipt = observed.reads.requests[0]
+    assert receipt.worker_finished.is_set() and not receipt.read_finished.is_set()
+    assert receipt.error == "OSError"
+    controller.close()
+    assert controller.model == {}
+    with pytest.raises(AssertionError, match="Observed Info read failed: OSError"):
+        observed.close()
+    assert not observed._active and "_publish" not in vars(controller)
+    assert loader._read is failed_read
+    assert receipt.error == "OSError", "Teardown must preserve the semantic read failure"
+    observer_ref = ref(observed)
+    del observed
+    assert observer_ref() is None
+    controller.shutdown()
+
+
+# The proxy delegates the actual disconnect but reports literal False for the fault negative.
+# noinspection PyProtectedMember
+def test_info_observer_reports_false_disconnect_after_restoring_scope(records, monkeypatch):
+    from weakref import ref
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+
+    _app, _states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    observed = InfoPublication(controller)
+    loader, ready = controller._snapshot_loader, controller._snapshot_loader.ready
+    disconnect = Mock(side_effect=lambda callback: (ready.disconnect(callback), False)[1])
+    proxy = Mock()
+    proxy.disconnect = disconnect
+    proxy.connect = ready.connect
+    with monkeypatch.context() as scoped:
+        scoped.setattr(loader, "ready", proxy)
+        with pytest.raises(AssertionError, match="disconnect returned False"):
+            observed.close()
+    assert disconnect.call_count == 2
+    assert not observed._active and "_publish" not in vars(controller)
+    # Release the fault recorder's deliberately captured callback arguments.
+    disconnect.reset_mock()
+    proxy.reset_mock()
+    observer_ref = ref(observed)
+    del observed
+    assert observer_ref() is None
+    controller.close()
+    controller.shutdown()
