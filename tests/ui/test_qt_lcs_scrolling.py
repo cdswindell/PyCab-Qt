@@ -547,16 +547,236 @@ def factory(argv):
 )
 
 
+# Framework identifiers inside the diagnostic source retain their exact spelling.
+# noinspection SpellCheckingInspection
+def lcs_delivery_diagnostic_source(source):
+    """Add opt-in phase reporting without changing the original scenario or its gates."""
+    prefix = r"""import faulthandler
+from threading import get_ident
+from time import monotonic as diagnostic_monotonic
+_diagnostic_started = diagnostic_monotonic()
+def lcs_phase(name):
+    try:
+        print("LCS_PHASE", name, diagnostic_monotonic() - _diagnostic_started, get_ident(), flush=True)
+    except BaseException:
+        pass  # Diagnostic output must not replace the scenario's result or cancellation.
+try:
+    faulthandler.dump_traceback_later(18)
+except BaseException:
+    pass
+lcs_phase("child-bootstrap")
+"""
+    replacements = (
+        (
+            "    app = QGuiApplication(argv)",
+            """    lcs_phase("application-construction-entry")
+    app = QGuiApplication(argv)
+    lcs_phase("application-construction-return")
+    actual_exec = QGuiApplication.exec
+    def diagnostic_exec():
+        lcs_phase("selected-exec-entry")
+        try:
+            return actual_exec()
+        finally:
+            lcs_phase("selected-exec-return")
+    app.exec = diagnostic_exec""",
+        ),
+        ("    def checks():", '    def checks():\n        lcs_phase("checks-body-entry")'),
+        (
+            '            wait_until(lambda: opened.count() > 0, "The current configuration popup did not open")',
+            (
+                '            wait_until(lambda: opened.count() > 0, "The current configuration popup d'
+                'id not open")\n'
+                '            lcs_phase("current-popup-opened")'
+            ),
+        ),
+        (
+            "            queued.append((generation, error))",
+            (
+                "            queued.append((generation, error))\n"
+                '            lcs_phase("configuration-reply:" + str(generation) + ":" + error)'
+            ),
+        ),
+        (
+            '            wait_for_native_layout(window, lambda: (panel.property("contentItem"),))',
+            (
+                '            lcs_phase("review-layout-entry")\n'
+                '            wait_for_native_layout(window, lambda: (panel.property("contentItem"),))\n'
+                '            lcs_phase("review-layout-return")'
+            ),
+        ),
+        (
+            "                tap(window, device, configure)",
+            (
+                '                lcs_phase("configure-tap-entry")\n'
+                "                tap(window, device, configure)\n"
+                '                lcs_phase("configure-tap-return")'
+            ),
+        ),
+        ("                top(flick)", '                lcs_phase("review-scroll-entry")\n                top(flick)'),
+        (
+            (
+                '                assert flick.property("contentY") > 20, "Review scrolling must work w'
+                'hile the transport waits"'
+            ),
+            (
+                '                assert flick.property("contentY") > 20, "Review scrolling must work w'
+                'hile the transport waits"\n'
+                '                lcs_phase("review-scroll-return")'
+            ),
+        ),
+        (
+            "                tap(window, device, bell)",
+            (
+                '                lcs_phase("bell-tap-entry")\n'
+                "                tap(window, device, bell)\n"
+                '                lcs_phase("bell-tap-return")'
+            ),
+        ),
+        (
+            "                controller.close()",
+            (
+                '                lcs_phase("product-close-entry")\n'
+                "                controller.close()\n"
+                '                lcs_phase("product-close-return")'
+            ),
+        ),
+        (
+            "                unblock.set()",
+            '                lcs_phase("explicit-transport-release")\n                unblock.set()',
+        ),
+        (
+            "                finish_deliveries(selected)",
+            (
+                '                lcs_phase("selected-delivery-wait-entry")\n'
+                "                finish_deliveries(selected)\n"
+                '                lcs_phase("selected-delivery-wait-return")'
+            ),
+        ),
+        (
+            "                assert isValid(controller) and id(controller._command_sender) not in normal_errors",
+            (
+                "                assert isValid(controller) and id(controller._command_sender) not in "
+                "normal_errors\n"
+                '                lcs_phase("selected-original-worker-returned")'
+            ),
+        ),
+        (
+            "        except BaseException:\n            traceback.print_exc()",
+            (
+                "        except BaseException:\n"
+                '            lcs_phase("checks-body-failed")\n'
+                "            traceback.print_exc()"
+            ),
+        ),
+        (
+            "        finally:\n            unblock.set()",
+            '        finally:\n            lcs_phase("cleanup-entry")\n            unblock.set()',
+        ),
+        (
+            "                finish_deliveries(tuple(records) + tuple(bell_records))",
+            (
+                '                lcs_phase("cleanup-deliveries-entry")\n'
+                "                finish_deliveries(tuple(records) + tuple(bell_records))\n"
+                '                lcs_phase("cleanup-deliveries-return")'
+            ),
+        ),
+        (
+            "                    ordinary_recorders.clear()",
+            (
+                "                    ordinary_recorders.clear()\n"
+                '                    lcs_phase("cleanup-observers-cleared")'
+            ),
+        ),
+        (
+            "                    app.quit()",
+            (
+                '                    lcs_phase("quit-request-entry")\n'
+                "                    app.quit()\n"
+                '                    lcs_phase("quit-request-return")'
+            ),
+        ),
+        (
+            "    result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)",
+            (
+                '    lcs_phase("run-deck-entry")\n'
+                "    result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)\n"
+                '    lcs_phase("run-deck-return")'
+            ),
+        ),
+        ("        started.set()", '        lcs_phase("selected-send-entry")\n        started.set()'),
+        ("            expired.set()", '            expired.set()\n            lcs_phase("transport-watchdog-expired")'),
+        (
+            "    elif request.scope == CommandScope.ENGINE:",
+            '        lcs_phase("selected-send-return")\n    elif request.scope == CommandScope.ENGINE:',
+        ),
+        ("        other_command.set()", '        other_command.set()\n        lcs_phase("other-send-return")'),
+        (
+            "            returned.set()",
+            '            returned.set()\n            lcs_phase("observed-original-worker-return")',
+        ),
+    )
+    replacements += (
+        (
+            '                assert controller.configureState == "", '
+            '"A late send completion must not reopen closed feedback"',
+            '                assert controller.configureState == "", '
+            '"A late send completion must not reopen closed feedback"\n'
+            '                lcs_phase("checks-body-complete")',
+        ),
+        (
+            "                    normal_returns.clear()",
+            '                    normal_returns.clear()\n                    lcs_phase("cleanup-complete")',
+        ),
+    )
+    for original, diagnostic in replacements:
+        # Match complete lines: product close must not borrow the more-indented cleanup close.
+        selected = "\n" + original + "\n"
+        if source.count(selected) != 1 or source.count("\n" + original) != 1:
+            raise ValueError("Expected exactly one LCS diagnostic seam: " + original)
+        source = source.replace(selected, "\n" + diagnostic + "\n", 1)
+    return prefix + source
+
+
+# All diagnostic output failures, including cancellation during reporting, are secondary.
+# noinspection PyBroadException
+def report_lcs_delivery_timeout(error):
+    """Best-effort diagnostic output; never replace the original timeout/cancellation."""
+    for label, value in (("STDOUT", error.stdout), ("STDERR", error.stderr)):
+        try:
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", errors="replace")
+            print("LCS_TIMEOUT_PARTIAL_" + label, value or "", file=sys.stderr, flush=True)
+        except BaseException:
+            pass
+
+
+# Reporting must not replace the already captured TimeoutExpired instance.
+# noinspection PyBroadException
+def run_lcs_delivery_child():
+    diagnostic = os.environ.get("PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC") == "1"
+    source = lcs_delivery_diagnostic_source(LCS_DELIVERY_CHILD) if diagnostic else LCS_DELIVERY_CHILD
+    try:
+        return subprocess.run(
+            [sys.executable, "-c", source],
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        if diagnostic:
+            try:
+                report_lcs_delivery_timeout(error)
+            except BaseException:
+                pass
+        raise
+
+
 @pytest.mark.qt_gui
 def test_lcs_configuration_transport_wait_keeps_scroll_other_pane_and_shutdown_responsive() -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", LCS_DELIVERY_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    result = run_lcs_delivery_child()
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
     assert "TypeError:" not in result.stderr, result.stderr
@@ -568,7 +788,9 @@ def test_lcs_configuration_transport_wait_keeps_scroll_other_pane_and_shutdown_r
 @pytest.mark.parametrize(
     "stage", ["held", "prior-only", "queued-before-return", "wrong-generation", "current", "closed", "error"]
 )
-def test_configuration_apply_requires_current_whole_program_and_exact_reply(queued_lcs_readback, monkeypatch, stage):
+def test_configuration_apply_requires_current_whole_program_and_exact_reply(
+    queued_lcs_readback, monkeypatch, stage: str
+):
     from unittest.mock import Mock
     from PySide6.QtCore import Qt
     from pytrain.protocol.command_req import CommandReq
@@ -696,7 +918,8 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
     namespace = {
         "wait_for_native_target": target,
         "QSignalSpy": spy,
-        "QTest": input_api,  # noinspection SpellCheckingInspection
+        # noinspection SpellCheckingInspection
+        "QTest": input_api,
         "wait_until": wait_current,
         "wait_for_native_layout": operations.paint,
     }

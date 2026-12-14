@@ -1,0 +1,109 @@
+name: LCS timeout phase diagnostic
+run-name: LCS timeout phase diagnostic · seed ${{ inputs.seed }}
+on:
+  workflow_dispatch:
+    inputs:
+      verification_environment:
+        description: Exact successful e984 full-run environment JSON; diagnostic baseline only
+        type: string
+        required: true
+      seed:
+        description: Hash seed for this one changed-measurement iteration
+        type: number
+        default: 12128
+permissions:
+  contents: read
+concurrency:
+  group: linux-qt-lcs-phase-diagnostic
+  cancel-in-progress: false
+env:
+  DIAGNOSTIC_BASELINE_SOURCE: e98482702c5ae9526660d3b3da7b35f00373b972
+  DIAGNOSTIC_BASELINE_FULL_RUN: '49201733444'
+  DIAGNOSTIC_ENVIRONMENT_SHA256: 80b77744c2d510a1dc2412083739617612c547cb09626007b8add50683c7620c
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prove this is only a diagnostic test measurement
+        run: |
+          python - <<'PYTHON'
+          import json, os, subprocess
+          from pathlib import Path
+          baseline = os.environ['DIAGNOSTIC_BASELINE_SOURCE']
+          head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          changed = set(subprocess.check_output(['git', 'diff', '--name-only', baseline, head], text=True).splitlines())
+          allowed = {'tests/ui/test_qt_lcs_scrolling.py', 'tests/ui/test_lcs_phase_diagnostic.py',
+                     '.github/workflows/lcs-timeout-diagnostic.yml'}
+          if changed != allowed:
+              raise ValueError('Unexpected source changes in diagnostic measurement: ' + repr(changed))
+          trees = [subprocess.check_output(['git', 'rev-parse', value + ':src'], text=True).strip()
+                   for value in (baseline, head)]
+          if trees[0] != trees[1]:
+              raise ValueError('Diagnostic application sources differ from tested baseline')
+          Path('diagnostic-provenance.json').write_text(json.dumps({
+              'acceptance_run': False, 'source_sha': head, 'harness_sha': head,
+              'application_baseline_sha': baseline, 'application_src_tree': trees[0],
+              'baseline_full_run': os.environ['DIAGNOSTIC_BASELINE_FULL_RUN'],
+              'full_environment_sha256': os.environ['DIAGNOSTIC_ENVIRONMENT_SHA256'],
+              'changed_paths': sorted(changed), 'workflow_run': os.environ['GITHUB_RUN_ID'],
+          }, indent=2) + '\n')
+          PYTHON
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+      - name: Install Qt dependencies using signed Ubuntu sources only
+        run: |
+          set -euo pipefail
+          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$qt_ubuntu_sources"
+          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
+          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
+          sudo chown root:root "$qt_apt_lists"
+          sudo chmod 755 "$qt_apt_lists"
+          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+                          -o "Dir::State::lists=$qt_apt_lists")
+          sudo apt-get "${qt_apt_options[@]}" update
+          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
+      - name: Bootstrap the same test tools
+        run: python -m pip install -r tests/requirements.txt
+      - name: Install the exact successful baseline dependencies
+        env:
+          QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
+        run: |
+          python - <<'PYTHON'
+          import hashlib, json, os
+          value = json.dumps(json.loads(os.environ['QT_VERIFIED_ENVIRONMENT']), sort_keys=True, separators=(',', ':'))
+          if hashlib.sha256(value.encode()).hexdigest() != os.environ['DIAGNOSTIC_ENVIRONMENT_SHA256']:
+              raise ValueError('This is not the reviewed successful full environment receipt')
+          PYTHON
+          python tests/soak/verification_environment.py write --source-sha "$DIAGNOSTIC_BASELINE_SOURCE" --output diagnostic-requirements.txt
+          python scripts/build_nogpio.py --wheel
+          python -m pip install -r diagnostic-requirements.txt dist-nogpio/*.whl
+          python -m pip check
+          python tests/soak/verification_environment.py check --source-sha "$DIAGNOSTIC_BASELINE_SOURCE"
+      - name: Observe the original native workload with LCS phase evidence
+        env:
+          HASH_SEED: ${{ inputs.seed }}
+          PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC: '1'
+          PYTEST_ADDOPTS: '-o junit_logging=all -o junit_log_passing_tests=true'
+        run: |
+          python tests/soak/runner.py run --repository "$PWD" --output diagnostic-results/iteration-1 --iteration 1 --seed "$HASH_SEED" --source-sha "$GITHUB_SHA" --harness-sha "$GITHUB_SHA"
+      - name: Retain passing, failing and incomplete diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lcs-timeout-phase-evidence
+          path: |
+            diagnostic-provenance.json
+            diagnostic-results/**/iteration.json
+            diagnostic-results/**/*.log
+            diagnostic-results/**/*.xml
+          retention-days: 7
+          if-no-files-found: error
