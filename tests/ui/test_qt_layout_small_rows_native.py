@@ -10,8 +10,10 @@ import pytest
 
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
-@pytest.mark.parametrize("row_size", ["small", "large"])
-def test_landscape_controls_row_size_keeps_live_tiles_and_halt_usable(tmp_path: Path, row_size: str) -> None:
+@pytest.mark.parametrize("row_size,show_tabs", [("small", True), ("small", False), ("large", True)])
+def test_landscape_controls_row_size_keeps_live_tiles_and_halt_usable(
+    tmp_path: Path, row_size: str, show_tabs: bool
+) -> None:
     root = Path(__file__).resolve().parents[2]
     # The isolated native program uses the framework's literal API names.
     # noinspection SpellCheckingInspection
@@ -19,7 +21,7 @@ def test_landscape_controls_row_size_keeps_live_tiles_and_halt_usable(tmp_path: 
 import sys, traceback
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
-from PySide6.QtCore import QPointF, Qt, QSettings
+from PySide6.QtCore import QObject, QPointF, Qt, QSettings
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine
 from PySide6.QtTest import QTest
@@ -39,8 +41,12 @@ for address in range(1, 7):
     state.update(Bpc2Req(address, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
     state.comp_data.road_name = f"Snow Plow Power District {address}"
     state.comp_data.road_number = f"{address:05}"
+unnamed = store.get_state(CommandScope.ACC, 7)
+unnamed.initialize(CommandScope.ACC, 7)
+unnamed.update(Bpc2Req(7, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
 failures = []
 row_size = sys.argv[1]
+show_tabs = sys.argv[2] == "True"
 
 def app_factory(argv):
     application = QGuiApplication(argv)
@@ -79,10 +85,64 @@ def app_factory(argv):
                     point = first.mapToScene(QPointF(first.width() / 2, first.height() / 2))
                     QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
                     activate.assert_called_once_with(controller.property("rows")[0]["key"])
+                options_tab = visual_named(pane, "layoutOptionsTab")
+                options = options_tab.findChild(QObject, "layoutOptionsPanel")
+                assert not options.property("visible")
+                entry = options_tab if show_tabs else visual_named(pane, "layoutOptionsButton")
+                assert entry.isVisible()
+                point = entry.mapToScene(entry.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                options_content = options.property("contentItem")
+                show_unnamed = visual_named(options_content, "layoutShowUnnamed")
+                picker = visual_named(options_content, "layoutColumnPicker")
+                close = visual_named(options_content, "layoutOptionsCloseButton")
+                wait_for_native_layout(window, lambda: [options_content, show_unnamed, picker, close])
+                assert options.property("visible")
+                assert not grid.isEnabled() and grid.opacity() < 1
+                assert options_content.mapToScene(QPointF(0, 0)).y() > stop.mapToScene(QPointF(0, stop.height())).y()
+                point = show_unnamed.mapToScene(show_unnamed.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                wait_for_native_layout(window, lambda: [grid, options_content])
+                assert grid.property("count") == 7
+                point = picker.mapToScene(picker.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                def current_option():
+                    option = visual_named(content, "layoutColumnOption2")
+                    return [option] if option is not None else None
+                option, = wait_for_native_layout(window, current_option)
+                point = option.mapToScene(option.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                wait_for_native_layout(window, lambda: [grid, options_content])
+                assert grid.property("columns") == 2
+                assert controller.tileView.preferredColumns == 2
+                tabs_toggle = visual_named(options_content, "layoutShowTabs")
+                point = tabs_toggle.mapToScene(tabs_toggle.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                wait_for_native_layout(window, lambda: [grid, options_content])
+                assert visual_named(pane, "layoutTabsRow").isVisible() != show_tabs
+                assert visual_named(pane, "layoutOptionsButton").isVisible() == show_tabs
                 with patch.object(type(controller), "halt") as halt:
                     point = stop.mapToScene(QPointF(stop.width() / 2, stop.height() / 2))
                     QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
                     halt.assert_called_once_with()
+                # An emergency press may dismiss the nonmodal panel, so reopen before testing Close.
+                options_tab.openOptions()
+                wait_for_native_layout(window, lambda: [options_content, close])
+                point = close.mapToScene(close.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                assert not options.property("visible")
+                assert grid.isEnabled() and grid.opacity() == 1
+                assert grid.property("count") == 7 and grid.property("columns") == 2
+                entry = visual_named(pane, "layoutOptionsButton") if show_tabs else options_tab
+                point = entry.mapToScene(entry.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                wait_for_native_layout(window, lambda: [options_content, tabs_toggle])
+                point = tabs_toggle.mapToScene(tabs_toggle.boundingRect().center())
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+                wait_for_native_layout(window, lambda: [grid, options_content])
+                assert visual_named(pane, "layoutTabsRow").isVisible() == show_tabs
+                assert visual_named(pane, "layoutOptionsButton").isVisible() != show_tabs
+                options_tab.closeOptions()
             else:
                 assert grid.property("cellHeight") > 120
             print("LAYOUT_ROW_SIZE_OK")
@@ -110,11 +170,11 @@ with (
     patch.object(CommandReq, "send"), patch.object(PdiReq, "send"),
 ):
     code = run_layout([("power", "switches", "routes")], width=800, height=480,
-                      full_screen=False, columns=1, row_height=row_size)
+                      full_screen=False, columns=1, row_height=row_size, show_tabs=show_tabs)
 assert code == 0 and not failures, failures
 """
     result = subprocess.run(
-        [sys.executable, "-c", program, row_size],
+        [sys.executable, "-c", program, row_size, str(show_tabs)],
         cwd=tmp_path,
         env=dict(
             os.environ,

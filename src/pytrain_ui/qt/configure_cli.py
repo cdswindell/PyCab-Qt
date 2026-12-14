@@ -70,6 +70,21 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("-width", type=int, help="optional display width override")
     parser.add_argument("-height", type=int, help="optional display height override")
     parser.add_argument("-row-height", choices=("small", "large"))
+    tabs = parser.add_mutually_exclusive_group()
+    tabs.add_argument(
+        "-show-tabs",
+        dest="show_tabs",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="show PyControls filter tabs at startup",
+    )
+    tabs.add_argument(
+        "-hide-tabs",
+        dest="show_tabs",
+        action="store_false",
+        default=argparse.SUPPRESS,
+        help="hide PyControls filter tabs; keep Options beside Road #",
+    )
     parser.add_argument("-panels", action="append", help="comma-separated controls panels; repeat for additional panes")
     parser.add_argument("-first-screen", help="initial controls panel")
     parser.add_argument("-scale", type=float, help="interface scale for PyCab or PyControls (default: 1)")

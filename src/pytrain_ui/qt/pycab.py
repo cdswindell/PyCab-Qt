@@ -178,6 +178,7 @@ class QtCabCommand(CommandBase):
                     scale_by=options.scale_by,
                     columns=options.columns,
                     row_height=options.row_height,
+                    show_tabs=options.show_tabs,
                 )
             row_height = getattr(options, "row_height", None)
             row_options = {"row_height": row_height} if isinstance(row_height, str) else {}
@@ -298,6 +299,22 @@ class QtCabCli(CliBase):
             "--row-height",
             choices=("small", "large"),
             help="PyCab roster/LCS rows or PyControls row and header size (small/large)",
+        )
+        tabs = parser.add_mutually_exclusive_group()
+        tabs.add_argument(
+            "-show-tabs",
+            "--show-tabs",
+            dest="show_tabs",
+            action="store_true",
+            default=True,
+            help="show PyControls filter tabs (default)",
+        )
+        tabs.add_argument(
+            "-hide-tabs",
+            "--hide-tabs",
+            dest="show_tabs",
+            action="store_false",
+            help="hide PyControls filter tabs; keep Options beside Road #",
         )
         presentation = parser.add_mutually_exclusive_group()
         presentation.add_argument("-windowed", "--windowed", action="store_true", help="Open in a window")

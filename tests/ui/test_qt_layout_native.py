@@ -34,7 +34,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
-from PySide6.QtCore import QTimer, QPointF, Qt, QSettings, qInstallMessageHandler
+from PySide6.QtCore import QObject, QTimer, QPointF, Qt, QSettings, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtTest import QTest
@@ -180,7 +180,22 @@ def app_factory(argv):
                     yield from descendants(child)
 
             def named(name, parent=None):
+                option_names = {"layoutShowUnnamed", "layoutColumnPicker", "layoutOptionsCloseButton"}
+                if parent is not None and name in option_names:
+                    tab = next(item for item in descendants(parent) if item.objectName() == "layoutOptionsTab")
+                    popup = tab.findChild(QObject, "layoutOptionsPanel")
+                    parent = popup.property("contentItem")
                 return next(item for item in descendants(parent or window.contentItem()) if item.objectName() == name)
+
+            def open_options():
+                tab = named("layoutOptionsTab", pane)
+                if not tab.property("optionsOpen"):
+                    click(tab)
+                settle_geometry(lambda: named("layoutColumnPicker", pane))
+
+            def close_options():
+                click(named("layoutOptionsCloseButton", pane))
+                settle_geometry("layoutTileGrid")
 
             def evaluate(source, target):
                 expression = QQmlExpression(QQmlEngine.contextForObject(target), target, source)
@@ -274,7 +289,7 @@ def app_factory(argv):
             controller = pane.property("controller")
             assert controller.tileView.preferredColumns == 1
             controller.tileView.setPreferredColumns(2)
-            settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", "layoutShowUnnamed")
+            settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", "layoutOptionsTab")
             grid = named("layoutTileGrid", pane)
             assert grid.property("columns") == 2
             initial_cell_height = grid.property("cellHeight")
@@ -282,11 +297,13 @@ def app_factory(argv):
             sort_row = named("layoutSortRow", pane)
             filter_bar = named("layoutFilterBar", pane)
             sort_bottom = sort_row.mapToScene(QPointF(0, sort_row.height())).y()
+            open_options()
             show_unnamed = named("layoutShowUnnamed", pane)
             assert show_unnamed.property("text") == "Show Unnamed"
             assert evaluate("font.pixelSize", show_unnamed) == 20
             sort_row = named("layoutSortRow", pane)
-            sort_faces = [item for item in descendants(sort_row) if item.objectName() == "buttonBevel"]
+            sort_faces = [item for item in descendants(sort_row)
+                          if item.objectName() == "buttonBevel" and item.isVisible()]
             assert len(sort_faces) == 3
             assert all(face.property("beveled") is False for face in sort_faces)
             assert all(face.property("sideBevelWidth") == 0 for face in sort_faces)
@@ -295,9 +312,10 @@ def app_factory(argv):
                 for item in descendants(sort_row)
                 if item.objectName() == "cabButtonLabel"
             )
-            assert show_unnamed.mapToScene(QPointF(0, 0)).y() - sort_bottom >= 16
-            unnamed_bottom = show_unnamed.mapToScene(QPointF(0, show_unnamed.height())).y()
-            assert filter_bar.mapToScene(QPointF(0, 0)).y() - unnamed_bottom >= 16
+            assert not grid.isEnabled() and grid.opacity() < 1
+            close_options()
+            assert grid.isEnabled() and grid.opacity() == 1
+            assert filter_bar.mapToScene(QPointF(0, 0)).y() >= sort_bottom
             context = QQmlEngine.contextForObject(grid).engine().rootContext()
             context.setContextProperty("layoutScaleBy", 1.25)
             settle_geometry("layoutTile:ACC:1", "layoutFilterBar")
@@ -318,15 +336,19 @@ def app_factory(argv):
             pump_events(100)
             assert not unnamed.is_user_defined
             assert grid.property("count") == 18, "Generated power-district names must remain hidden"
+            open_options()
             click(show_unnamed)
             assert grid.property("count") == 19
             click(show_unnamed)
             assert grid.property("count") == 18
+            close_options()
             column_picker = named("layoutColumnPicker", pane)
 
             def choose_columns(count):
+                open_options()
                 click(column_picker, 30)
                 click(named("layoutColumnOption" + str(count)), 60)
+                close_options()
 
             choose_columns(1)
             assert grid.property("columns") == 1
@@ -367,7 +389,7 @@ def app_factory(argv):
             controller.selectPanel("power")
             pump_events(40)
             window.setWidth(1920 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutColumnPicker")
+            settle_geometry("layoutTileGrid", "layoutOptionsTab")
             assert column_picker.property("count") == 4
             choose_columns(4)
             assert grid.property("columns") == 4
@@ -377,10 +399,10 @@ def app_factory(argv):
             assert grid.property("columns") <= 2
             assert controller.tileView.preferredColumns == 4
             window.setWidth(1920 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutColumnPicker")
+            settle_geometry("layoutTileGrid", "layoutOptionsTab")
             assert grid.property("columns") == 4
             window.setWidth(800 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutColumnPicker")
+            settle_geometry("layoutTileGrid", "layoutOptionsTab")
             choose_columns(2)
             scroll_bar = named("layoutTileScrollBar", pane)
             assert scroll_bar.isVisible()
@@ -498,7 +520,7 @@ def app_factory(argv):
                         named("layoutTileSummary:irda:50", pane).parentItem().parentItem(),
                     ]
                 )
-                if column_picker.isVisible():
+                if column_picker.property("count") > 1:
                     choose_columns(columns)
                 else:
                     assert columns == grid.property("columns") == 1
@@ -665,12 +687,14 @@ def app_factory(argv):
             controller.selectPanel("operating")
             pump_events(100)
             thumbnail = named("layoutThumbnail:configured:loader", pane)
+            open_options()
             assert not named("layoutShowUnnamed", pane).isVisible()
             assert named("layoutColumnPicker", pane).isVisible()
+            close_options()
             assert named("layoutTileBadge:configured:loader", pane).width() >= 80
             window.setWidth(720 * len(panes))
             settle_geometry(
-                "layoutTileGrid", "layoutColumnPicker", "layoutPanelChooser",
+                "layoutTileGrid", "layoutOptionsTab", "layoutPanelChooser",
                 "layoutThumbnail:configured:loader", "layoutRoadName:configured:loader",
             )
             assert named("layoutColumnPicker", pane).property("count") >= 2
@@ -929,9 +953,11 @@ def app_factory(argv):
                 pump_events(30)
                 assert evaluate("String(border.color)", pane) == PANELS[panel][1]
                 if panel in ["power", "switches", "routes", "accessories", "operating"]:
+                    open_options()
                     assert named("layoutShowUnnamed", pane).isVisible() == (
                         panel in ["power", "switches", "accessories"]
                     )
+                    close_options()
                     for state_label in [
                         item
                         for item in descendants(pane)

@@ -154,6 +154,8 @@ def _arguments(arguments, warnings):
             values[key] = True
             if key == "ser2":
                 values["connection"] = "base"
+        elif key in {"show-tabs", "hide-tabs"} and token.startswith("-"):
+            values["show_tabs"] = key == "show-tabs"
         elif key == "headless" and token.startswith("-"):
             continue
         elif not token.startswith("-") and token.isdecimal():

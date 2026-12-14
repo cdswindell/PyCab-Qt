@@ -7,6 +7,7 @@ ColumnLayout {
     required property var controller
     readonly property bool smallRows: typeof layoutSmallRows !== "undefined" && layoutSmallRows
     readonly property real sizeScale: (typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy) * (smallRows ? 0.75 : 1)
+    property bool showTabs: typeof layoutShowTabs === "undefined" ? true : layoutShowTabs
     property string sortKey: "tmccId"
     property int stateFilter: -2
     property bool showUnnamed: false
@@ -91,7 +92,8 @@ ColumnLayout {
     readonly property bool contentOverflows: Math.ceil(rows.length / columnCount) * tileCellHeight
         - 6 * sizeScale > list.height + 0.5
     onColumnCountChanged: if (list) list.positionViewAtBeginning()
-    onPanelChanged: { stateFilter = -2; list.positionViewAtBeginning() }
+    onPanelChanged: { optionsTab.closeOptions(); stateFilter = -2; list.positionViewAtBeginning() }
+    onVisibleChanged: if (!visible) optionsTab.closeOptions()
     spacing: 4
     RowLayout {
         objectName: "layoutSortRow"
@@ -100,6 +102,7 @@ ColumnLayout {
             model: [{key:"tmccId", label:"TMCC ID"},{key:"name",label:"Name"},{key:"roadNumber",label:"Road #"}]
             CabButton {
                 required property var modelData
+                enabled: !optionsTab.optionsOpen
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.preferredWidth: 1
@@ -111,89 +114,76 @@ ColumnLayout {
                 onClicked: root.sortKey = modelData.key
             }
         }
-    }
-    GridLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: (root.smallRows ? 4 : 12) * root.sizeScale
-        Layout.bottomMargin: (root.smallRows ? 4 : 8) * root.sizeScale
-        columns: root.width < 480 * root.sizeScale ? 2 : 4
-        columnSpacing: 12 * root.sizeScale
-        rowSpacing: 8 * root.sizeScale
-        FeedbackCheckBox {
-            objectName: "layoutShowUnnamed"
-            text: "Show Unnamed"
-            visible: root.supportsUnnamed
-            Layout.columnSpan: parent.columns === 2 ? 2 : 1
-            Layout.minimumHeight: Math.max(root.smallRows ? 44 : 0, 48 * root.sizeScale)
+        CabButton {
+            objectName: "layoutOptionsButton"
+            visible: !root.showTabs
+            Layout.preferredWidth: 120 * root.sizeScale
+            Layout.minimumWidth: 90
+            Layout.preferredHeight: Math.max(root.smallRows ? 44 : 0, 56 * root.sizeScale)
+            text: "Options"
             font.pixelSize: 20 * root.sizeScale
-            checked: root.showUnnamed
-            onToggled: root.showUnnamed = checked
-        }
-        Item { visible: parent.columns === 4; Layout.fillWidth: true }
-        Label {
-            visible: root.maximumColumns > 1 || root.panel === "operating"
-            text: "Columns"
-            color: "white"
-            font.pixelSize: 20 * root.sizeScale
-        }
-        FeedbackComboBox {
-            id: columnPicker
-            objectName: "layoutColumnPicker"
-            visible: root.maximumColumns > 1 || root.panel === "operating"
-            Layout.preferredWidth: 88 * root.sizeScale
-            Layout.preferredHeight: Math.max(root.smallRows ? 44 : 0, 48 * root.sizeScale)
-            font.pixelSize: 20 * root.sizeScale
-            model: Array.from({length: root.maximumColumns}, (_, index) => index + 1)
-            currentIndex: root.columnCount - 1
-            Accessible.name: "Tile columns"
-            delegate: ItemDelegate {
-                ButtonHaptics {}
-                required property var modelData
-                objectName: "layoutColumnOption" + modelData
-                width: columnPicker.popup.width
-                height: 48 * root.sizeScale
-                text: String(modelData)
-                font.pixelSize: 20 * root.sizeScale
-            }
-            onActivated: index => {
-                root.controller.tileView.setPreferredColumns(index + 1)
-                currentIndex = Qt.binding(() => root.columnCount - 1)
-            }
+            activateOnRelease: true
+            onClicked: optionsTab.openOptions()
         }
     }
-    Flickable {
-        id: filterBar
-        objectName: "layoutFilterBar"
-        Layout.topMargin: visible ? (root.smallRows ? 4 : 12) * root.sizeScale : 0
-        visible: root.filters.length > 0
+    RowLayout {
+        objectName: "layoutTabsRow"
+        visible: root.showTabs
         Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.preferredHeight: visible ? 60 * root.sizeScale + (contentWidth > width ? 12 : 0) : 0
-        contentWidth: filterButtons.implicitWidth
-        contentHeight: 60 * root.sizeScale
-        clip: true
-        flickableDirection: Flickable.HorizontalFlick
-        ScrollBar.horizontal: ListScrollBar { orientation: Qt.Horizontal; height: 10; width: parent.width; policy: filterBar.contentWidth > filterBar.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
-        Row {
-            id: filterButtons
-            spacing: 6
-            Repeater {
-                model: root.filters
-                CabPageTab {
-                    required property string modelData
-                    required property int index
-                    objectName: "layoutFilter" + modelData
-                    width: 120 * root.sizeScale; height: 60 * root.sizeScale; text: modelData
-                    labelPixelSize: 22 * root.sizeScale
-                    checked: root.stateFilter === (index === 0 ? -2 : index === 1 ? 1 : 0)
-                    onClicked: root.stateFilter = index === 0 ? -2 : index === 1 ? 1 : 0
+        spacing: 6
+        Flickable {
+            id: filterBar
+            objectName: "layoutFilterBar"
+            enabled: !optionsTab.optionsOpen
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredHeight: visible ? 60 * root.sizeScale + (contentWidth > width ? 12 : 0) : 0
+            contentWidth: filterButtons.implicitWidth
+            contentHeight: 60 * root.sizeScale
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            ScrollBar.horizontal: ListScrollBar { orientation: Qt.Horizontal; height: 10; width: parent.width; policy: filterBar.contentWidth > filterBar.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+            Row {
+                id: filterButtons
+                spacing: 6
+                Repeater {
+                    model: root.filters
+                    CabPageTab {
+                        required property string modelData
+                        required property int index
+                        objectName: "layoutFilter" + modelData
+                        width: 120 * root.sizeScale; height: 60 * root.sizeScale; text: modelData
+                        labelPixelSize: 22 * root.sizeScale
+                        checked: root.stateFilter === (index === 0 ? -2 : index === 1 ? 1 : 0)
+                        onClicked: root.stateFilter = index === 0 ? -2 : index === 1 ? 1 : 0
+                    }
                 }
             }
+        }
+        LayoutOptionsTab {
+            id: optionsTab
+            roster: list
+            showTabs: root.showTabs
+            onShowTabsToggled: checked => root.showTabs = checked
+            showUnnamedVisible: root.supportsUnnamed
+            showUnnamed: root.showUnnamed
+            maximumColumns: root.maximumColumns
+            selectedColumns: root.columnCount
+            smallRows: root.smallRows
+            sizeScale: root.sizeScale
+            Layout.preferredWidth: 120 * root.sizeScale
+            Layout.minimumWidth: 90
+            Layout.preferredHeight: 60 * root.sizeScale
+            Layout.alignment: Qt.AlignTop
+            onShowUnnamedToggled: checked => root.showUnnamed = checked
+            onColumnsSelected: count => root.controller.tileView.setPreferredColumns(count)
         }
     }
     GridView {
         id: list
         objectName: "layoutTileGrid"
+        enabled: !optionsTab.optionsOpen
+        opacity: optionsTab.optionsOpen ? 0.45 : 1
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

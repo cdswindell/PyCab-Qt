@@ -71,7 +71,13 @@ one scope-state notification bridge. They do not instantiate a StateWatcher for
 every switch, route, or accessory. `-launch-id` selects the Launch Pad engine
 address (39 by default); `-track-id` optionally supplies its track-power accessory.
 
-The roster has a runtime Columns selector beside Show Unnamed. It starts with
+The pinned **Options** tab opens **Show Unnamed** and **Columns** above the roster.
+Changes preview immediately while roster actions are disabled and dimmed. All Stop
+remains usable. **Show filter tabs** hides or restores the filter strip. When hidden,
+**Options** moves beside the **Road #** sort button so settings stay accessible.
+Use `-hide-tabs` or `-show-tabs` to set the initial state, or select **Show filter
+tabs** in **make_pycab → Options**. A buttons file can use
+`QtControlsGui(show_tabs=False)`. Close Options to return to the roster. Columns starts with
 one column and larger road names, and remembers the selected count locally
 across restarts and all five roster panels. This preference is shared across
 layout panes; it does not resize Motors, accessory operating controls, or Admin.

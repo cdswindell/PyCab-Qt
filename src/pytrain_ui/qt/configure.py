@@ -204,6 +204,7 @@ class ConfigurationDialog(QDialog):
         self.add_choice(
             interface, "row_height", "Roster row height", [("Small", "small"), ("Large", "large")], defaults.row_height
         )
+        self.add_check(interface, "show_tabs", "Show filter tabs", defaults.show_tabs)
         self.display_size_note = note_label()
         desktop_window_only = sys.platform == "darwin" or sys.platform.startswith("win")
         display_options = QWidget()
@@ -630,7 +631,7 @@ class ConfigurationDialog(QDialog):
         self.serial_baudrate_label.setEnabled(serial_enabled)
         controls = self.fields["mode"].currentData() == "controls"
         self.custom_buttons_note.setVisible(not controls)
-        for key in ("panels", "columns", "launch_id", "track_id"):
+        for key in ("panels", "columns", "launch_id", "track_id", "show_tabs"):
             self.options_form.setRowVisible(self.fields[key], controls)
             self.fields[key].setEnabled(controls)
         for key in ("initial_scope", "startup_mode", "tmcc_id"):

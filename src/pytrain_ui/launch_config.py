@@ -55,6 +55,7 @@ class LaunchConfig:
     launch_id: int = 39
     track_id: int | None = None
     row_height: str = "small"
+    show_tabs: bool = True
     profile: str = ""
     buttons: bool = False
     interpreter: str = field(default_factory=lambda: sys.executable)
@@ -208,6 +209,7 @@ class LaunchConfig:
         if self.mode == "deck":
             args.append("-deck")
         if self.mode == "controls":
+            args.append("-show-tabs" if self.show_tabs else "-hide-tabs")
             args.extend(
                 [
                     "-layout",
@@ -240,6 +242,7 @@ class LaunchConfig:
             options.update(
                 screen_components=self.panels,
                 row_height=self.row_height,
+                show_tabs=self.show_tabs,
                 first_screen=self.first_screen or None,
                 columns=self.columns,
                 launch_tmcc_id=self.launch_id,

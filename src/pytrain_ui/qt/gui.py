@@ -98,6 +98,7 @@ class QtCabGui(CabSelectionMonitor):
                     track_id=self._layout_track_id,
                     layout_scale_by=self._layout_scale_by,
                     layout_columns=self._layout_columns,
+                    layout_show_tabs=self._layout_show_tabs,
                 )
             if self._row_height is not None:
                 launch_options["row_height"] = self._row_height
