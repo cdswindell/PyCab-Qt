@@ -24,6 +24,130 @@ def factory(argv):
             window = native_window(app, 'deck')
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
+            from PySide6.QtQml import QJSValue
+            from tests.ui.native_deck_support import wait_for_native_layout as observe_help_layout
+            from tests.ui.native_deck_support import wait_for_native_target as ready_help_target
+            help_graph = []
+
+            def plain_help(value):
+                return value.toVariant() if isinstance(value, QJSValue) else value
+
+            def current_help_items(after_revision=None, names=()):
+                current = window.findChild(QObject, "deckControlsHelp")
+                if (current is None or current.property("controller") is not deck or
+                        not deck.controlsVisible or not current.property("opened") or
+                        plain_help(current.property("sections")) != deck.controlsGuide):
+                    return None
+                scope = next((child for child in current.findChildren(QObject)
+                    if child.metaObject().className().startswith("PanePopupScope")), None)
+                revision = current.property("scrollResetRevision")
+                if (scope is None or not scope.property("geometryActive") or
+                        (after_revision is not None and revision <= after_revision) or
+                        current.property("scrollResetPending") or
+                        current.property("appliedScrollResetRevision") != revision):
+                    return None
+                stops = [next((item for item in origin.workspace.findChildren(QObject, "allStopButton")
+                               if item.isVisible()), None) for origin in (deck.left, deck.right)]
+                items = [current.property("contentItem"), *stops]
+                items.extend(visual_named(current.property("contentItem"), name) for name in names)
+                if any(item is None for item in items):
+                    return None
+                help_graph[:] = [current, scope, *items]
+                return items
+
+            def observe_help(after_revision=None, names=()):
+                items = observe_help_layout(window, lambda: current_help_items(after_revision, names))
+                assert tuple(current_help_items(after_revision, names) or ()) == items, (
+                    "The painted Help must still own its current model and completed reset")
+                return items
+
+            def help_action(issue):
+                current = window.findChild(QObject, "deckControlsHelp")
+                assert current is not None
+                before_revision = current.property("scrollResetRevision")
+                issue()
+                return observe_help(before_revision)
+
+            def close_help():
+                current = window.findChild(QObject, "deckControlsHelp")
+                assert current is not None
+                scope = next((child for child in current.findChildren(QObject)
+                    if child.metaObject().className().startswith("PanePopupScope")), None)
+                assert scope is not None
+                deck.closeControls()
+                wait_until(lambda: not deck.controlsVisible and not current.property("visible")
+                           and not scope.property("engaged"),
+                           "The owned Help must finish closing before the next opening")
+                assert window.findChild(QObject, "deckControlsHelp") is current, (
+                    "A replaced Help cannot acknowledge the prior owner's close")
+
+            def finish_help_drag(gesture):
+                current = window.findChild(QObject, "deckControlsScroll")
+                assert current is not None
+                changed, issued = [], [False]
+                def moved():
+                    if issued[0]:
+                        changed.append(True)
+                current.contentYChanged.connect(moved)
+                try:
+                    issued[0] = True
+                    gesture()
+                    wait_until(lambda: bool(changed) and not any(current.property(name)
+                               for name in ("dragging", "moving", "flicking")),
+                               "The original Help drag must move and finish its motion")
+                    observe_help()
+                    assert window.findChild(QObject, "deckControlsScroll") is current
+                except BaseException as primary:
+                    try:
+                        assert current.contentYChanged.disconnect(moved) is not False
+                    except BaseException as cleanup:
+                        primary.add_note("Help drag cleanup failed: " + type(cleanup).__name__)
+                    raise
+                else:
+                    assert current.contentYChanged.disconnect(moved) is not False
+
+            def current_keypad_items():
+                if pane.input_state.get("scope") != "ENGINE" or not pane.input_state.get("catalog"):
+                    return None
+                owner = pane.evaluate("window.controllerRoster")
+                if owner is None or owner.property("catalog") is not pane.controllers["engineCatalogController"]:
+                    return None
+                popup = owner.findChild(QObject, "engineTmccKeypad")
+                if popup is None or not popup.property("opened"):
+                    return None
+                scope = next((child for child in popup.findChildren(QObject)
+                    if child.metaObject().className().startswith("PanePopupScope")), None)
+                if scope is None or not scope.property("geometryActive"):
+                    return None
+                content = popup.property("contentItem")
+                help_graph[:] = [owner, popup, scope, content]
+                return [pane.workspace, content] if content is not None else None
+
+            def current_admin_entry():
+                origin = deck.right
+                if (not origin.workspace.property("manageVisible") or
+                        not origin.input_state.get("manageScroll")):
+                    return None
+                panel = origin.workspace.findChild(QObject, "managePyTrainPanel")
+                entry = origin.workspace.findChild(QObject, "managePyTrainControlsGuide")
+                if panel is None or panel.property("admin") is not origin.controllers["managePyTrainController"]:
+                    return None
+                help_graph[:] = [origin.workspace, panel, entry]
+                return entry
+
+            def current_switch_items(origin):
+                if origin.workspace.property("activeScope") != "SWITCH" or origin.input_state.get("scope") != "SWITCH":
+                    return None
+                owner = origin.evaluate("window.controllerRoster")
+                if owner is None or owner.property("controller") is not origin.controllers["switchOpsController"]:
+                    return None
+                rows = plain_help(owner.property("rosterRows"))
+                row = origin.input_state.get("row")
+                if not row or not isinstance(rows, list) or row not in rows:
+                    return None
+                help_graph[:] = [origin.workspace, owner]
+                return [origin.workspace, owner]
+
             deck.focusPane("left")
             pane = deck.left
             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = true')
@@ -37,7 +161,7 @@ def factory(argv):
                 assert deck.right.input_state.get("catalog"), "The other pane must retain its roster"
                 command.assert_not_called()
             pane.evaluate('window.engineCatalogVisible = true')
-            deck.showControls()
+            help_action(deck.showControls)
             assert deck.controlsContext == "Rosters"
             assert deck.controlsText.index("Rosters") < deck.controlsText.index("Sticks and triggers")
             assert "Y: Select highlighted entry" in deck.controlsText
@@ -52,21 +176,21 @@ def factory(argv):
             deck._router.handle(DeckAction("volume_up", "focused", 1, "pressed", 16))
             assert not deck.controlsVisible
             pane.evaluate('engineCatalog.openTmccKeypad()')
-            QTest.qWait(30)
+            observe_help_layout(window, current_keypad_items)
             keypad = pane.workspace.findChild(QObject, "engineTmccKeypad")
             assert keypad.property("visible")
             deck._router.handle(DeckAction("volume_up", "focused", 1, "pressed", 16))
             assert not keypad.property("visible"), "Configured Close must dismiss the real keypad"
             pane.evaluate('window.engineCatalogVisible = false')
-            deck.showControls()
+            help_action(deck.showControls)
             assert deck.controlsContext == "Engine / Train"
-            QTest.qWait(30)
+            observe_help()
             assert scroll.property("contentY") == 0, "Each opening must start at the relevant section"
-            deck.closeControls()
+            close_help()
             # The two-column guide uses the whole window below both original halt keys.
             deck.focusPane("right")
             deck.right.evaluate('window.engineCatalogVisible = false')
-            deck.showControls()
+            help_action(deck.showControls)
             guide = window.findChild(QObject, "deckControlsHelp")
             from tests.ui.native_deck_support import wait_for_native_layout
             from tests.ui.paint_receipts import PaintReceipts
@@ -100,9 +224,6 @@ def factory(argv):
             right_column = visual_named(guide.property("contentItem"), "deckControlsColumn1")
             hint = window.findChild(QObject, "deckControlsScrollHint")
             close = window.findChild(QObject, "deckControlsClose")
-            import os
-            if os.environ.get("PYTRAIN_GUIDE_SCREENSHOT"):
-                window.grabWindow().save(os.environ["PYTRAIN_GUIDE_SCREENSHOT"])
             assert guide.property("width") >= window.width() - 24
             assert guide.property("sectionId") == "engine"
             tabs = window.findChild(QObject, "deckControlsTabs")
@@ -133,6 +254,10 @@ def factory(argv):
             assert hint.property("text") == "↓ More Below"
             maximum = scroll.property("contentHeight") - scroll.height()
             assert maximum > 100
+            # Capturing can render/polish: keep the original geometry assertions before it.
+            import os
+            if os.environ.get("PYTRAIN_GUIDE_SCREENSHOT"):
+                window.grabWindow().save(os.environ["PYTRAIN_GUIDE_SCREENSHOT"])
             scroll.setProperty("contentY", maximum / 2)
             assert hint.property("text") == "↓ More Below"
             scroll.setProperty("contentY", maximum / 3)
@@ -157,8 +282,7 @@ def factory(argv):
                     previous_ticks = scroll_ticks.count()
                     deck._router.handle(DeckAction("throttle", side, -1, "changed"))
                     assert guide.property("stickScroll") == -1 and scroll_timer.property("running"), side
-                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2
-                               and scroll.property("contentY") > before + 10)
+                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2)
                     assert scroll.property("contentY") > before + 10, side
                     deck._router.handle(DeckAction("throttle", side, 0, "changed"))
                     assert guide.property("stickScroll") == 0 and not scroll_timer.property("running")
@@ -169,8 +293,7 @@ def factory(argv):
                     assert abs(scroll.property("contentY") - before) <= .5, "Center must stop scrolling"
                     deck._router.handle(DeckAction("throttle", side, 1, "changed"))
                     assert guide.property("stickScroll") == 1 and scroll_timer.property("running"), side
-                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2
-                               and scroll.property("contentY") < before - 10)
+                    wait_until(lambda: scroll_ticks.count() >= previous_ticks + 2)
                     assert scroll.property("contentY") < before - 10, side
                     deck._router.handle(DeckAction("throttle", side, 0, "changed"))
                     assert guide.property("stickScroll") == 0 and not scroll_timer.property("running")
@@ -204,20 +327,22 @@ def factory(argv):
             end = scroll.mapToScene(QPointF(scroll.width() * .25, scroll.height() * .2)).toPoint()
             with (patch.object(deck.left, "on_engine_command") as left_command,
                   patch.object(deck.right, "on_engine_command") as right_command):
-                QTest.touchEvent(window, touch).press(0, start, window).commit()
-                for step in range(1, 9):
-                    point = start + (end - start) * (step / 8)
-                    QTest.touchEvent(window, touch).move(0, point, window).commit()
-                    QTest.qWait(12)
-                QTest.touchEvent(window, touch).release(0, end, window).commit()
-                wait_until(lambda: scroll.property("contentY") > 30)
+                def original_help_drag():
+                    QTest.touchEvent(window, touch).press(0, start, window).commit()
+                    for step in range(1, 9):
+                        point = start + (end - start) * (step / 8)
+                        QTest.touchEvent(window, touch).move(0, point, window).commit()
+                        QTest.qWait(12)
+                    QTest.touchEvent(window, touch).release(0, end, window).commit()
+                finish_help_drag(original_help_drag)
+                assert scroll.property("contentY") > 30
                 left_command.assert_not_called()
                 right_command.assert_not_called()
             assert deck.focusedPane == "right", "Reading a global guide must preserve focus"
             scroll.cancelFlick()
-            category = visual_named(guide.property("contentItem"), "deckControlsCategory-rosters")
-            QTest.mouseClick(window, Qt.LeftButton, pos=category.mapToScene(category.boundingRect().center()).toPoint())
-            QTest.qWait(30)
+            category, category_point = ready_help_target(window, lambda: visual_named(
+                guide.property("contentItem"), "deckControlsCategory-rosters") if current_help_items() else None)
+            help_action(lambda: QTest.mouseClick(window, Qt.LeftButton, pos=category_point))
             assert guide.property("sectionId") == "rosters" and scroll.property("contentY") == 0
             assert deck.focusedPane == "right"
             with patch.object(deck.left.cab, "halt") as left_halt, patch.object(deck.right.cab, "halt") as right_halt:
@@ -229,7 +354,7 @@ def factory(argv):
                 right_halt.assert_called_once()
             window.setWidth(960)
             window.setHeight(640)
-            QTest.qWait(90)
+            observe_help(names=("deckControlsBody", "deckControlsTabs", "deckControlsTabList", "deckControlsClose"))
             footer_bottom = close.mapToScene(QPointF(0, close.height())).y()
             assert footer_bottom <= window.height() - 8
             assert guide.property("width") <= window.width()
@@ -240,8 +365,10 @@ def factory(argv):
             assert tab_list.property("contentX") > 0
             window.setWidth(1280)
             window.setHeight(800)
-            QTest.qWait(60)
-            QTest.mouseClick(window, Qt.LeftButton, pos=close.mapToScene(close.boundingRect().center()).toPoint())
+            observe_help(names=("deckControlsBody", "deckControlsTabs", "deckControlsClose"))
+            current_close, close_point = ready_help_target(window, lambda: close if current_help_items() else None)
+            assert current_close is close
+            QTest.mouseClick(window, Qt.LeftButton, pos=close_point)
             assert not deck.controlsVisible
             # Opening from either pane must choose that roster's scope rather than a stale tab.
             for side in ("left", "right"):
@@ -251,13 +378,12 @@ def factory(argv):
                                         ("ROUTE", "routes"), ("ACCESSORY", "accessories")):
                     current.evaluate('window.changeScope("' + scope + '", false); window.engineCatalogVisible = true;'
                                      'window.accessoryOperatingVisible = false')
-                    deck._router.handle(DeckAction("show_controls", "global", 1, "pressed"))
-                    QTest.qWait(45)
+                    help_action(lambda: deck._router.handle(DeckAction("show_controls", "global", 1, "pressed")))
                     assert deck.controlsCategory == category, (side,scope,deck.controlsContext)
                     assert guide.property("sectionId") == category, (side,scope,guide.property("sectionId"))
-                    deck.closeControls()
+                    close_help()
                 current.evaluate('window.changeScope("SWITCH",false);window.controllerNavigate(0,-1)')
-                QTest.qWait(30)
+                observe_help_layout(window, lambda: current_switch_items(current))
                 address = current.input_state["row"]["tmccId"]
                 with patch.object(current.controllers["switchOpsController"], "operateSwitch") as operate:
                     deck._router.handle(DeckAction("dpad_left", side, 1, "pressed"))
@@ -269,8 +395,9 @@ def factory(argv):
             deck.right.evaluate('window.changeScope("ENGINE",false);window.engineCatalogVisible = false')
             # Admin supplies a discoverable touch entry and is retained after closing help.
             deck.right.evaluate('window.manageVisible = true')
-            QTest.qWait(60)
-            entry = deck.right.workspace.findChild(QObject, "managePyTrainControlsGuide")
+            observe_help_layout(window, lambda: [deck.right.workspace, current_admin_entry()]
+                                if current_admin_entry() is not None else None)
+            entry = current_admin_entry()
             assert entry is not None and entry.isVisible()
             ancestor = entry.parentItem()
             while ancestor is not None:
@@ -281,11 +408,12 @@ def factory(argv):
                     ancestor.setProperty("contentY", max(0, min(limit, position)))
                     break
                 ancestor = ancestor.parentItem()
-            QTest.mouseClick(window, Qt.LeftButton, pos=entry.mapToScene(entry.boundingRect().center()).toPoint())
-            QTest.qWait(60)
+            current_entry, entry_point = ready_help_target(window, current_admin_entry)
+            assert current_entry is entry
+            help_action(lambda: QTest.mouseClick(window, Qt.LeftButton, pos=entry_point))
             assert deck.controlsVisible and guide.property("sectionId") == "dialogs"
             assert deck.controlsContext == "Manage PyTrain"
-            deck.closeControls()
+            close_help()
             assert deck.right.workspace.property("manageVisible")
             deck.right.evaluate('window.manageVisible=false')
             # Physical stick presses select a pane, then open its context guide on a second press.
@@ -298,12 +426,11 @@ def factory(argv):
                 assert deck.focusedPane==side and not deck.controlsVisible
                 deck.focusPane(side)
                 assert not deck.controlsVisible, "Passive touch focus must remain idempotent"
-                deck._router.handle(action)
-                QTest.qWait(45)
+                help_action(lambda: deck._router.handle(action))
                 assert deck.controlsVisible and guide.property("sectionId")==category
                 deck._router.handle(action)
                 assert deck.controlsVisible, "An already-open guide stays open"
-                deck.closeControls()
+                close_help()
 
         except BaseException:
             traceback.print_exc()
