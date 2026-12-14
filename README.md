@@ -56,7 +56,7 @@ to prepare your Pi, install the software, and set it up for your railroad.
 | [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | How to set up PyControls to monitor and operate your layout, choose control panels, adjust text size, and use motors, operating accessories, and Launch Pad. |
 | [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | How to use PyLCS to find and configure your Lionel LCS modules, choose modes and addresses, and review assignments. |
 | [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | How to use PyRoutes to build, edit, and align routes on your layout. |
-| [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | How to set up PyCab or PyControls to launch automatically when you power up your Raspberry Pi. |
+| [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | How to configure PyCab or PyControls to launch automatically when you turn on your Raspberry Pi. |
 
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
 use demonstration names and addresses. The [older user documents](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/deprecated/README.md)
