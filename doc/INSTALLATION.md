@@ -70,17 +70,11 @@ You need:
   the additional serial connection when your layout uses it.
 - The account name and password you chose while installing Raspberry Pi OS.
 
-Choose **Raspberry Pi OS Trixie (64-bit) with Desktop** in Raspberry Pi Imager,
-the tool that installs the operating system on the Pi's memory card. The Lite
-edition supplies written commands without the windows-and-menus desktop used
-by these programs. Current PySide6 6.12.1 ARM64
-wheels require glibc 2.39 or newer; Trixie provides glibc 2.41 and Python 3.13.
-An older OS or a 32-bit installation can therefore need a different solution;
-do not assume the commands below apply unchanged.
-[Raspberry Pi OS editions](https://www.raspberrypi.com/documentation/computers/os.html),
-[PySide6 package requirements](https://pypi.org/project/PySide6/6.12.1/),
-[Trixie Python](https://packages.debian.org/trixie/python3-venv),
-and [Trixie system library](https://packages.debian.org/trixie/libc6).
+Installing and configuring the Pi's operating system is outside the scope of
+this guide. Follow [Raspberry Pi's official OS installation instructions](https://www.raspberrypi.com/documentation/computers/getting-started.html),
+choosing **Raspberry Pi OS Trixie (64-bit) with Desktop**. Continue with this
+guide once your Pi starts successfully and its touchscreen and network
+connection are working.
 
 ## Terminal and SSH
 
