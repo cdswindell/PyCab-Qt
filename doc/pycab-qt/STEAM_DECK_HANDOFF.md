@@ -723,7 +723,7 @@ matched that diagnosis. No command-targeting change was needed.
 
 A separate requested investigation used five real-ramp/TCP/dispatcher Qt runs
 with small/250-engine rosters, plus two-ramp/triple-echo/delayed-ACK stress.
-[THROTTLE_FEEDBACK_REVIEW.md](THROTTLE_FEEDBACK_REVIEW.md) records the method,
+THROTTLE_FEEDBACK_REVIEW.md (retired historical file) records the method,
 metrics, remaining roster-refresh cost, and physical-device limits. The final runs
 used a continuously running Qt event loop. Normal feedback produced a maximum
 GUI gap of 37.5 ms with 250 engines; the heavier run reached 36.4 ms. Neither configuration nor action models rebuilt on speed

@@ -39,7 +39,7 @@ The original comparison against local `master` identifies 41 changed `src/pytrai
 
 ## 2. Non-GPIO core packaging
 
-[The existing package manifest](../../pyproject.toml) and [Deck build script](../../scripts/build_deck.py) already build `pytrain-ogr` and `pytrain-ogr-deck` from the same source and version. The Deck override currently excludes only `rpi-lgpio` and `spidev`.
+[The existing package manifest](../../pyproject.toml) and Deck build script (retired historical file) already build `pytrain-ogr` and `pytrain-ogr-deck` from the same source and version. The Deck override currently excludes only `rpi-lgpio` and `spidev`.
 
 It still installs `gpiozero`, `colorzero`, `RPLCD`, `luma.oled`, `smbus2`, and GuiZero. The current variant therefore avoids native Pi GPIO drivers; it is not a truly GPIO-dependency-free core.
 

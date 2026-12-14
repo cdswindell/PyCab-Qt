@@ -1,34 +1,36 @@
 # PyCab Qt User Manual
 
+> **Archived user documentation.** Superseded by the [current guide set](../../../README.md). This copy preserves historical instructions.
+
 PyCab is the touchscreen cab for operating a Lionel layout through PyTrain. This guide covers the Engine, Train, Switch, Accessory, and Route views and their shared tools on Raspberry Pi and Steam Deck. Updated December 11, 2026.
 
 For installation and Pi automatic startup, see the [installation and launcher guide](../INSTALLATION.md). The [PyControls guide](../qt-layout-controller.md) covers the separate layout interface.
 
-The screenshots render the current Qt interface with sample records and no train-command delivery. Pi images use the **720 × 1280** portrait layout. Deck images show the complete **1280 × 800** landscape window with two independent panes. These are software captures, so fonts and touch behavior can differ from the physical displays. See the [screenshot reference](SCREENSHOTS.md) for capture scope and validation limits.
+The screenshots render the current Qt interface with sample records and no train-command delivery. Pi images use the **720 × 1280** portrait layout. Deck images show the complete **1280 × 800** landscape window with two independent panes. These are software captures, so fonts and touch behavior can differ from the physical displays. See the [screenshot reference](../../pycab-qt/SCREENSHOTS.md) for capture scope and validation limits.
 
-<img src="screens/engine-controls-pi.png" width="300" alt="Diesel Engine Controls and throttle in the Raspberry Pi portrait layout">
+<img src="../../pycab-qt/screens/engine-controls-pi.png" width="300" alt="Diesel Engine Controls and throttle in the Raspberry Pi portrait layout">
 
-<img src="screens/deck-overview.png" width="900" alt="Steam Deck landscape window with independent engine and accessory panes">
+<img src="../../pycab-qt/screens/deck-overview.png" width="900" alt="Steam Deck landscape window with independent engine and accessory panes">
 
 ## Table of Contents
 
-1. [Start PyCab](#start-pycab)
-2. [Navigate the Cab](#navigate-the-cab)
-3. [Engine Roster and Keypads](#engine-roster-and-keypads)
-4. [Engine Controls](#engine-controls)
-5. [Button Decorators](#button-decorators)
-6. [Throttle and Secondary Slider](#throttle-and-secondary-slider)
-7. [Speed and Volume](#speed-and-volume)
-8. [State Tiles and Engine Information](#state-tiles-and-engine-information)
-9. [Sound, Dialogs, and Lights](#sound-dialogs-and-lights)
-10. [Train Operations](#train-operations)
-11. [Accessory Operations](#accessory-operations)
-12. [Switch Operations](#switch-operations)
-13. [Route Operations and Route Builder](#route-operations-and-route-builder)
-14. [Manage PyTrain](#manage-pytrain)
-15. [LCS Device Manager](#lcs-device-manager)
-16. [Steam Deck](#steam-deck)
-17. [For Developers](#for-developers)
+1. [Start PyCab](README.md#start-pycab)
+2. [Navigate the Cab](README.md#navigate-the-cab)
+3. [Engine Roster and Keypads](README.md#engine-roster-and-keypads)
+4. [Engine Controls](README.md#engine-controls)
+5. [Button Decorators](README.md#button-decorators)
+6. [Throttle and Secondary Slider](README.md#throttle-and-secondary-slider)
+7. [Speed and Volume](README.md#speed-and-volume)
+8. [State Tiles and Engine Information](README.md#state-tiles-and-engine-information)
+9. [Sound, Dialogs, and Lights](README.md#sound-dialogs-and-lights)
+10. [Train Operations](README.md#train-operations)
+11. [Accessory Operations](README.md#accessory-operations)
+12. [Switch Operations](README.md#switch-operations)
+13. [Route Operations and Route Builder](README.md#route-operations-and-route-builder)
+14. [Manage PyTrain](README.md#manage-pytrain)
+15. [LCS Device Manager](README.md#lcs-device-manager)
+16. [Steam Deck](README.md#steam-deck)
+17. [For Developers](README.md#for-developers)
 
 ## Start PyCab
 
@@ -107,7 +109,7 @@ On Deck, editors and popups stay within the pane that opened them and below its 
 - On a Mac, the device preview controls stay visible on every scope page and apply the selected size across rosters, operating panels, and management. A displayed percentage below 100% means the preview is scaled to fit.
 - Every roster uses a stacked identity badge: category, prominent TMCC ID, and the available road number below with **#** and its leading zeros. Road numbers have up to four digits. Roster titles use regular weight and can contain up to 32 characters. Roster widths and headers align with operating panels so All Stop stays in place when switching scopes. Operating-page titles omit numeric leading zeros and keep the road number with the last name word whenever the pair fits.
 
-<img src="screens/navigation.png" width="300" alt="Title menu with Roster, Manage PyTrain, Route Builder, and LCS Device Manager">
+<img src="../../pycab-qt/screens/navigation.png" width="300" alt="Title menu with Roster, Manage PyTrain, Route Builder, and LCS Device Manager">
 
 ## Engine Roster and Keypads
 
@@ -125,11 +127,11 @@ On the Pi, tap the search field to open the on-screen keyboard. Use the backspac
 
 Engine and Train address keypads also offer **Start Up** and **Shut Down** below the numeric keys, using the same power icons, bevel captions, and hold behavior as the cab. Enter an address first. Start Up opens Controls for that target; Shut Down operates that target and returns Controls to the engine or train selected when the keypad opened. Holding uses the supported alternate startup/shutdown action.
 
-<img src="screens/engine-roster.png" width="280" alt="Engine roster with search, sorting, type filters, and stacked address badges"> <img src="screens/engine-keypad.png" width="280" alt="Engine TMCC ID keypad with Start Up, Shut Down, Close, and Set">
+<img src="../../pycab-qt/screens/engine-roster.png" width="280" alt="Engine roster with search, sorting, type filters, and stacked address badges"> <img src="../../pycab-qt/screens/engine-keypad.png" width="280" alt="Engine TMCC ID keypad with Start Up, Shut Down, Close, and Set">
 
-<img src="screens/roster-touch-keyboard.png" width="420" alt="On-screen search keyboard">
+<img src="../../pycab-qt/screens/roster-touch-keyboard.png" width="420" alt="On-screen search keyboard">
 
-<img src="screens/deck-popup.png" width="900" alt="Deck Engine TMCC ID keypad confined to the right pane, with both original All Stop keys visible">
+<img src="../../pycab-qt/screens/deck-popup.png" width="900" alt="Deck Engine TMCC ID keypad confined to the right pane, with both original All Stop keys visible">
 
 ## Engine Controls
 
@@ -139,15 +141,15 @@ For absolute-speed throttles, **−** is disabled at zero and **+** at the maxim
 
 CAB-1 engine, TMCC accessory, and operating-accessory relative controls share the same step-key gesture. A short **− / +** press sends −1 / +1. Short same-direction taps within 750 ms build the magnitude used by the next hold; after 150 ms, a hold selects that magnitude, up to five. Keep holding to repeat it. Finger movement inside the key preserves the hold; leaving the key cancels it. A short trough tap sends the relative value at that position. Press and keep holding, or drag and keep holding, to repeat the chosen value. Release or cancellation centers the thumb immediately and stops repetition, with no zero relative-speed command. This applies on Pi, Mac, and Deck. On Deck, an active finger gesture keeps control of the relative value while an idle joystick is polled.
 
-The **Controls** tab changes with engine and control type. Corner marks show what happens on a hold. See [Button Decorators](#button-decorators).
+The **Controls** tab changes with engine and control type. Corner marks show what happens on a hold. See [Button Decorators](README.md#button-decorators).
 
 Swipe the locomotive image to cycle through active engine tiles. Tap a tile to select its engine or tap its **×** to remove the tile. Double-tap the locomotive image to open **Engine Information**. On a Mac, use a double-click. A reported shutdown removes that engine's Active tile on every platform, while leaving the selected cab open. A later startup can restore its eligibility. Active engine lists contain engines only.
 
 In Train scope, **Active Cars** shows the selected train's operating cars first, then purple tiles for other active trains. For example, select Train 20, then Train 53: the list shows Train 53's cars followed by Train 20. Tap Train 20 to show its cars followed by Train 53. The current train has no separate tile in its own list. This applies on Pi, Mac, and Deck. Deck Active engine/train/car selections and dismissals give a single haptic click when feedback is supported and enabled; scrolling does not.
 
-<img src="screens/train-active.png" width="330" alt="Pi Train 20 with its operating car followed by the purple Train 53 tile">
+<img src="../../pycab-qt/screens/train-active.png" width="330" alt="Pi Train 20 with its operating car followed by the purple Train 53 tile">
 
-<img src="screens/deck-train-active.png" width="900" alt="Deck Train 20 Active Cars with its operating car followed by Train 53, while the Engine pane excludes trains">
+<img src="../../pycab-qt/screens/deck-train-active.png" width="900" alt="Deck Train 20 Active Cars with its operating car followed by Train 53, while the Engine pane excludes trains">
 
 | Type | Distinctive controls |
 | --- | --- |
@@ -159,25 +161,25 @@ In Train scope, **Active Cars** shows the selected train's operating cars first,
 | Transformer | **Full On**, **Shut Down**, direction toggle, and track power controlled through speed steps. Its second tab is **Speed**. |
 | Accessory engine type | A four-column Lionel-style numeric/function keypad and a narrow Cab-1 relative throttle. **Front** and **Rear** operate the corresponding couplers, and **Shutdown** keeps its complete caption. The **Speed/Vol** tab is omitted. Numeric keys and Horn repeat every 100 ms while held. Startup/shutdown are single actions; Aux 1 repeats while held. |
 
-<img src="screens/steam.png" width="280" alt="Steam Controls tab"> <img src="screens/electric.png" width="280" alt="Electric Controls tab">
+<img src="../../pycab-qt/screens/steam.png" width="280" alt="Steam Controls tab"> <img src="../../pycab-qt/screens/electric.png" width="280" alt="Electric Controls tab">
 
-<img src="screens/acela.png" width="280" alt="Acela Controls tab"> <img src="screens/crane.png" width="280" alt="Crane Controls tab"> <img src="screens/transformer.png" width="280" alt="Transformer Controls tab">
+<img src="../../pycab-qt/screens/acela.png" width="280" alt="Acela Controls tab"> <img src="../../pycab-qt/screens/crane.png" width="280" alt="Crane Controls tab"> <img src="../../pycab-qt/screens/transformer.png" width="280" alt="Transformer Controls tab">
 
-<img src="screens/passenger.png" width="280" alt="Passenger car Controls tab"> <img src="screens/freight.png" width="280" alt="Freight car Controls tab">
+<img src="../../pycab-qt/screens/passenger.png" width="280" alt="Passenger car Controls tab"> <img src="../../pycab-qt/screens/freight.png" width="280" alt="Freight car Controls tab">
 
-<img src="screens/tmcc.png" width="225" alt="Tmcc"> <img src="screens/diesel-switcher.png" width="225" alt="Diesel Switcher"> <img src="screens/diesel-pullmor.png" width="225" alt="Diesel Pullmor">
+<img src="../../pycab-qt/screens/tmcc.png" width="225" alt="Tmcc"> <img src="../../pycab-qt/screens/diesel-switcher.png" width="225" alt="Diesel Switcher"> <img src="../../pycab-qt/screens/diesel-pullmor.png" width="225" alt="Diesel Pullmor">
 
-<img src="screens/steam-switcher.png" width="225" alt="Steam Switcher"> <img src="screens/steam-pullmor.png" width="225" alt="Steam Pullmor">
+<img src="../../pycab-qt/screens/steam-switcher.png" width="225" alt="Steam Switcher"> <img src="../../pycab-qt/screens/steam-pullmor.png" width="225" alt="Steam Pullmor">
 
-<img src="screens/accessory-engine.png" width="300" alt="Accessory engine type with Front, Rear, and Shutdown captions and a centered relative throttle">
+<img src="../../pycab-qt/screens/accessory-engine.png" width="300" alt="Accessory engine type with Front, Rear, and Shutdown captions and a centered relative throttle">
 
-<img src="screens/deck-relative-cab1.png" width="900" alt="Deck CAB-1 crane with a spring-centered relative throttle and step keys">
+<img src="../../pycab-qt/screens/deck-relative-cab1.png" width="900" alt="Deck CAB-1 crane with a spring-centered relative throttle and step keys">
 
-<img src="screens/deck-accessory-engine.png" width="900" alt="Deck accessory-engine keypad with full Front, Rear, and Shutdown captions">
+<img src="../../pycab-qt/screens/deck-accessory-engine.png" width="900" alt="Deck accessory-engine keypad with full Front, Rear, and Shutdown captions">
 
 ## Button Decorators
 
-<img src="screens/button-decorators.png" width="900" alt="Current Crew, Start Up, and Boost buttons showing panel, alternate-action, and repeat decorators">
+<img src="../../pycab-qt/screens/button-decorators.png" width="900" alt="Current Crew, Start Up, and Boost buttons showing panel, alternate-action, and repeat decorators">
 
 | Corner Mark | What Holding Does |
 | --- | --- |
@@ -193,9 +195,9 @@ The throttle handle is offset toward the left, with tick marks and speed numbers
 
 The narrower secondary trough has its scale on the left and its thumb overhangs that side. The labels change with the selector. Horn shows 0–15, Brake shows 0–7, and Momentum shows Low, steps 1–6, and High on Legacy. TMCC momentum has Low, Med, and High.
 
-<img src="screens/sliders-ramp-up.png" width="330" alt="Throttle ramping up from 42 to 120 with the Horn scale visible"> <img src="screens/sliders-ramp-down.png" width="330" alt="Throttle ramping down from 120 to 42 with the Horn scale visible">
+<img src="../../pycab-qt/screens/sliders-ramp-up.png" width="330" alt="Throttle ramping up from 42 to 120 with the Horn scale visible"> <img src="../../pycab-qt/screens/sliders-ramp-down.png" width="330" alt="Throttle ramping down from 120 to 42 with the Horn scale visible">
 
-<img src="screens/secondary-brake.png" width="330" alt="Secondary slider showing Brake steps from 0 to 7"> <img src="screens/secondary-momentum.png" width="330" alt="Secondary slider showing Low, intermediate steps, and High">
+<img src="../../pycab-qt/screens/secondary-brake.png" width="330" alt="Secondary slider showing Brake steps from 0 to 7"> <img src="../../pycab-qt/screens/secondary-momentum.png" width="330" alt="Secondary slider showing Low, intermediate steps, and High">
 
 ## Speed and Volume
 
@@ -205,11 +207,11 @@ Hold an enabled fuel, coal, or water gauge to refill. **Set Address** programs t
 
 The combined tab is labeled **Speed/Vol**. Equipment with a single-purpose **Speed** or **Volume** tab keeps that label.
 
-<img src="screens/speed-volume.png" width="300" alt="Speed/Vol tab with railroad speed presets, gauges, and sound controls">
+<img src="../../pycab-qt/screens/speed-volume.png" width="300" alt="Speed/Vol tab with railroad speed presets, gauges, and sound controls">
 
-<img src="screens/tmcc-speed-volume.png" width="225" alt="Tmcc Speed Volume"> <img src="screens/crane-speed-volume.png" width="225" alt="Crane Speed Volume"> <img src="screens/transformer-speed-volume.png" width="225" alt="Transformer Speed Volume">
+<img src="../../pycab-qt/screens/tmcc-speed-volume.png" width="225" alt="Tmcc Speed Volume"> <img src="../../pycab-qt/screens/crane-speed-volume.png" width="225" alt="Crane Speed Volume"> <img src="../../pycab-qt/screens/transformer-speed-volume.png" width="225" alt="Transformer Speed Volume">
 
-<img src="screens/passenger-speed-volume.png" width="225" alt="Passenger Speed Volume"> <img src="screens/freight-speed-volume.png" width="225" alt="Freight Speed Volume">
+<img src="../../pycab-qt/screens/passenger-speed-volume.png" width="225" alt="Passenger Speed Volume"> <img src="../../pycab-qt/screens/freight-speed-volume.png" width="225" alt="Freight Speed Volume">
 
 ## State Tiles and Engine Information
 
@@ -217,9 +219,9 @@ An open Engine/Train Info, Accessory Info, Switch editor, or Route Builder keeps
 
 Choose **Reload** to replace the local draft with the latest values, then review and edit again. **Keep Editing** dismisses the notice and preserves your text; it does not overwrite the other operator's changes or enable a stale save. If the record was deleted or replaced, the action becomes **Reopen** so you can start from the current record before saving. Ordinary speed, direction, smoke, and other operating feedback do not trigger a conflict. Route protection also compares the saved element list, its order, and each turnout's Out orientation.
 
-<img src="screens/edit-conflict-pi.png" width="300" alt="Pi Edit Switch retaining a local draft, with only the externally changed Road Name field red and Save disabled">
+<img src="../../pycab-qt/screens/edit-conflict-pi.png" width="300" alt="Pi Edit Switch retaining a local draft, with only the externally changed Road Name field red and Save disabled">
 
-<img src="screens/deck-edit-conflict.png" width="900" alt="Deck pane-local Edit Switch conflict while an engine remains available in the other pane">
+<img src="../../pycab-qt/screens/deck-edit-conflict.png" width="900" alt="Deck pane-local Edit Switch conflict while an engine remains available in the other pane">
 
 On Steam Deck, each pane remembers its own last Engine, Train, and visible scope across restarts. Selecting a different scope retains that pane's Engine and Train choices. These preferences use `cab/deck/left/` and `cab/deck/right/` in the existing Qt settings file: `~/.config/PyTrain/PyTrain.conf`, or `~/.var/app/io.github.cdswindell.PyCab/config/PyTrain/PyTrain.conf` inside Flatpak. The first launch after this change uses the previous shared engine as a fallback; subsequent choices are independent. A removed target opens its roster. Pi/Mac single-pane startup behavior is unchanged.
 
@@ -233,15 +235,15 @@ Tap an enabled state tile below the controls to edit its value. Dimmed tiles are
 | Speed Lim | Enter a number or move the slider, then tap **Set**. The panel shows the available range. **Clear** removes a set limit. |
 | Effort and RPM | Set a level with the slider or use **Default**. The defaults are 12 for effort and 0 for RPM. |
 
-<img src="screens/momentum.png" width="225" alt="Momentum"> <img src="screens/train-brake.png" width="225" alt="Train Brake"> <img src="screens/smoke.png" width="225" alt="Smoke">
+<img src="../../pycab-qt/screens/momentum.png" width="225" alt="Momentum"> <img src="../../pycab-qt/screens/train-brake.png" width="225" alt="Train Brake"> <img src="../../pycab-qt/screens/smoke.png" width="225" alt="Smoke">
 
-<img src="screens/speed-limit.png" width="225" alt="Speed Limit"> <img src="screens/effort.png" width="225" alt="Effort"> <img src="screens/rpm.png" width="225" alt="RPM">
+<img src="../../pycab-qt/screens/speed-limit.png" width="225" alt="Speed Limit"> <img src="../../pycab-qt/screens/effort.png" width="225" alt="Effort"> <img src="../../pycab-qt/screens/rpm.png" width="225" alt="RPM">
 
-<img src="screens/deck-momentum.png" width="900" alt="Deck Momentum editor with heading and footer outside its scrolling body">
+<img src="../../pycab-qt/screens/deck-momentum.png" width="900" alt="Deck Momentum editor with heading and footer outside its scrolling body">
 
-<img src="screens/deck-speed-limit.png" width="900" alt="Deck Speed Limit editor with its cab-style grip and footer inside the originating pane">
+<img src="../../pycab-qt/screens/deck-speed-limit.png" width="900" alt="Deck Speed Limit editor with its cab-style grip and footer inside the originating pane">
 
-<img src="screens/deck-train-brake.png" width="900" alt="Deck Train Brake draft slider using the shared cab-style grip">
+<img src="../../pycab-qt/screens/deck-train-brake.png" width="900" alt="Deck Train Brake draft slider using the shared cab-style grip">
 
 **Info** is an Engine/Train cab tab and shows roster fields, live status, and consist details. The other tabs remain available; the cab image keeps the same size, shape, and position across Controls, Speed/Vol, and Info. **Close**, beside Clear, returns to Controls, including when Info was opened from Speed/Vol. Double-tapping the image also opens information. Leaving a tab or choosing a title-menu destination with a pending draft prompts before discarding it.
 
@@ -249,23 +251,23 @@ Tap an enabled state tile below the controls to edit its value. Dimmed tiles are
 
 After Set Address, incoming identity and configuration fill unedited Add Engine fields. Complete discovery opens the cab automatically when no draft edits remain and no field editor is open. Deliberate edits stay in the draft, and late replies for other engines cannot change the panel.
 
-<img src="screens/engine-information-pi.png" width="280" alt="Engine Information and Real Time Status"> <img src="screens/create-engine.png" width="280" alt="Add Engine for an unused address">
+<img src="../../pycab-qt/screens/engine-information-pi.png" width="280" alt="Engine Information and Real Time Status"> <img src="../../pycab-qt/screens/create-engine.png" width="280" alt="Add Engine for an unused address">
 
-<img src="screens/deck-engine-info.png" width="900" alt="Deck Engine Info with full-width identity fields and the Controls page's tab and image alignment">
+<img src="../../pycab-qt/screens/deck-engine-info.png" width="900" alt="Deck Engine Info with full-width identity fields and the Controls page's tab and image alignment">
 
-<img src="screens/deck-train-info.png" width="900" alt="Deck Train Info with full-width fields in its fixed layout">
+<img src="../../pycab-qt/screens/deck-train-info.png" width="900" alt="Deck Train Info with full-width fields in its fixed layout">
 
-<img src="screens/engine-road-name-touch-keyboard.png" width="420" alt="Road Name editor with the on-screen keyboard">
+<img src="../../pycab-qt/screens/engine-road-name-touch-keyboard.png" width="420" alt="Road Name editor with the on-screen keyboard">
 
-<img src="screens/deck-road-name-keyboard.png" width="900" alt="Deck Road Name keyboard with Slash immediately left of Space, Comma immediately right, and reachable Save/Cancel footer">
+<img src="../../pycab-qt/screens/deck-road-name-keyboard.png" width="900" alt="Deck Road Name keyboard with Slash immediately left of Space, Comma immediately right, and reachable Save/Cancel footer">
 
-<img src="screens/road-number.png" width="225" alt="Road Number keypad"> <img src="screens/engine-type.png" width="225" alt="Scrollable Engine Type choices"> <img src="screens/control-type.png" width="225" alt="Control Type choices"> <img src="screens/sound-type.png" width="225" alt="Sound Type choices">
+<img src="../../pycab-qt/screens/road-number.png" width="225" alt="Road Number keypad"> <img src="../../pycab-qt/screens/engine-type.png" width="225" alt="Scrollable Engine Type choices"> <img src="../../pycab-qt/screens/control-type.png" width="225" alt="Control Type choices"> <img src="../../pycab-qt/screens/sound-type.png" width="225" alt="Sound Type choices">
 
 On Deck, Road Name and Route Name keyboards show the cursor at the end of the existing name, ready to append. Cancel restores the original text.
 
 In a regular Mac/PyCab window, **Road Name** opens a text editor for the physical keyboard.
 
-<img src="screens/road-name.png" width="225" alt="Road Name">
+<img src="../../pycab-qt/screens/road-name.png" width="225" alt="Road Name">
 
 ## Sound, Dialogs, and Lights
 
@@ -276,43 +278,43 @@ In a regular Mac/PyCab window, **Road Name** opens a text editor for the physica
 
 On Deck, these panels use tighter gaps and devote the available height to complete choice rows. When choices overflow, the scrollbar has its own gutter and a single **↓ More Below** or **↑ More Above** hint shows the scroll direction. **B** returns from a category to its main panel, then closes from the main panel. **X** closes the whole dialog at either level, including lighting.
 
-<img src="screens/deck-dialog-crew.png" width="900" alt="Deck Crew choices with compact gaps and retained emergency headers">
+<img src="../../pycab-qt/screens/deck-dialog-crew.png" width="900" alt="Deck Crew choices with compact gaps and retained emergency headers">
 
-<img src="screens/deck-dialog-ack.png" width="900" alt="Deck Crew Acknowledge choices with a Back key and complete rows">
+<img src="../../pycab-qt/screens/deck-dialog-ack.png" width="900" alt="Deck Crew Acknowledge choices with a Back key and complete rows">
 
-<img src="screens/deck-dialog-speed.png" width="900" alt="Deck Tower Speed choices with complete touch targets">
+<img src="../../pycab-qt/screens/deck-dialog-speed.png" width="900" alt="Deck Tower Speed choices with complete touch targets">
 
-<img src="screens/deck-dialog-lights.png" width="900" alt="Deck lighting categories with the original All Stop visible">
+<img src="../../pycab-qt/screens/deck-dialog-lights.png" width="900" alt="Deck lighting categories with the original All Stop visible">
 
-Additional examples: [Tower categories](screens/deck-dialog-tower.png) and [Crew Station](screens/deck-dialog-station.png).
+Additional examples: [Tower categories](../../pycab-qt/screens/deck-dialog-tower.png) and [Crew Station](../../pycab-qt/screens/deck-dialog-station.png).
 
-<img src="screens/bell-horn.png" width="225" alt="Bell and Horn Options"> <img src="screens/crew.png" width="225" alt="Engineer and Crew Dialogs"> <img src="screens/tower.png" width="225" alt="Tower Dialogs"> <img src="screens/lights.png" width="225" alt="Lights panel">
+<img src="../../pycab-qt/screens/bell-horn.png" width="225" alt="Bell and Horn Options"> <img src="../../pycab-qt/screens/crew.png" width="225" alt="Engineer and Crew Dialogs"> <img src="../../pycab-qt/screens/tower.png" width="225" alt="Tower Dialogs"> <img src="../../pycab-qt/screens/lights.png" width="225" alt="Lights panel">
 
-<img src="screens/conductor.png" width="225" alt="Conductor dialogs and actions"> <img src="screens/station.png" width="225" alt="Station dialogs"> <img src="screens/steward.png" width="225" alt="Steward dialogs">
+<img src="../../pycab-qt/screens/conductor.png" width="225" alt="Conductor dialogs and actions"> <img src="../../pycab-qt/screens/station.png" width="225" alt="Station dialogs"> <img src="../../pycab-qt/screens/steward.png" width="225" alt="Steward dialogs">
 
-<img src="screens/bell-whistle.png" width="225" alt="Bell Whistle"> <img src="screens/crew-acknowledge.png" width="225" alt="Crew Acknowledge"> <img src="screens/crew-arrive-depart.png" width="225" alt="Crew Arrive Depart">
+<img src="../../pycab-qt/screens/bell-whistle.png" width="225" alt="Bell Whistle"> <img src="../../pycab-qt/screens/crew-acknowledge.png" width="225" alt="Crew Acknowledge"> <img src="../../pycab-qt/screens/crew-arrive-depart.png" width="225" alt="Crew Arrive Depart">
 
-<img src="screens/crew-status.png" width="225" alt="Crew Status"> <img src="screens/crew-conductor.png" width="225" alt="Crew Conductor"> <img src="screens/crew-station.png" width="225" alt="Crew Station">
+<img src="../../pycab-qt/screens/crew-status.png" width="225" alt="Crew Status"> <img src="../../pycab-qt/screens/crew-conductor.png" width="225" alt="Crew Conductor"> <img src="../../pycab-qt/screens/crew-station.png" width="225" alt="Crew Station">
 
-<img src="screens/crew-steward.png" width="225" alt="Crew Steward"> <img src="screens/crew-etc.png" width="225" alt="Crew Etc"> <img src="screens/crew-general.png" width="225" alt="Crew General">
+<img src="../../pycab-qt/screens/crew-steward.png" width="225" alt="Crew Steward"> <img src="../../pycab-qt/screens/crew-etc.png" width="225" alt="Crew Etc"> <img src="../../pycab-qt/screens/crew-general.png" width="225" alt="Crew General">
 
-<img src="screens/tower-speed.png" width="225" alt="Tower Speed"> <img src="screens/tower-arrive-depart.png" width="225" alt="Tower Arrive Depart"> <img src="screens/lights-cab-lights.png" width="225" alt="Lights Cab Lights">
+<img src="../../pycab-qt/screens/tower-speed.png" width="225" alt="Tower Speed"> <img src="../../pycab-qt/screens/tower-arrive-depart.png" width="225" alt="Tower Arrive Depart"> <img src="../../pycab-qt/screens/lights-cab-lights.png" width="225" alt="Lights Cab Lights">
 
-<img src="screens/lights-car-lights.png" width="225" alt="Lights Car Lights"> <img src="screens/lights-ditch-lights.png" width="225" alt="Lights Ditch Lights"> <img src="screens/lights-ground-lights.png" width="225" alt="Lights Ground Lights">
+<img src="../../pycab-qt/screens/lights-car-lights.png" width="225" alt="Lights Car Lights"> <img src="../../pycab-qt/screens/lights-ditch-lights.png" width="225" alt="Lights Ditch Lights"> <img src="../../pycab-qt/screens/lights-ground-lights.png" width="225" alt="Lights Ground Lights">
 
-<img src="screens/lights-marker-lights.png" width="225" alt="Lights Marker Lights"> <img src="screens/lights-mars-lights.png" width="225" alt="Lights Mars Lights"> <img src="screens/lights-rule-17.png" width="225" alt="Lights Rule 17">
+<img src="../../pycab-qt/screens/lights-marker-lights.png" width="225" alt="Lights Marker Lights"> <img src="../../pycab-qt/screens/lights-mars-lights.png" width="225" alt="Lights Mars Lights"> <img src="../../pycab-qt/screens/lights-rule-17.png" width="225" alt="Lights Rule 17">
 
-<img src="screens/lights-strobe-lights.png" width="225" alt="Lights Strobe Lights"> <img src="screens/lights-tender-lights.png" width="225" alt="Lights Tender Lights">
+<img src="../../pycab-qt/screens/lights-strobe-lights.png" width="225" alt="Lights Strobe Lights"> <img src="../../pycab-qt/screens/lights-tender-lights.png" width="225" alt="Lights Tender Lights">
 
 ## Train Operations
 
 Tap **Train** to browse the roster or return to the last train you operated. Select a train from the list or use its TMCC ID keypad. The cab includes **Controls**, **Speed/Vol**, and **Info**, with the fields and controls available for the selected train. Train rosters use the same searchable list, sort order, and horizontally scrollable type tabs as Engine rosters.
 
-<img src="screens/train-roster.png" width="225" alt="Train Roster"> <img src="screens/train-keypad.png" width="225" alt="Train Keypad"> <img src="screens/train-controls.png" width="225" alt="Train Controls">
+<img src="../../pycab-qt/screens/train-roster.png" width="225" alt="Train Roster"> <img src="../../pycab-qt/screens/train-keypad.png" width="225" alt="Train Keypad"> <img src="../../pycab-qt/screens/train-controls.png" width="225" alt="Train Controls">
 
-<img src="screens/train-speed-volume.png" width="225" alt="Train Speed Volume"> <img src="screens/train-information-pi.png" width="225" alt="Train Information">
+<img src="../../pycab-qt/screens/train-speed-volume.png" width="225" alt="Train Speed Volume"> <img src="../../pycab-qt/screens/train-information-pi.png" width="225" alt="Train Information">
 
-<img src="screens/train-road-name-touch.png" width="420" alt="Train Road Name touchscreen keyboard">
+<img src="../../pycab-qt/screens/train-road-name-touch.png" width="420" alt="Train Road Name touchscreen keyboard">
 
 ## Accessory Operations
 
@@ -337,19 +339,19 @@ BPC2 and ASC2 tiles use muted green for On and amber for Off across the whole ba
 
 Sensor Track rows distinguish the configured action from live track activity. Directional actions retain their Right ➟ Left and Left ➟ Right meanings. The configured option wraps when space is available; live activity does not repeat the configuration.
 
-<img src="screens/accessory-roster.png" width="280" alt="Pi Small Accessory roster with aligned artwork cards and stacked ID badges"> <img src="screens/accessory-roster-large-pi.png" width="280" alt="Pi Large Accessory roster with wrapped names and controls below"> <img src="screens/accessory-keypad.png" width="280" alt="Accessory address keypad">
+<img src="../../pycab-qt/screens/accessory-roster.png" width="280" alt="Pi Small Accessory roster with aligned artwork cards and stacked ID badges"> <img src="../../pycab-qt/screens/accessory-roster-large-pi.png" width="280" alt="Pi Large Accessory roster with wrapped names and controls below"> <img src="../../pycab-qt/screens/accessory-keypad.png" width="280" alt="Accessory address keypad">
 
-<img src="screens/deck-accessories.png" width="900" alt="Steam Deck Small operating and ASC2 accessory rosters in separate panes">
+<img src="../../pycab-qt/screens/deck-accessories.png" width="900" alt="Steam Deck Small operating and ASC2 accessory rosters in separate panes">
 
-<img src="screens/deck-accessories-large.png" width="900" alt="Steam Deck Large operating and ASC2 accessory rosters with larger names and controls below">
+<img src="../../pycab-qt/screens/deck-accessories-large.png" width="900" alt="Steam Deck Large operating and ASC2 accessory rosters with larger names and controls below">
 
 ### ASC2 and BPC2 roster controls
 
-<img src="screens/accessory-lcs-roster.png" width="300" alt="Pi ASC2 accessory roster with power icons, Hold, and state feedback">
+<img src="../../pycab-qt/screens/accessory-lcs-roster.png" width="300" alt="Pi ASC2 accessory roster with power icons, Hold, and state feedback">
 
-<img src="screens/deck-relays-large.png" width="900" alt="Deck Large BPC2 and ASC2 rows with port information beneath each name and power state below each badge">
+<img src="../../pycab-qt/screens/deck-relays-large.png" width="900" alt="Deck Large BPC2 and ASC2 rows with port information beneath each name and power state below each badge">
 
-<img src="screens/deck-relay-hold.png" width="900" alt="Deck ASC2 Hold preview with a green On tile and visibly depressed, selected Hold key">
+<img src="../../pycab-qt/screens/deck-relay-hold.png" width="900" alt="Deck ASC2 Hold preview with a green On tile and visibly depressed, selected Hold key">
 
 Operate relay-backed accessories directly from their row. **On** and **Off** use the standard power icons, and their filled backgrounds show the reported state. ASC2 mixed-mode ports also have **Hold** with the clockwise-arrow decorator: pressing sends On, releasing sends Off. Holding the row body for the standard hold threshold performs the same momentary operation until release or cancellation; ordinary taps and scrolling do not energize it. On, Off, Hold, and Edit keep their own actions when pressed. BPC2 rows offer On/Off. Unknown state highlights neither action. Operation feedback keeps your place and the same highlighted accessory in the roster, so the next physical command still addresses that entry. Reordering retains that selection; if the entry disappears, selection clears instead of moving silently to a different address.
 
@@ -357,7 +359,7 @@ While Hold is active, the tile previews On with a green background and its Hold 
 
 The pencil **Edit** key opens State Info with direct Road Name and Road Number fields, configuration details, board information, and firmware. **Aa** title-cases the name. On a Mac, type with the system keyboard; on Pi/Deck, tap for the touch keyboard or numeric keypad. LCS-backed records show **Clear** disabled. Existing Accessory Info shows the same effective road number as its roster badge, including the TMCC-ID fallback for a missing number. Opening Info preserves the stored identity. Changes are written only with **Save**.
 
-<img src="screens/asc2-info.png" width="280" alt="ASC2 accessory State Info with direct identity fields, mixed mode, port, and firmware"> <img src="screens/bpc2-info.png" width="280" alt="BPC2 State Info with numeric and named mode and board details">
+<img src="../../pycab-qt/screens/asc2-info.png" width="280" alt="ASC2 accessory State Info with direct identity fields, mixed mode, port, and firmware"> <img src="../../pycab-qt/screens/bpc2-info.png" width="280" alt="BPC2 State Info with numeric and named mode and board details">
 
 ### ASC2 Mode 1 uncoupling tracks
 
@@ -386,19 +388,19 @@ Dependent actions remain disabled until their power operation is on. The Fire St
 
 Stations use Power and a second latched operation. Passenger variants show **Arrive/Depart**; freight and brewery variants show **Load/Unload**. Those same operation names appear in roster status summaries.
 
-<img src="screens/operating-fire-gated.png" width="280" alt="Fire Station with Alarm disabled while power is off"> <img src="screens/operating-fire.png" width="280" alt="Fire Station with enabled Alarm after power is on">
+<img src="../../pycab-qt/screens/operating-fire-gated.png" width="280" alt="Fire Station with Alarm disabled while power is off"> <img src="../../pycab-qt/screens/operating-fire.png" width="280" alt="Fire Station with enabled Alarm after power is on">
 
-<img src="screens/operating-passenger.png" width="280" alt="Passenger station Power and Arrive/Depart controls"> <img src="screens/operating-brewery.png" width="280" alt="Brewery Power and Load/Unload controls">
+<img src="../../pycab-qt/screens/operating-passenger.png" width="280" alt="Passenger station Power and Arrive/Depart controls"> <img src="../../pycab-qt/screens/operating-brewery.png" width="280" alt="Brewery Power and Load/Unload controls">
 
 **Info** for a configured operating accessory is read-only. It shows **Type:** from the registry and a table of **Key / Operation / Assignment**, including component TMCC IDs and LCS ports. These are configured instances from `accessory_config.json`; changing their definition is separate from editing a Base accessory record.
 
-<img src="screens/operating-passenger-info.png" width="300" alt="Read-only Station Info with port keys, operations, and LCS assignments"> <img src="screens/accessory-operating.png" width="300" alt="Construction accessory controls from the registry">
+<img src="../../pycab-qt/screens/operating-passenger-info.png" width="300" alt="Read-only Station Info with port keys, operations, and LCS assignments"> <img src="../../pycab-qt/screens/accessory-operating.png" width="300" alt="Construction accessory controls from the registry">
 
 ### TMCC/Command Control accessories
 
 Unassigned TMCC accessories open a four-column numeric/function keypad with coupler, Boost/Brake, Aux, Set, and Cab-1 relative throttle controls. Numeric keys and Aux 1 repeat at 100 ms while held, marked with clockwise arrows. These commands address **ACC**, not Engine scope. Horn, Bell, Startup, and Shutdown positions are not supplied for TMCC accessories. **Set** programs the current address. The **Info** tab displays editable State Info in the same page, with Controls still available and no redundant Close button. The roster's pencil Edit key opens this Info tab directly; Save leaves you on that accessory's Info page.
 
-<img src="screens/tmcc-accessory.png" width="280" alt="TMCC accessory Controls and Info tabs above the keypad and relative throttle"> <img src="screens/tmcc-accessory-info.png" width="280" alt="TMCC accessory State Info with direct name and road-number inputs">
+<img src="../../pycab-qt/screens/tmcc-accessory.png" width="280" alt="TMCC accessory Controls and Info tabs above the keypad and relative throttle"> <img src="../../pycab-qt/screens/tmcc-accessory-info.png" width="280" alt="TMCC accessory State Info with direct name and road-number inputs">
 
 A configured TMCC operating accessory has **Controls / ACC / Info** tabs. **ACC** exposes that same full accessory keypad without replacing the surrounding accessory page. **Info** shows its overall TMCC ID once, the registry type, and the panel keys that operate each function.
 
@@ -408,9 +410,9 @@ For the Smoke Fluid Loader, Lights use numeric 9 On and 8 Off. Because reliable 
 
 On Deck, **Controls** and **Info** keep the full-width accessory image. Selecting **ACC** uses a smaller image beside a full-height vertical boom throttle. Direction, +, and − keep their font size while giving more height to the trough. The pane's joystick follows the visible slider: left/right for a horizontal slider, up/down for a vertical slider. The other axis controls direction when a Direction key is available. Returning the Deck joystick to center stops repetition without sending an unnecessary RELATIVE_SPEED 0 command.
 
-<img src="screens/deck-boom.png" width="900" alt="Deck Fluid Boom ACC tab with its full-height spring-centered throttle and smaller artwork">
+<img src="../../pycab-qt/screens/deck-boom.png" width="900" alt="Deck Fluid Boom ACC tab with its full-height spring-centered throttle and smaller artwork">
 
-<img src="screens/operating-smoke-loader.png" width="280" alt="Smoke Fluid Loader Lights, Dispense, and horizontal relative boom control"> <img src="screens/operating-smoke-acc.png" width="280" alt="Smoke Fluid Loader ACC tab with full keypad and throttle"> <img src="screens/operating-smoke-info.png" width="280" alt="Smoke Fluid Loader Info with overall ID, registry type, and command-key table">
+<img src="../../pycab-qt/screens/operating-smoke-loader.png" width="280" alt="Smoke Fluid Loader Lights, Dispense, and horizontal relative boom control"> <img src="../../pycab-qt/screens/operating-smoke-acc.png" width="280" alt="Smoke Fluid Loader ACC tab with full keypad and throttle"> <img src="../../pycab-qt/screens/operating-smoke-info.png" width="280" alt="Smoke Fluid Loader Info with overall ID, registry type, and command-key table">
 
 ### AMC2 motors and lights
 
@@ -422,23 +424,23 @@ The AMC2 controls fill the available height above the scope buttons. Taller scre
 
 **Info** is a third tab beside Motors and Lights. Its fixed layout shows editable name/number plus read-only AMC2 configuration, board information, and firmware without a scroll panel. On compact screens, the fields are arranged more tightly to keep them visible above the footer. **Configure**, right-aligned in the tabs row on Deck and beside the image on Pi/Mac, is a button that opens the current AMC2 configuration options, including output type and restore-on-power-up settings. Double-clicking, double-tapping, or holding an accessory image opens its Info tab; this applies to AMC2, Sensor Track, and configured Operating accessories. On Deck, **B** returns from AMC2 Motors, Lights, or Info to its roster through the same Back flow as other accessories. **Menu** opens Options and returns to the same AMC2 tab when Options closes.
 
-<img src="screens/amc2.png" width="280" alt="Pi AMC2 Motors tab with vertical sliders and remembered On/Off levels"> <img src="screens/amc2-lights.png" width="280" alt="AMC2 Lights tab with four separate lamp controls"> <img src="screens/amc2-info.png" width="280" alt="AMC2 State Info with identity and underlying configuration">
+<img src="../../pycab-qt/screens/amc2.png" width="280" alt="Pi AMC2 Motors tab with vertical sliders and remembered On/Off levels"> <img src="../../pycab-qt/screens/amc2-lights.png" width="280" alt="AMC2 Lights tab with four separate lamp controls"> <img src="../../pycab-qt/screens/amc2-info.png" width="280" alt="AMC2 State Info with identity and underlying configuration">
 
-<img src="screens/deck-motors.png" width="900" alt="Deck AMC2 motor controls with smaller power keys, longer sliders, and Sync between the panels">
+<img src="../../pycab-qt/screens/deck-motors.png" width="900" alt="Deck AMC2 motor controls with smaller power keys, longer sliders, and Sync between the panels">
 
 ### IR Sensor Track
 
 The **Action** tab contains the available track actions, with paired Right ➟ Left and Left ➟ Right entries aligned in columns. On Deck, the track image is hidden and the options use tighter spacing so more fit; the list scrolls if needed. Pi/Mac retain the track image. The selected action has a filled background. The **Info** tab sits beside Action and shows editable name/number, current configuration, board information, and firmware in the same page. Leaving an Info tab with unsaved changes prompts you to keep editing or discard the draft. There is no redundant Configure button for the action list.
 
-<img src="screens/sensor.png" width="280" alt="Pi IR Sensor Track Action list with aligned directional labels and the track image"> <img src="screens/sensor-info.png" width="280" alt="Sensor Track State Info including action configuration and firmware">
+<img src="../../pycab-qt/screens/sensor.png" width="280" alt="Pi IR Sensor Track Action list with aligned directional labels and the track image"> <img src="../../pycab-qt/screens/sensor-info.png" width="280" alt="Sensor Track State Info including action configuration and firmware">
 
-<img src="screens/deck-sensor.png" width="900" alt="Deck Sensor Track options without the large image, beside an independently usable engine pane">
+<img src="../../pycab-qt/screens/deck-sensor.png" width="900" alt="Deck Sensor Track options without the large image, beside an independently usable engine pane">
 
 ### Add an accessory
 
 **Add…** opens a compact, centered panel for TMCC ID, Road Name, and Road Number over the disabled roster. It follows the Add Switch layout, with instructions below the title and equal-size Cancel and Add Accessory buttons below the fields. For a TMCC/Command Control accessory, follow the PROGRAM-mode tip before **Add Accessory**. That action sends SET ADDRESS and writes the identity fields. If the road number is blank, it follows the entered TMCC ID when that ID loses focus or is accepted from its keypad. Once you supply your own road number, later ID changes preserve it.
 
-<img src="screens/accessory-add.png" width="300" alt="Add Accessory with address, name, number, and programming instructions">
+<img src="../../pycab-qt/screens/accessory-add.png" width="300" alt="Add Accessory with address, name, number, and programming instructions">
 
 ## Switch Operations
 
@@ -455,11 +457,11 @@ Use **Row Height** to choose **Small** or **Large**. Row text and buttons resize
 - Tap the pencil **Edit** key to change the road name or number, then **Save**. On the Pi, tap **Road Name** for the on-screen keyboard or **Road Number** for the four-digit keypad. **Add Switch** also opens a numeric keypad for its TMCC ID. Hold **Clear** for three seconds to clear the record.
 - Tap **Add…** to create a record. For a Lionel Command Control switch, follow the PROGRAM-mode instruction before adding. If its address belongs to an ASC2 switch port, programming is disabled: the Command Control checkbox is unchecked/disabled and the action becomes **Save** for identity fields. **Set** is also disabled for ASC2 switch ports on the roster/keypad.
 
-<img src="screens/switch-roster.png" width="225" alt="Switch roster"> <img src="screens/switch-keypad.png" width="225" alt="Switch keypad with Close and Set"> <img src="screens/switch-edit.png" width="225" alt="Edit Switch"> <img src="screens/switch-add.png" width="225" alt="Add Switch">
+<img src="../../pycab-qt/screens/switch-roster.png" width="225" alt="Switch roster"> <img src="../../pycab-qt/screens/switch-keypad.png" width="225" alt="Switch keypad with Close and Set"> <img src="../../pycab-qt/screens/switch-edit.png" width="225" alt="Edit Switch"> <img src="../../pycab-qt/screens/switch-add.png" width="225" alt="Add Switch">
 
-<img src="screens/switch-overwrite.png" width="225" alt="Switch Overwrite"> <img src="screens/switch-road-number.png" width="225" alt="Switch Road Number"> <img src="screens/switch-address-editor.png" width="225" alt="Switch Address Editor">
+<img src="../../pycab-qt/screens/switch-overwrite.png" width="225" alt="Switch Overwrite"> <img src="../../pycab-qt/screens/switch-road-number.png" width="225" alt="Switch Road Number"> <img src="../../pycab-qt/screens/switch-address-editor.png" width="225" alt="Switch Address Editor">
 
-<img src="screens/switch-road-name-touch.png" width="420" alt="Switch Road Name touchscreen keyboard">
+<img src="../../pycab-qt/screens/switch-road-name-touch.png" width="420" alt="Switch Road Name touchscreen keyboard">
 
 ## Route Operations and Route Builder
 
@@ -475,17 +477,17 @@ The **Options** tab opens Row Height above the roster tiles. The selector uses t
 4. Tap an element to select it. Set a turnout to **Thru** or **Out**. Double-tap an Out tile, or double-tap or hold **Out**, to flip the left/right diagram. This edits the route element. **Move Left** and **Move Right** change its position in the sequence.
 5. **Remove** deletes the selected element from the draft. **Clear All** empties the draft's element list. **Save** writes the route. Holding the footer **Clear** clears the stored record. **Cancel** leaves the editor and prompts before discarding unsaved changes.
 
-While a route is being edited, its roster Add and Search/Sort actions are disabled. Deck gives Route Name more width than the ID/number fields and keeps the editor inside its originating pane. See [Steam Deck controls](#steam-deck-controls) for the Route Builder's physical bindings.
+While a route is being edited, its roster Add and Search/Sort actions are disabled. Deck gives Route Name more width than the ID/number fields and keeps the editor inside its originating pane. See [Steam Deck controls](README.md#steam-deck-controls) for the Route Builder's physical bindings.
 
-<img src="screens/route-roster.png" width="225" alt="Route roster"> <img src="screens/route-keypad.png" width="225" alt="Route TMCC ID keypad"> <img src="screens/route-builder.png" width="225" alt="Route Builder with three-rail element graphics"> <img src="screens/route-picker.png" width="225" alt="Add to Route element picker">
+<img src="../../pycab-qt/screens/route-roster.png" width="225" alt="Route roster"> <img src="../../pycab-qt/screens/route-keypad.png" width="225" alt="Route TMCC ID keypad"> <img src="../../pycab-qt/screens/route-builder.png" width="225" alt="Route Builder with three-rail element graphics"> <img src="../../pycab-qt/screens/route-picker.png" width="225" alt="Add to Route element picker">
 
-<img src="screens/discard-changes.png" width="225" alt="Keep Editing or Discard confirmation">
+<img src="../../pycab-qt/screens/discard-changes.png" width="225" alt="Keep Editing or Discard confirmation">
 
-<img src="screens/route-roster-large-pi.png" width="280" alt="Pi Large Route roster with wrapped titles, state below each badge, and matching Align/Edit keys"> <img src="screens/switch-roster-large-pi.png" width="280" alt="Pi Large Switch roster with wrapped names and evenly spaced Thru/Out/Edit keys">
+<img src="../../pycab-qt/screens/route-roster-large-pi.png" width="280" alt="Pi Large Route roster with wrapped titles, state below each badge, and matching Align/Edit keys"> <img src="../../pycab-qt/screens/switch-roster-large-pi.png" width="280" alt="Pi Large Switch roster with wrapped names and evenly spaced Thru/Out/Edit keys">
 
-<img src="screens/deck-rosters-large.png" width="900" alt="Deck Large Switch and Route rosters in separate panes">
+<img src="../../pycab-qt/screens/deck-rosters-large.png" width="900" alt="Deck Large Switch and Route rosters in separate panes">
 
-<img src="screens/route-address-editor.png" width="225" alt="Route Address Editor"> <img src="screens/route-name-touch-keyboard.png" width="225" alt="Route Name Editor"> <img src="screens/route-number-editor.png" width="225" alt="Route Number Editor">
+<img src="../../pycab-qt/screens/route-address-editor.png" width="225" alt="Route Address Editor"> <img src="../../pycab-qt/screens/route-name-touch-keyboard.png" width="225" alt="Route Name Editor"> <img src="../../pycab-qt/screens/route-number-editor.png" width="225" alt="Route Number Editor">
 
 ## Manage PyTrain
 
@@ -493,16 +495,16 @@ Open **Manage PyTrain** from the title menu. The panel shows the layout name, lo
 
 - Hold **Reload Database** for one second to resync the Base 3 database. **Reloading…** flashes while the sync is active.
 - **Reload Accessories** and **Refresh Images** update their respective data and briefly display a status message.
-- **Button Haptics**, under Local Feedback, enables local feedback for accepted on-screen actions, including touch-keyboard/keypad keys, tabs, checkboxes, and combo choices. Canceled drags, disabled keys, held repeats, physical keyboard activation, and ordinary physical controller buttons remain silent. Discrete slider drags acknowledge changed integer values; relative sliders request stronger clicks farther from neutral, and Deck quilling-pad movement has 16 requested gain levels. Level feedback is capped at 20 requests per second per output channel. These are output requests; perceived strength and separation between levels still need device checks. The Button Haptics control is hidden or disabled when no supported output is available; its saved preference is retained when hardware becomes unavailable. See [Local button haptics](HAPTICS.md) for coverage and platform limits.
+- **Button Haptics**, under Local Feedback, enables local feedback for accepted on-screen actions, including touch-keyboard/keypad keys, tabs, checkboxes, and combo choices. Canceled drags, disabled keys, held repeats, physical keyboard activation, and ordinary physical controller buttons remain silent. Discrete slider drags acknowledge changed integer values; relative sliders request stronger clicks farther from neutral, and Deck quilling-pad movement has 16 requested gain levels. Level feedback is capped at 20 requests per second per output channel. These are output requests; perceived strength and separation between levels still need device checks. The Button Haptics control is hidden or disabled when no supported output is available; its saved preference is retained when hardware becomes unavailable. See [Local button haptics](../../pycab-qt/HAPTICS.md) for coverage and platform limits.
 - **Controls & Bindings**, on Deck, opens the profile-aware physical-control guide.
 - **Logging** and **Debugging** show their active state with checkboxes. Choose **Local** or **All** before a maintenance action to target this node or the layout's PyTrain nodes.
 - **Restart**, **Reboot**, **Update PyTrain**, **Upgrade Pi OS**, **Quit**, and **Shutdown** require a three-second hold. The progress bar fills across the top of the key and turns amber during the final half-second. Stop trains before actions that interrupt control.
 
 You can close Manage PyTrain while a sync or refresh is in progress; its watcher continues to report completion without holding the GUI open. Deck shows a scrollbar and one directional **↑ More Above** or **↓ More Below** hint. The hint follows the last scroll direction midway through the panel. X closes Manage PyTrain with the default profile.
 
-<img src="screens/manage.png" width="300" alt="Manage PyTrain with database, logging, local feedback, and maintenance controls">
+<img src="../../pycab-qt/screens/manage.png" width="300" alt="Manage PyTrain with database, logging, local feedback, and maintenance controls">
 
-<img src="screens/deck-admin.png" width="900" alt="Deck Manage PyTrain with a directional scroll hint, its own emergency header, and the other pane visible">
+<img src="../../pycab-qt/screens/deck-admin.png" width="900" alt="Deck Manage PyTrain with a directional scroll hint, its own emergency header, and the other pane visible">
 
 ## LCS Device Manager
 
@@ -516,19 +518,19 @@ Choose the base TMCC ID and mode, then review the assigned addresses, any overla
 
 The device details, Options, Review and Configure, and My Modules pages still scroll when their contents exceed the available height. Their footer stays visible. On Deck, drag with a finger, use the pane's joystick or trackpad, or follow the single **↑ More Above / ↓ More Below** hint and scrollbar. The fixed module-type page does not pan in response to those scrolling controls. On scrolling configuration pages, the controller highlight follows its choice and clips to the visible body as you scroll with a finger. Review and Configure uses larger manual-step text, status feedback, and action buttons, with additional spacing on tall screens. Sending Configure and waiting for its response do not block scrolling or the other pane.
 
-<img src="screens/lcs.png" width="280" alt="Pi LCS chooser with all five module types and the BPC2 warning"> <img src="screens/lcs-modules.png" width="280" alt="My LCS Modules inventory">
+<img src="../../pycab-qt/screens/lcs.png" width="280" alt="Pi LCS chooser with all five module types and the BPC2 warning"> <img src="../../pycab-qt/screens/lcs-modules.png" width="280" alt="My LCS Modules inventory">
 
-<img src="screens/deck-lcs-chooser.png" width="900" alt="Deck fixed LCS chooser showing all five module types, the selected BPC2 warning, and Cancel, My Modules, and Next">
+<img src="../../pycab-qt/screens/deck-lcs-chooser.png" width="900" alt="Deck fixed LCS chooser showing all five module types, the selected BPC2 warning, and Cancel, My Modules, and Next">
 
-<img src="screens/lcs-device.png" width="225" alt="LCS device address and mode"> <img src="screens/lcs-options.png" width="225" alt="LCS configuration options"> <img src="screens/lcs-review.png" width="225" alt="LCS Review and Configure">
+<img src="../../pycab-qt/screens/lcs-device.png" width="225" alt="LCS device address and mode"> <img src="../../pycab-qt/screens/lcs-options.png" width="225" alt="LCS configuration options"> <img src="../../pycab-qt/screens/lcs-review.png" width="225" alt="LCS Review and Configure">
 
-<img src="screens/deck-lcs.png" width="900" alt="Deck LCS device details with a scrolling body and fixed Cancel, Back, and Next footer">
+<img src="../../pycab-qt/screens/deck-lcs.png" width="900" alt="Deck LCS device details with a scrolling body and fixed Cancel, Back, and Next footer">
 
-<img src="screens/deck-lcs-modules.png" width="900" alt="Deck My LCS Modules with the shared Row Height preference beside the title and module sorting below">
+<img src="../../pycab-qt/screens/deck-lcs-modules.png" width="900" alt="Deck My LCS Modules with the shared Row Height preference beside the title and module sorting below">
 
-<img src="screens/deck-lcs-from-port.png" width="900" alt="Deck LCS configuration opened from an ASC2 port, identifying the entire module and its base address">
+<img src="../../pycab-qt/screens/deck-lcs-from-port.png" width="900" alt="Deck LCS configuration opened from an ASC2 port, identifying the entire module and its base address">
 
-<img src="screens/deck-lcs-review.png" width="900" alt="Deck LCS Review and Configure with programming instructions above the fixed footer">
+<img src="../../pycab-qt/screens/deck-lcs-review.png" width="900" alt="Deck LCS Review and Configure with programming instructions above the fixed footer">
 
 ## Steam Deck
 
@@ -538,11 +540,11 @@ Engine and Train operating panels place active targets in a scrollable column to
 
 Every Deck roster has a beveled **Search/Sort** key. Its lower caption shows the selected sort order. The pane-sized panel contains the familiar search field, address/keypad controls, and TMCC ID / Name / Road # sorting. Closing it retains the query and order. An active query and clear key appear beneath the roster title. Pi/Mac keep these controls inline. Filter tabs can scroll horizontally and reserve scrollbar space only when needed; Options stays pinned beside them. The vertical scrollbar and its gutter appear only when the roster overflows. A fitting Engine, Train, Switch, Route, or Accessory list uses that width for its rows. This includes a short Train list after filtering or changing category.
 
-<img src="screens/deck-roster-overflow.png" width="900" alt="Deck fitting Train roster without a vertical scrollbar or gutter beside an overflowing Engine roster with a scrollbar">
+<img src="../../pycab-qt/screens/deck-roster-overflow.png" width="900" alt="Deck fitting Train roster without a vertical scrollbar or gutter beside an overflowing Engine roster with a scrollbar">
 
-<img src="screens/deck-search-sort.png" width="900" alt="Deck Search/Sort panel confined to its originating pane below All Stop">
+<img src="../../pycab-qt/screens/deck-search-sort.png" width="900" alt="Deck Search/Sort panel confined to its originating pane below All Stop">
 
-<img src="screens/deck-rosters-small.png" width="900" alt="Deck Small Switch and Route rosters with compact actions and more entries visible">
+<img src="../../pycab-qt/screens/deck-rosters-small.png" width="900" alt="Deck Small Switch and Route rosters with compact actions and more entries visible">
 
 ### Steam Deck controls
 
@@ -579,7 +581,7 @@ In **Add to Route**, D-pad Up/Down highlights a candidate, **A or Right** adds i
 
 In Route Builder, D-pad Left/Right and the pane's joystick Left/Right select an element. Hold **L1 or R1** while moving the joystick horizontally to reorder it. **Y** sets the selected switch element Out; **A** sets it Thru; **B** flips an already-Out element between its left/right drawings. **X** uses Cancel and its unsaved-edit guard. These edit the draft rather than sending turnout commands.
 
-<img src="screens/deck-route-builder.png" width="900" alt="Deck Route Builder in one pane while an engine remains visible in the other">
+<img src="../../pycab-qt/screens/deck-route-builder.png" width="900" alt="Deck Route Builder in one pane while an engine remains visible in the other">
 
 ### Controls & Bindings
 
@@ -587,13 +589,13 @@ Open the guide from **Manage PyTrain**, the configured help chord, or another pr
 
 Swipe vertically or use either joystick up/down to scroll. Either joystick left/right or D-pad Left/Right changes tabs; a stick must return to center between tab changes. D-pad Up/Down pages through the content. X closes with the default profile and restores the existing page and pane focus.
 
-<img src="screens/deck-help.png" width="900" alt="Two-column Deck Controls and Bindings guide opened to the Accessories context below both emergency headers">
+<img src="../../pycab-qt/screens/deck-help.png" width="900" alt="Two-column Deck Controls and Bindings guide opened to the Accessories context below both emergency headers">
 
-<img src="screens/deck-help-editor.png" width="900" alt="Profile-driven Dialogs and Admin Help with generic A Save/Apply, X Cancel/Close, and B Back assignments">
+<img src="../../pycab-qt/screens/deck-help-editor.png" width="900" alt="Profile-driven Dialogs and Admin Help with generic A Save/Apply, X Cancel/Close, and B Back assignments">
 
-<img src="screens/deck-help-route-picker.png" width="900" alt="Help opened from Add to Route, showing A/Right Add, Y Clear, and B Back to cancel without applying">
+<img src="../../pycab-qt/screens/deck-help-route-picker.png" width="900" alt="Help opened from Add to Route, showing A/Right Add, Y Clear, and B Back to cancel without applying">
 
-Copy [steam_deck_default.json](../../src/pytrain_ui/controls/steam_deck_default.json), customize the copy, and launch with `-controller-profile /path/to/my-deck.json`. Restart to load it. Operating commands, axes, touchpads, chords, context-specific actions, and `ui` navigation roles are configurable; there is no graphical binding editor. The guide is generated from the resolved profile, including custom assignments. [BUTTON_INPUT.md](BUTTON_INPUT.md) describes the format and input behavior in more detail.
+Copy [steam_deck_default.json](../../../src/pytrain_ui/controls/steam_deck_default.json), customize the copy, and launch with `-controller-profile /path/to/my-deck.json`. Restart to load it. Operating commands, axes, touchpads, chords, context-specific actions, and `ui` navigation roles are configurable; there is no graphical binding editor. The guide is generated from the resolved profile, including custom assignments. [BUTTON_INPUT.md](../../pycab-qt/BUTTON_INPUT.md) describes the format and input behavior in more detail.
 
 ### Installation and device checks
 
@@ -606,11 +608,11 @@ will describe its released installer when available.
 
 Software screenshots and native Qt tests do not verify physical touch precision,
 haptic strength, SteamOS-reserved controls, or Gamescope behavior. See the
-[controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md) for physical checks.
+[controller test plan](../../pycab-qt/STEAM_DECK_CONTROLLER_TEST_PLAN.md) for physical checks.
 
 ## For Developers
 
-The [PyCab and PyControls architecture guide](QT_ARCHITECTURE.md) explains the
+The [PyCab and PyControls architecture guide](../../pycab-qt/QT_ARCHITECTURE.md) explains the
 GUI's package boundaries, entry points, event loop, threads, state updates,
 shared components, and tests. PyCab combines Python/PySide6 controllers with Qt
 Quick interfaces written in QML and uses PyTrain for railroad state and transport.

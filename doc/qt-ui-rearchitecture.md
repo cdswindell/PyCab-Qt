@@ -211,7 +211,7 @@ still required even where implementation and automated coverage are present.
   Train addresses must be discoverable and operable with the correct addressing,
   controls, and state feedback; existing ACC-mode support does not close this task.
 - [ ] Implement server-side live consist rediscovery after Cab 3 edits using the
-  [discovery plan](train-consist-discovery-plan.md). First revise that plan to
+  discovery plan (retired historical file). First revise that plan to
   reflect the documented lashup commands now decoded as `ASSIGN_TRAIN` (`0xD000`)
   and `ROAD_SPEED` (`0xF012`), replacing its earlier unknown-command hypotheses.
   Cover known, unknown, and stale pseudo mappings; old/new parent and component
@@ -236,7 +236,7 @@ These tasks remain in the broader UI architecture project but are outside the
 pre-merge checklist. Deferral does not mean they have been implemented.
 
 - [ ] Finish hardware validation and remaining entry-point migration for the other
-  GUIs in `pytrain.gui`. The new [Qt layout controller](qt-layout-controller.md)
+  GUIs in `pytrain.gui`. The new [Qt layout controller](PYCONTROLS.md)
   implements single-pane and configurable wide-screen hosts, power districts,
   switches, routes, accessories, motors/lights, administration, and Launch Pad.
   It supports a windowed Mac launch and fullscreen Pi operation. Retain and
@@ -272,7 +272,7 @@ pre-merge checklist. Deferral does not mean they have been implemented.
 ## Live train edits from Cab 3
 
 A proposed server-side discovery and reconciliation mechanism for train edits
-is documented in [Live train-consist discovery](train-consist-discovery-plan.md).
+is documented in Live train-consist discovery (retired historical file).
 It is not implemented yet. The plan covers unknown pseudo mappings, affected
 engine/train refreshes, and bounded retries. Its packet interpretation predates
 the documented `ASSIGN_TRAIN` and `ROAD_SPEED` decoding and must be updated before

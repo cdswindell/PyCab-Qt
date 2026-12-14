@@ -1,5 +1,7 @@
 # Qt layout controller
 
+> **Archived user documentation.** Superseded by the [current guide set](../../README.md). This copy preserves historical instructions.
+
 `pycontrols` opens the live layout panels in one Qt application connected to the
 existing PyTrain runtime. The same panels support a single 5-inch Raspberry Pi
 screen, a resizable Mac window, or multiple independent panes. It can also run from a custom PyTrain buttons file.
@@ -104,7 +106,7 @@ colors show the current state; the state remains available to accessibility tool
 and wrap within a reserved status area.
 
 The roster retains larger touch targets and separated sort and filter rows. Its
-`scale_by` default is `1.0`, matching the Qt configuration tool [make_pycab.py](../cli/make_pycab.py).
+`scale_by` default is `1.0`, matching the Qt configuration tool [make_pycab.py](../../cli/make_pycab.py).
 Increase control sizing with `-scale-by 1.25` or `QtControlsGui(scale_by=1.25)`.
 This setting scales roster, motor/light, Admin, and Launch Pad controls and shared
 headings. It also enlarges the accessory Back/title row and ACC keypad content.

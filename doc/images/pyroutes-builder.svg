@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="630" viewBox="0 0 800 630" role="img" aria-label="Route Builder">
+<style>text{font-family:Arial,Helvetica,sans-serif} .body{fill:#f5f7fa}</style>
+<rect x="4" y="4" width="792" height="592" rx="12" fill="#102858" stroke="#ff0000" stroke-width="6"/>
+<text x="12" y="620" fill="#526477" font-size="12" font-weight="normal" text-anchor="start">ILLUSTRATIVE MOCKUP · demonstration data · not a live railroad</text>
+<text x="25" y="42" fill="#f5f7fa" font-size="28" font-weight="bold" text-anchor="start">Route Builder</text>
+<text x="625" y="40" fill="#b3c9df" font-size="17" font-weight="normal" text-anchor="start">3 of 16 Elements</text>
+<text x="20" y="86" fill="#b3c9df" font-size="16" font-weight="normal" text-anchor="start">TMCC ID (1–98)</text>
+<rect x="20" y="92" width="132" height="39" rx="6" fill="#0a2045" stroke="#7b9cab" stroke-width="1"/>
+<text x="30" y="117.5" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">1</text>
+<text x="168" y="86" fill="#b3c9df" font-size="16" font-weight="normal" text-anchor="start">Route Name</text>
+<rect x="168" y="92" width="444" height="39" rx="6" fill="#0a2045" stroke="#7b9cab" stroke-width="1"/>
+<text x="178" y="117.5" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">Yard Departure</text>
+<text x="629" y="86" fill="#b3c9df" font-size="16" font-weight="normal" text-anchor="start">Route Number</text>
+<rect x="629" y="92" width="151" height="39" rx="6" fill="#0a2045" stroke="#7b9cab" stroke-width="1"/>
+<text x="639" y="117.5" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">0001</text>
+<text x="20" y="166" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">Select an element to edit or reorder.</text>
+<rect x="20" y="185" width="235" height="151" rx="6" fill="#153d55" stroke="#60c5e7" stroke-width="2"/>
+<text x="34" y="211" fill="#b3c9df" font-size="15" font-weight="normal" text-anchor="start">Element 1</text>
+<text x="34" y="242" fill="#f5f7fa" font-size="21" font-weight="bold" text-anchor="start">Gantry</text>
+<text x="34" y="271" fill="#b3c9df" font-size="17" font-weight="normal" text-anchor="start">Switch 1</text>
+<text x="34" y="314" fill="#8ae3ad" font-size="20" font-weight="bold" text-anchor="start">THRU</text>
+<rect x="270" y="185" width="235" height="151" rx="6" fill="#242c34" stroke="#8aa3b4" stroke-width="2"/>
+<text x="284" y="211" fill="#b3c9df" font-size="15" font-weight="normal" text-anchor="start">Element 2</text>
+<text x="284" y="242" fill="#f5f7fa" font-size="21" font-weight="bold" text-anchor="start">Passing Siding</text>
+<text x="284" y="271" fill="#b3c9df" font-size="17" font-weight="normal" text-anchor="start">Switch 2</text>
+<text x="284" y="314" fill="#ffc26a" font-size="20" font-weight="bold" text-anchor="start">OUT LEFT</text>
+<rect x="520" y="185" width="235" height="151" rx="6" fill="#242c34" stroke="#8aa3b4" stroke-width="2"/>
+<text x="534" y="211" fill="#b3c9df" font-size="15" font-weight="normal" text-anchor="start">Element 3</text>
+<text x="534" y="242" fill="#f5f7fa" font-size="21" font-weight="bold" text-anchor="start">Main Line</text>
+<text x="534" y="271" fill="#b3c9df" font-size="17" font-weight="normal" text-anchor="start">Switch 3</text>
+<text x="534" y="314" fill="#8ae3ad" font-size="20" font-weight="bold" text-anchor="start">THRU</text>
+<rect x="20" y="351" width="373" height="42" rx="6" fill="#08728c" stroke="#60c5e7" stroke-width="2"/>
+<text x="206.5" y="378.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Thru</text>
+<rect x="407" y="351" width="373" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="593.5" y="378.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Out</text>
+<rect x="20" y="405" width="373" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="206.5" y="432.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Move Left</text>
+<rect x="407" y="405" width="373" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="593.5" y="432.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Move Right</text>
+<rect x="20" y="459" width="244" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="142.0" y="486.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Add…</text>
+<rect x="278" y="459" width="244" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="400.0" y="486.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Remove</text>
+<rect x="536" y="459" width="244" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="658.0" y="486.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Clear All</text>
+<rect x="20" y="539" width="244" height="42" rx="6" fill="#6e3641" stroke="#7b9cab" stroke-width="1"/>
+<text x="142.0" y="566.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Clear</text>
+<rect x="278" y="539" width="244" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="400.0" y="566.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Cancel</text>
+<rect x="536" y="539" width="244" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="658.0" y="566.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Save</text>
+</svg>

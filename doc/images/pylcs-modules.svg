@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="630" viewBox="0 0 800 630" role="img" aria-label="My LCS Modules inventory">
+<style>text{font-family:Arial,Helvetica,sans-serif} .body{fill:#f5f7fa}</style>
+<rect x="4" y="4" width="792" height="592" rx="12" fill="#102858" stroke="#62b8f0" stroke-width="6"/>
+<text x="12" y="620" fill="#526477" font-size="12" font-weight="normal" text-anchor="start">ILLUSTRATIVE MOCKUP · demonstration data · not a live railroad</text>
+<text x="20" y="44" fill="#f5f7fa" font-size="28" font-weight="bold" text-anchor="start">LCS Modules</text>
+<rect x="695" y="17" width="85" height="48" rx="6" fill="#c50016" stroke="#7b9cab" stroke-width="1"/>
+<text x="737.5" y="45.9" fill="#f5f7fa" font-size="14" font-weight="bold" text-anchor="middle">ALL STOP</text>
+<rect x="18" y="83" width="763" height="502" rx="6" fill="#102858" stroke="#6884b3" stroke-width="1"/>
+<text x="34" y="120" fill="#f5f7fa" font-size="25" font-weight="bold" text-anchor="start">My LCS Modules</text>
+<text x="501" y="118" fill="#f5f7fa" font-size="17" font-weight="normal" text-anchor="start">Row Height</text>
+<rect x="610" y="91" width="155" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="687.5" y="118.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Small  ▾</text>
+<rect x="34" y="148" width="235" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="151.5" y="175.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">TMCC ID</text>
+<rect x="283" y="148" width="235" height="42" rx="6" fill="#08728c" stroke="#60c5e7" stroke-width="2"/>
+<text x="400.5" y="175.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Module Type</text>
+<rect x="532" y="148" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="648.5" y="175.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Scope</text>
+<rect x="34" y="208" width="731" height="63" rx="6" fill="#252f37" stroke="#658398" stroke-width="1"/>
+<text x="49" y="246" fill="#f5f7fa" font-size="22" font-weight="bold" text-anchor="start">AMC2</text>
+<text x="171" y="246" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">ID 25</text>
+<text x="298" y="246" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">ACC · motor and lamp outputs</text>
+<rect x="34" y="283" width="731" height="63" rx="6" fill="#252f37" stroke="#658398" stroke-width="1"/>
+<text x="49" y="321" fill="#f5f7fa" font-size="22" font-weight="bold" text-anchor="start">ASC2</text>
+<text x="171" y="321" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">ID 30</text>
+<text x="298" y="321" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">ACC 30–37 · accessory mode</text>
+<rect x="34" y="358" width="731" height="63" rx="6" fill="#252f37" stroke="#658398" stroke-width="1"/>
+<text x="49" y="396" fill="#f5f7fa" font-size="22" font-weight="bold" text-anchor="start">BPC2</text>
+<text x="171" y="396" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">ID 1</text>
+<text x="298" y="396" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">ACC 1–8 · power blocks</text>
+<rect x="34" y="433" width="731" height="63" rx="6" fill="#252f37" stroke="#658398" stroke-width="1"/>
+<text x="49" y="471" fill="#f5f7fa" font-size="22" font-weight="bold" text-anchor="start">IR</text>
+<text x="171" y="471" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start">ID 50</text>
+<text x="298" y="471" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">ACC · configured action</text>
+<rect x="34" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="150.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Cancel</text>
+<rect x="283" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="399.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Back</text>
+<rect x="532" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="648.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Close</text>
+</svg>

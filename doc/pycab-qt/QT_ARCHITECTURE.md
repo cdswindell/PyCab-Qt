@@ -10,7 +10,7 @@ QML describes the visible controls, their geometry, gestures, and bindings. PySi
 
 The applications share domain controllers and interaction components. PyControls is a different composition of those components, rather than a second implementation of accessory, switch, or route operation. A Steam Deck cab likewise uses two instances of the cab workspace inside one application, rather than running two separate applications.
 
-For operating instructions and screenshots, use the [PyCab manual](README.md) and [PyControls guide](../qt-layout-controller.md). This document explains their internals.
+For operating instructions and screenshots, use the [PyCab manual](../PYCAB.md) and [PyControls guide](../PYCONTROLS.md). This document explains their internals.
 
 ## 2. Design rules
 
@@ -294,7 +294,7 @@ Repeated `-panels` arguments configure independent pane menus. `-first-screen` s
 
 Track Power combines eligible state-backed power districts and explicitly identified operating-accessory power operations. Selection and live feedback continue through the backing controller rather than guessing that every configured operation sharing an address is a power switch. Motor/operating/Info/Admin content reuses the corresponding Qt components. [`LaunchPadController`](../../src/pytrain_ui/qt/launch_controller.py) supplies command feedback, sequence/countdown status, and timed controls without a legacy Launch Pad window.
 
-The detailed launch flags, panel behavior, scaling rules, and buttons-file examples remain in the [PyControls guide](../qt-layout-controller.md).
+Current launch flags, panel behavior, and scaling choices are described in the [PyControls guide](../PYCONTROLS.md). Historical buttons-file examples remain in the [archived layout-controller guide](../deprecated/qt-layout-controller.md#launch-from-buttonspy); verify custom integrations against the current API.
 
 ## 17. Assets, network information, and haptics
 
@@ -333,7 +333,7 @@ Admin delegates runtime lifecycle changes to PyTrain. PyCab registers its own
 restart command and installation-specific updater with that runtime. Source
 updates pull the checkout and install the selected requirements file; package
 updates upgrade the installed PyCab variant. Restart preserves initial arguments
-and the current echo/debug choices. The [README maintenance section](../../README.md#maintenance)
+and the current echo/debug choices. The [PyCab maintenance section](../PYCAB.md#manage-pytrain-and-exit)
 describes Local/All scope and the local update-availability indication.
 
 PyCab-Qt owns the Qt GUIs, controller input, and their tests. PyTrain supplies the
@@ -364,7 +364,7 @@ Use the smallest affected native scenarios while developing. Before check-in, ru
 ../bin/python -m ruff format --check .
 ```
 
-Routine local tox and GitHub checks run unit tests on Python 3.11–3.14 and the representative native GUI smoke suite. Full native verification runs before releases or on demand. The [README](../../README.md#development-and-release) describes the current commands and worker policy; software checks do not replace physical-device acceptance.
+Routine local tox and GitHub checks run unit tests on Python 3.11–3.14 and the representative native GUI smoke suite. Full native verification runs before releases or on demand. The [local tox configuration](../../tox.ini) and [release-check workflow](../../.github/workflows/release-checks.yml) define the current selections and worker policy; software checks do not replace physical-device acceptance.
 
 ### Adding or changing a feature
 

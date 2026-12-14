@@ -12,7 +12,7 @@ The highest priority is synchronous command delivery: the client transport
 connects with a five-second timeout, then removes that timeout before waiting
 for the server response. Retries can extend the wait further. Calling this
 transport from a Qt slot can therefore stop input and painting indefinitely.
-See [CommBufferProxy.enqueue_command](../../src/pytrain/comm/comm_buffer.py).
+See [CommBufferProxy.enqueue_command](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/comm/comm_buffer.py).
 
 ## Risk register
 
@@ -239,7 +239,7 @@ Selected-engine/Train Link/cab capture and application costs remain open.
 
 Sources: [EngineCatalogController](../../src/pytrain_ui/qt/catalog_controller.py),
 [AccessoryCatalogController](../../src/pytrain_ui/qt/accessory_controller.py),
-[ConfiguredAccessorySet.from_file](../../src/pytrain/gui/accessories/configured_accessory.py),
+[ConfiguredAccessorySet.from_file](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/accessories/configured_accessory.py),
 [OpsController](../../src/pytrain_ui/qt/ops_controller.py), and
 [LayoutController](../../src/pytrain_ui/qt/layout_controller.py).
 
@@ -345,7 +345,7 @@ Initial pre-event-loop capture remains part of the open G11 startup discussion.
 
 Sources: [OpsController](../../src/pytrain_ui/qt/ops_controller.py),
 [StateInfoController](../../src/pytrain_ui/qt/state_info_controller.py), and
-[state synchronization](../../src/pytrain/db/component_state.py).
+[state synchronization](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/db/component_state.py).
 
 Active-engine working-set capture is now also isolated. Production selection,
 dismissal, pruning, Bluetooth alias deduplication, train membership, activity
@@ -467,7 +467,7 @@ geometry assertions. See
 
 Sources: [CabController](../../src/pytrain_ui/qt/cab_controller.py),
 [ArtworkLoader](../../src/pytrain_ui/qt/artwork.py), and
-[path lookup](../../src/pytrain/utils/path_utils.py).
+[path lookup](https://github.com/cdswindell/PyLegacy/blob/master/src/pytrain/utils/path_utils.py).
 
 ## G09 Admin status and closing during synchronization
 

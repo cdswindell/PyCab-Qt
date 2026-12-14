@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="630" viewBox="0 0 800 630" role="img" aria-label="LCS Review and Configure">
+<style>text{font-family:Arial,Helvetica,sans-serif} .body{fill:#f5f7fa}</style>
+<rect x="4" y="4" width="792" height="592" rx="12" fill="#102858" stroke="#62b8f0" stroke-width="6"/>
+<text x="12" y="620" fill="#526477" font-size="12" font-weight="normal" text-anchor="start">ILLUSTRATIVE MOCKUP · demonstration data · not a live railroad</text>
+<text x="20" y="43" fill="#f5f7fa" font-size="28" font-weight="bold" text-anchor="start">LCS Modules</text>
+<rect x="695" y="17" width="85" height="48" rx="6" fill="#c50016" stroke="#7b9cab" stroke-width="1"/>
+<text x="737.5" y="45.9" fill="#f5f7fa" font-size="14" font-weight="bold" text-anchor="middle">ALL STOP</text>
+<rect x="18" y="82" width="763" height="503" rx="6" fill="#102858" stroke="#6884b3" stroke-width="1"/>
+<text x="36" y="125" fill="#f5f7fa" font-size="27" font-weight="bold" text-anchor="start">Review and Configure</text>
+<text x="36" y="167" fill="#f5f7fa" font-size="22" font-weight="normal" text-anchor="start">Example: Lionel LCS BPC2 · ACC base ID 1</text>
+<text x="36" y="202" fill="#b3c9df" font-size="20" font-weight="normal" text-anchor="start">Assigned outputs: ACC 1–8</text>
+<rect x="34" y="224" width="731" height="71" rx="6" fill="#503b1c" stroke="#d7b373" stroke-width="1"/>
+<text x="48" y="251" fill="#ffdc98" font-size="20" font-weight="bold" text-anchor="start">Configuration switches track-block relays Off.</text>
+<text x="48" y="278" fill="#ffdc98" font-size="18" font-weight="normal" text-anchor="start">Restore the intended blocks after configuration.</text>
+<text x="36" y="335" fill="#f5f7fa" font-size="21" font-weight="bold" text-anchor="start">Follow this module’s programming instructions.</text>
+<text x="36" y="372" fill="#f5f7fa" font-size="19" font-weight="normal" text-anchor="start">Review the address, mode, options, and manual steps.</text>
+<text x="36" y="408" fill="#f5f7fa" font-size="19" font-weight="normal" text-anchor="start">Put the physical module into the instructed programming state.</text>
+<text x="36" y="444" fill="#f5f7fa" font-size="19" font-weight="normal" text-anchor="start">Configure sends the sequence; watch the status below.</text>
+<text x="36" y="485" fill="#b3c9df" font-size="18" font-weight="normal" text-anchor="start">Status: not configured in this illustrative example</text>
+<rect x="34" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="150.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Close</text>
+<rect x="283" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="399.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Back</text>
+<rect x="532" y="530" width="233" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="648.5" y="557.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Configure</text>
+</svg>

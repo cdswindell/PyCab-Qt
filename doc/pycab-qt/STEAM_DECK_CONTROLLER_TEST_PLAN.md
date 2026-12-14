@@ -342,7 +342,7 @@ every tested context. Accept accessory types independently. Run the repaired G1â
 cases on the physical device before marking overall controller behavior complete. A passing software suite
 alone does not establish physical acceptance.
 
-The current source verification is recorded in the [handoff](STEAM_DECK_HANDOFF.md) and [consolidation review](QT_CONSOLIDATION_REVIEW.md). Software captures use sample data and intercepted command delivery; they do not establish physical-device acceptance. The [user manual](README.md) shows the current Pi and Deck interface. [Local button haptics](HAPTICS.md) describes the enabled local feedback setting and remaining hardware feel checks.
+The current source verification is recorded in the [handoff](STEAM_DECK_HANDOFF.md) and [consolidation review](QT_CONSOLIDATION_REVIEW.md). Software captures use sample data and intercepted command delivery; they do not establish physical-device acceptance. The [PyCab guide](../PYCAB.md) describes the Pi and Deck interface. [Local button haptics](HAPTICS.md) describes the enabled local feedback setting and remaining hardware feel checks.
 
 ## Historical verification notes
 
@@ -364,7 +364,7 @@ December 6 software verification passed:
 No physical Deck or layout hardware was operated by these automated checks.
 
 Button-press haptics were investigated separately; see
-[Steam Deck haptic feedback](STEAM_DECK_HAPTICS.md). Haptics are not enabled by
+Steam Deck haptic feedback (retired historical file). Haptics are not enabled by
 these controller fixes. Physical rumble support must be checked on the installed
 Deck SDL device before enabling application feedback.
 

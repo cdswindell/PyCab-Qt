@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="630" viewBox="0 0 800 630" role="img" aria-label="Standalone PyRoutes roster">
+<style>text{font-family:Arial,Helvetica,sans-serif} .body{fill:#f5f7fa}</style>
+<rect x="4" y="4" width="792" height="592" rx="12" fill="#102858" stroke="#ff0000" stroke-width="6"/>
+<text x="12" y="620" fill="#526477" font-size="12" font-weight="normal" text-anchor="start">ILLUSTRATIVE MOCKUP · demonstration data · not a live railroad</text>
+<text x="400" y="47" fill="#f5f7fa" font-size="30" font-weight="bold" text-anchor="middle">Routes</text>
+<rect x="17" y="17" width="105" height="52" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="69.5" y="49.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Add…</text>
+<rect x="695" y="17" width="85" height="52" rx="6" fill="#c50016" stroke="#7b9cab" stroke-width="1"/>
+<text x="737.5" y="47.9" fill="#f5f7fa" font-size="14" font-weight="bold" text-anchor="middle">ALL STOP</text>
+<text x="18" y="102" fill="#b3c9df" font-size="16" font-weight="normal" text-anchor="start">Search routes</text>
+<rect x="18" y="108" width="648" height="39" rx="6" fill="#0a2045" stroke="#7b9cab" stroke-width="1"/>
+<text x="28" y="133.5" fill="#f5f7fa" font-size="18" font-weight="normal" text-anchor="start"></text>
+<rect x="679" y="108" width="102" height="39" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="730.0" y="133.8" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">ID</text>
+<rect x="18" y="164" width="247" height="42" rx="6" fill="#08728c" stroke="#60c5e7" stroke-width="2"/>
+<text x="141.5" y="191.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">TMCC ID</text>
+<rect x="276" y="164" width="247" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="399.5" y="191.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Name</text>
+<rect x="534" y="164" width="247" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="657.5" y="191.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Road #</text>
+<rect x="18" y="217" width="219" height="42" rx="6" fill="#08728c" stroke="#60c5e7" stroke-width="2"/>
+<text x="127.5" y="243.6" fill="#f5f7fa" font-size="16" font-weight="bold" text-anchor="middle">All</text>
+<rect x="245" y="217" width="219" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="354.5" y="243.6" fill="#f5f7fa" font-size="16" font-weight="bold" text-anchor="middle">Aligned</text>
+<rect x="472" y="217" width="219" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="581.5" y="243.6" fill="#f5f7fa" font-size="16" font-weight="bold" text-anchor="middle">Unset</text>
+<rect x="699" y="217" width="82" height="42" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="740.0" y="243.6" fill="#f5f7fa" font-size="16" font-weight="bold" text-anchor="middle">Options</text>
+<rect x="18" y="274" width="763" height="75" rx="6" fill="#255d42" stroke="#91a8ba" stroke-width="1"/>
+<rect x="25" y="281" width="68" height="61" rx="6" fill="#255d42" stroke="#b9d1e0" stroke-width="1"/>
+<text x="59" y="297" fill="#f5f7fa" font-size="12" font-weight="normal" text-anchor="middle">RTE</text>
+<text x="59" y="321" fill="#f5f7fa" font-size="25" font-weight="bold" text-anchor="middle">1</text>
+<text x="59" y="336" fill="#f5f7fa" font-size="11" font-weight="normal" text-anchor="middle">#0001</text>
+<text x="108" y="317" fill="#f5f7fa" font-size="22" font-weight="normal" text-anchor="start">Yard Departure</text>
+<rect x="548" y="292" width="105" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="600.5" y="318.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Align</text>
+<rect x="666" y="292" width="100" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="716.0" y="318.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Edit</text>
+<rect x="18" y="359" width="763" height="75" rx="6" fill="#645038" stroke="#91a8ba" stroke-width="1"/>
+<rect x="25" y="366" width="68" height="61" rx="6" fill="#645038" stroke="#b9d1e0" stroke-width="1"/>
+<text x="59" y="382" fill="#f5f7fa" font-size="12" font-weight="normal" text-anchor="middle">RTE</text>
+<text x="59" y="406" fill="#f5f7fa" font-size="25" font-weight="bold" text-anchor="middle">2</text>
+<text x="59" y="421" fill="#f5f7fa" font-size="11" font-weight="normal" text-anchor="middle">#0002</text>
+<text x="108" y="402" fill="#f5f7fa" font-size="22" font-weight="normal" text-anchor="start">Yard Arrival</text>
+<rect x="548" y="377" width="105" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="600.5" y="403.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Align</text>
+<rect x="666" y="377" width="100" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="716.0" y="403.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Edit</text>
+<rect x="18" y="444" width="763" height="75" rx="6" fill="#645038" stroke="#91a8ba" stroke-width="1"/>
+<rect x="25" y="451" width="68" height="61" rx="6" fill="#645038" stroke="#b9d1e0" stroke-width="1"/>
+<text x="59" y="467" fill="#f5f7fa" font-size="12" font-weight="normal" text-anchor="middle">RTE</text>
+<text x="59" y="491" fill="#f5f7fa" font-size="25" font-weight="bold" text-anchor="middle">3</text>
+<text x="59" y="506" fill="#f5f7fa" font-size="11" font-weight="normal" text-anchor="middle">#0003</text>
+<text x="108" y="487" fill="#f5f7fa" font-size="22" font-weight="normal" text-anchor="start">Roundhouse Lead</text>
+<rect x="548" y="462" width="105" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="600.5" y="488.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Align</text>
+<rect x="666" y="462" width="100" height="40" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="716.0" y="488.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Edit</text>
+<rect x="18" y="550" width="763" height="36" rx="6" fill="#294655" stroke="#7b9cab" stroke-width="1"/>
+<text x="399.5" y="574.3" fill="#f5f7fa" font-size="18" font-weight="bold" text-anchor="middle">Close</text>
+</svg>

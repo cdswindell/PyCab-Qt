@@ -61,7 +61,7 @@ The updated full unit suite passed 11,714 tests, with 35 skips and the two preex
 - [Qt architecture](QT_ARCHITECTURE.md): current PyCab/PyControls composition, ownership, data flow, and extension rules.
 - [Detailed migration plan](REPOSITORY_MIGRATION_PLAN.md): package ownership, original 41-path inventory, neutral APIs, configuration tools, Flatpak workflow changes, release and rollback details.
 - [Qt handoff](STEAM_DECK_HANDOFF.md): dated implementation history; the final December 10 section is the current presentation/input baseline. Older open-work notes can be superseded by later entries.
-- [Qt manual](README.md), [screenshots/provenance](SCREENSHOTS.md), and [controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md).
+- [Qt manual](../PYCAB.md), [screenshots/provenance](SCREENSHOTS.md), and [controller test plan](STEAM_DECK_CONTROLLER_TEST_PLAN.md).
 - [Consolidation review](QT_CONSOLIDATION_REVIEW.md): R1–R8 were implemented, with regression coverage; do not treat them as pending migration tasks.
 - [GUI thread risks](GUI_THREAD_RISKS.md): G01–G09 fixes and explicit G10/G11 acceptance.
 - [Native Update evaluation](UPDATE_EVALUATION.md): evaluated only; repair was not implemented.
@@ -184,7 +184,7 @@ Preserve source commits after the old audit, especially `a8f48a3a4`, `eaed63921`
 
 ## Phase 2: make the existing non-GPIO core distribution real
 
-There is already a build path: [scripts/build_deck.py](../../scripts/build_deck.py) builds `pytrain-ogr-deck` from the same source/version as `pytrain-ogr`. **No third core package or separate core repository is needed.** The current Deck override excludes only `rpi-lgpio` and `spidev`; it still requires GPIO/Tk-facing packages. Correcting dependency metadata alone will not fix eager imports.
+There is already a build path: scripts/build_deck.py (retired historical file) builds `pytrain-ogr-deck` from the same source/version as `pytrain-ogr`. **No third core package or separate core repository is needed.** The current Deck override excludes only `rpi-lgpio` and `spidev`; it still requires GPIO/Tk-facing packages. Correcting dependency metadata alone will not fix eager imports.
 
 - Make `pytrain` imports, `Block`, GPIO exports, and CLI `GpioHandler` usage lazy/optional while retaining legacy public exports. Shutdown should clean up resources already owned without requiring absent GPIO packages. Preserve best-effort cleanup and genuine cancellation propagation.
 - Separate configured-accessory data/validation/assets from legacy GUI construction. Move shared route/engine-add/LCS models, device facts, controller profiles/input/labels, and constants into GUI-independent core modules. Proposed homes are `pytrain.accessories`, `pytrain.controls`, and `pytrain.configuration`; preserve compatibility imports at existing Tk paths.

@@ -1,401 +1,396 @@
-# Install and start PyCab-Qt
+# Install PyCab-Qt on your Raspberry Pi
 
-PyCab-Qt provides a touchscreen cab, layout controls, a Routes utility, and an LCS
-configuration utility. It communicates through PyTrain, either as a client of an
-existing PyTrain server or as the server connected to your Lionel hardware.
+This guide gets the software onto a **Raspberry Pi 5 running 64-bit Raspberry Pi
+OS Trixie with Desktop**. The same installation provides PyCab, PyControls,
+PyLCS, PyRoutes, and the `make_pycab` setup tool.
 
-Choose one of two installations:
+Use the **PyPI package method** for an operating railroad. Choose the GitHub
+method when you intend to examine or change the program's source. Both methods
+keep Python software in a private **virtual environment** rather than changing
+the Pi's system Python.
 
-1. **PyPI package in a virtual environment — preferred for normal use.** Install
-   the package and use its installed commands.
-2. **GitHub source checkout — for development or customization.** Install the
-   checkout's requirements and use its Python scripts in `cli/`.
+## Contents
 
-Python 3.11–3.14 is supported. A graphical desktop and display are needed to run
-the GUIs. Steam Deck Flatpak installation is covered separately at the end of
-this guide.
+1. [Before you begin](#before-you-begin)
+2. [Terminal and SSH](#terminal-and-ssh)
+3. [Prepare the Pi](#prepare-the-pi)
+4. [Choose organized folders](#choose-organized-folders)
+5. [Method 1: install the PyPI package](#method-1-install-the-pypi-package)
+6. [Method 2: install from GitHub](#method-2-install-from-github)
+7. [Choose the railroad connection](#choose-the-railroad-connection)
+8. [Create a launcher](#create-a-launcher)
+9. [Start again and update](#start-again-and-update)
+10. [Other computers](#other-computers)
+11. [Troubleshooting](#troubleshooting)
+12. [Sources](#sources)
+13. [Glossary](#glossary)
+14. [Index](#index)
 
-## Install a Python package
+## Before you begin
 
-Create a virtual environment using a supported Python interpreter. These examples
-use Linux/macOS shell syntax and put the environment beside the application
-working directory; those directories do not have to be together.
+You need:
+
+- A Pi 5, suitable power supply, display, and a working graphical desktop.
+- A network connection to your railroad. Internet access is needed to download
+  the software and updates.
+- A **Lionel Base 3**, reached directly by this Pi or through another computer
+  already running a **PyTrain Server**. A **Lionel LCS SER2 module** can provide
+  the additional serial connection when your layout uses it.
+- The account name and password you chose while installing Raspberry Pi OS.
+
+Choose the **64-bit Desktop** edition in Raspberry Pi Imager. The Lite edition
+does not supply the desktop used by these programs. Current PySide6 6.12.1 ARM64
+wheels require glibc 2.39 or newer; Trixie provides glibc 2.41 and Python 3.13.
+An older OS or a 32-bit installation can therefore need a different solution;
+do not assume the commands below apply unchanged.
+[Raspberry Pi OS editions](https://www.raspberrypi.com/documentation/computers/os.html),
+[PySide6 package requirements](https://pypi.org/project/PySide6/6.12.1/),
+[Trixie Python](https://packages.debian.org/trixie/python3-venv),
+and [Trixie system library](https://packages.debian.org/trixie/libc6).
+
+## Terminal and SSH
+
+**Terminal** is a window where you give the Pi short written instructions. Open
+the Terminal icon on the Pi's desktop. Paste or type one command, then press
+Enter. Copy only the commands inside the boxes; they do not include a prompt.
+`sudo` asks the Pi to perform an operating-system task as administrator. A
+password entry may show no characters while you type.
+
+**SSH** lets you use the Pi's Terminal from another computer. It is useful for
+installation and updates, but it does **not** display the Pi's desktop. Enable it
+in Raspberry Pi Imager's remote-access options or the Pi's **Control Centre →
+Interfaces → SSH** setting. Connect from the other computer with your own account
+and the Pi's hostname, for example:
 
 ```sh
-python3 -m venv "$HOME/PyCabEnv"
-. "$HOME/PyCabEnv/bin/activate"
-mkdir -p "$HOME/PyCab"
-cd "$HOME/PyCab"
+ssh yourname@railroad-pi.local
 ```
 
-On a Raspberry Pi using GPIO:
+Replace both names with the ones you chose. You can use the Pi's IP address
+instead of its hostname. For the graphical programs, use the Pi's desktop
+directly or a desktop-sharing connection such as Raspberry Pi Connect or VNC.
+Do the first graphical setup from that desktop. See
+[Raspberry Pi's remote-access instructions](https://www.raspberrypi.com/documentation/computers/remote-access.html).
+
+## Prepare the Pi
+
+Install the Python environment tools and the common display libraries:
 
 ```sh
+sudo apt update
+sudo apt install python3-venv python3-pip libegl1 libopengl0 libxkbcommon0 libxcb-cursor0
+```
+
+Many display libraries are already on a Desktop installation; `apt` keeps those
+installed copies. `libxcb-cursor0` also supports Qt's X11 display path. PySide6
+installs its matching Qt libraries, so you do not need Qt Creator or Qt development
+packages just to run PyCab.
+[Qt for Python installation](https://doc.qt.io/qtforpython-6/gettingstarted.html).
+
+The normal Raspberry Pi package, `pycab-qt`, includes GPIO support through its
+PyTrain dependency. On Trixie's Python 3.13, its current `lgpio` dependency may
+need to be compiled. Prepare its build tools and library headers before installing:
+
+```sh
+sudo apt install build-essential python3-dev swig liblgpio-dev
+```
+
+`liblgpio-dev` comes from the Raspberry Pi OS package repository. These build
+tools are for that GPIO dependency, not for compiling PyCab or Qt. Current
+published `lgpio` ARM64 wheels stop at Python 3.12.
+[GPIO installation guidance](https://github.com/waveform80/rpi-lgpio/blob/main/docs/install.rst),
+[published lgpio files](https://pypi.org/project/lgpio/0.2.2.0/#files), and the
+[Raspberry Pi package archive](https://archive.raspberrypi.org/debian/pool/main/l/lg-gpio/).
+
+If this device will never use GPIO, `pycab-qt-nogpio` is an alternative. It does
+not need the GPIO build packages above. Install **one** variant in an environment:
+the two variants provide the same program names and must not be mixed.
+
+For the GitHub method only, also install Git:
+
+```sh
+sudo apt install git
+```
+
+## Choose organized folders
+
+This arrangement keeps railroad software out of the top level of your home folder:
+
+```text
+Railroad/
+  venvs/                 Private Python environments
+    pycab/               Released package installation
+    pycab-source/        Alternative source-install environment
+  layouts/
+    main/
+      pycab/             PyCab's cache, logs, history, and saved profile
+      pycontrols/        Separate data folder if you also use PyControls
+  src/
+    PyCab-Qt/            Only needed for a GitHub installation
+```
+
+`~` and `$HOME` both refer to your home folder. You may replace `main` with your
+railroad's name; simple names without spaces are convenient in Terminal.
+
+The **working directory** is the folder the program starts from. Keep using the
+same one so its runtime files stay together. It is different from the virtual
+environment, which holds Python and installed packages. Qt also saves some
+display preferences in the account's normal application settings.
+
+## Method 1: install the PyPI package
+
+This is the preferred method. PyPI is the Python package download service. First
+create the folders and the private environment:
+
+```sh
+mkdir -p "$HOME/Railroad/venvs" "$HOME/Railroad/layouts/main/pycab" "$HOME/Railroad/layouts/main/pycontrols"
+python3 -m venv "$HOME/Railroad/venvs/pycab"
+. "$HOME/Railroad/venvs/pycab/bin/activate"
+python -m pip install --upgrade pip
 python -m pip install pycab-qt
+cd "$HOME/Railroad/layouts/main/pycab"
 ```
 
-On macOS or another device without GPIO, use this package instead:
+If you chose the no-GPIO variant, use `python -m pip install pycab-qt-nogpio`
+**instead of** the `pycab-qt` installation line. The standard package installs
+`pytrain-ogr`; the no-GPIO package installs `pytrain-ogr-nogpio`. The installer
+chooses a version satisfying PyCab's requirements; their version numbers need
+not be identical. Do not install the other PyTrain variant alongside it.
 
-```sh
-python -m pip install pycab-qt-nogpio
-```
+The line beginning with a dot **activates** the environment for this Terminal.
+It makes `python` and the program commands refer to this private installation.
+There is no `sudo` in the `pip` commands. Raspberry Pi OS's private-environment
+procedure avoids its externally managed system-Python restriction.
+[Raspberry Pi Python environments](https://www.raspberrypi.com/documentation/computers/os.html#python).
 
-`pycab-qt` installs its `pytrain-ogr` dependency. `pycab-qt-nogpio` installs
-`pytrain-ogr-nogpio`. Do not install both PyCab variants or both PyTrain variants
-in the same environment: they provide the same modules and command names.
-No separate PyTrain installation is needed.
-
-The package installs these commands from `pyproject.toml`:
-
-| Command | Opens |
-| --- | --- |
-| `pycab-qt` | The cab |
-| `pycontrols` | Layout control panels |
-| `pyroutes-qt` | Routes roster and Route Builder |
-| `pylcs-qt` | LCS configuration and My Modules |
-| `make_pycab` | Launcher configuration; accepts terminal options too |
-
-For example, connect to a discovered PyTrain server:
+For a layout with an existing PyTrain Server, try:
 
 ```sh
 pycab-qt -client
 ```
 
-Run the other interfaces similarly:
+When the cab opens, continue with the [PyCab guide](PYCAB.md). Use
+[make_pycab](MAKE_PYCAB.md) when you want a saved launcher and desktop startup.
+
+The installed programs are:
+
+| Command | Purpose | Operating guide |
+| --- | --- | --- |
+| `pycab-qt` | Cab for engines, trains, switches, accessories, and routes | [PyCab](PYCAB.md) |
+| `pycontrols` | Layout control and status panels | [PyControls](PYCONTROLS.md) |
+| `pylcs-qt` | Lionel LCS module setup and inventory | [PyLCS](PYLCS.md) |
+| `pyroutes-qt` | Route operation and Route Builder | [PyRoutes](PYROUTES.md) |
+| `make_pycab` | Configure a PyCab or PyControls launcher | [Launcher setup](MAKE_PYCAB.md) |
+
+## Method 2: install from GitHub
+
+Use a separate environment for the source installation. A **checkout** is your
+local copy of the GitHub files. Choose this method instead of installing the
+PyCab package into the same environment.
 
 ```sh
-pycontrols -client
-pyroutes-qt -client
-pylcs-qt -client
-```
-
-Activate this environment again in a new terminal before using these command
-names. Alternatively, use the full path to an installed command, such as
-`"$HOME/PyCabEnv/bin/pycab-qt" -client`; shell activation is convenient, not a
-requirement when the environment's executable is invoked directly.
-
-## Install from GitHub
-
-Create and activate an environment, then clone the repository into it or another
-location you choose. This example follows a parent-environment layout:
-
-```sh
-mkdir -p "$HOME/dev"
-python3 -m venv "$HOME/dev/PyCab-QtEnv"
-. "$HOME/dev/PyCab-QtEnv/bin/activate"
-git clone https://github.com/cdswindell/PyCab-Qt.git "$HOME/dev/PyCab-QtEnv/PyCab-Qt"
-cd "$HOME/dev/PyCab-QtEnv/PyCab-Qt"
-```
-
-On a Raspberry Pi using GPIO, install:
-
-```sh
+mkdir -p "$HOME/Railroad/venvs" "$HOME/Railroad/src"
+python3 -m venv "$HOME/Railroad/venvs/pycab-source"
+. "$HOME/Railroad/venvs/pycab-source/bin/activate"
+python -m pip install --upgrade pip
+git clone https://github.com/cdswindell/PyCab-Qt.git "$HOME/Railroad/src/PyCab-Qt"
+cd "$HOME/Railroad/src/PyCab-Qt"
 python -m pip install -r requirements.txt
 ```
 
-On macOS or another system without GPIO, install this file instead:
+For a no-GPIO installation, use `requirements-nogpio.txt` instead. The selected
+requirements install the matching PyTrain core and the graphical dependencies.
+You do not need an editable PyCab installation.
 
-```sh
-python -m pip install -r requirements-nogpio.txt
-```
-
-Each requirements file includes the matching PyTrain core package and shared GUI
-dependencies. Install only the variant appropriate for the device. You do not need
-to install PyCab itself, including as an editable package.
-
-Run the source launchers from the checkout root:
+Launch the source scripts from the checkout's top folder:
 
 ```sh
 python cli/pycab-qt.py -client
-python cli/pycontrols.py -client
-python cli/pyroutes-qt.py -client
-python cli/pylcs-qt.py -client
-python cli/make_pycab.py
 ```
 
-These launch the checked-out code using the Python interpreter you invoke. Use
-these `cli/` scripts for a source installation; installed command names belong
-to a package installation and may otherwise run a different copy.
-
-## Choose the working directory and environment
-
-For a package installation, first `cd` to your chosen application directory, such
-as `/home/davids/PyCab`. For a source installation, `cd` to the checkout root.
-Run PyCab and `make_pycab` there so PyTrain's cache directory, logs, and history
-stay in that location. This is an application data directory, not the package's
-`site-packages` directory. The virtual environment can be elsewhere.
-
-`make_pycab` captures its current working directory and uses its own Python
-interpreter by default. To change the working directory, close the tool, change
-directories, and run it again. A saved profile does not replace this invocation's
-directory or interpreter. Qt's remembered interface preferences use the operating
-system's user settings separately from these runtime files.
-
-You can activate the virtual environment before running the tool, or invoke that
-environment's command/Python by absolute path. Its dependencies must be installed
-in the selected environment. The generated launcher invokes the selected Python
-directly, so it needs no shell activation when run manually or at desktop login.
-
-## Configure a launcher with make_pycab
-
-From the working directory, open the configuration GUI:
-
-| Installation | Command |
+| Package command | Source-checkout equivalent |
 | --- | --- |
-| Python package | `make_pycab` |
-| GitHub checkout | `python cli/make_pycab.py` |
+| `pycab-qt` | `python cli/pycab-qt.py` |
+| `pycontrols` | `python cli/pycontrols.py` |
+| `pylcs-qt` | `python cli/pylcs-qt.py` |
+| `pyroutes-qt` | `python cli/pyroutes-qt.py` |
+| `make_pycab` | `python cli/make_pycab.py` |
 
-If `~/launch_pycab.bash` exists, the GUI reads its settings without executing it.
-Readable launcher settings take precedence over saved choices, including its
-Python interpreter and working directory. Startup checkboxes reflect the existing
-desktop and autostart entries. Unrecognized or malformed parts appear as notes in
-Preview; the GUI still opens with the settings it can recover. Without a home
-launcher, it loads `.pycab-launch.json` from the current directory when present.
-CLI mode continues to use the current directory and active Python interpreter.
-Review the tabs in this order:
+Use the source form consistently. An installed command left over from another
+environment could run a different copy. For this method, the checkout root is
+also the working directory used in the examples and by source auto-detection.
 
-1. **Setup:** choose **PyCab** or **PyControls** under Application. Under
-   Connection, choose **PyTrain Client** to connect to an existing PyTrain Server,
-   or **PyTrain Server** to connect directly to Base 3. Leave the IP blank for
-   auto-discovery. Server setup always includes Base 3; optionally enable LCS SER2
-   and choose its serial port and baud rate. Under Startup, choose the desktop
-   shortcut and desktop-login autostart options. Both default to checked on Linux;
-   the status message distinguishes installed autostart from a requested change.
-2. **Options:** only settings for the selected program appear. PyCab offers the
-   initial scope (Accessory, Engine, Route, Switch, or Train), startup behavior,
-   initial Engine/Train ID (1–9999), and roster row height. Engine and Train remember
-   separate selections; an explicit ID overrides remembering for that launch.
-   An unavailable target opens the roster. PyControls first asks for the number of
-   side-by-side panels (up to four), then shows **Panel 1**, **Panel 2**, and so
-   on as tabs, each with screen checkboxes and an initial-screen choice. It also
-   offers tile columns and Launch Pad addresses. Width and height fields appear
-   beneath **Windowed**. Their gray values show this device’s
-   automatic dimensions; leave them blank to keep automatic sizing, or enter
-   dimensions to use a fixed window size. **Full Screen** uses the entire display
-   and disables those fields. Full Screen is unavailable on macOS and Windows;
-   Windowed is selected there. macOS keeps its default window dimensions.
-3. **Advanced:** **Interface scale** is available for both programs and defaults
-   to **1**. Values above 1 enlarge controls; values below 1 fit more on the
-   display. The tool detects a source checkout from its working directory;
-   otherwise it configures an installed Python package. **Execution environment**
-   in Preview shows the detected environment. The Python interpreter comes from
-   the home launcher when readable, or from the interpreter running the tool;
-   use **Browse** when another environment is intended. This tab also holds command echo, debugging, additional environment variables, and optional custom `buttons.py`
-   integration. Enable **Echo received commands** before enabling **Debug logging**
-   in the GUI.
-   Normal Qt launches do not need `buttons.py`; GPIO customization can use one.
-   The Linux `DISPLAY` fallback defaults to `:0` and is applied only when neither
-   `DISPLAY` nor `WAYLAND_DISPLAY` is set.
-4. **Configuration preview:** review the application, Client/Server role, IP or
-   auto-discovery selection, working directory, and launcher script path. The
-   working directory comes from the home launcher when readable, or from where
-   you ran the tool otherwise; cache, logs, history, and the saved profile stay there. Press **Preview** for the full launch details.
+## Choose the railroad connection
 
-Tap an editable field on a Pi to use its numeric keypad, IP keypad, or text
-keyboard. **Done** applies the entry; **Cancel** leaves the value unchanged.
+A **PyTrain Server** connects to the Lionel Base 3. A **PyTrain Client** uses that
+server, so several screens can share the railroad. If a server already exists,
+client operation is the usual choice for another touchscreen.
 
-Use **Preview** to inspect the command and paths without writing files.
-**Test launcher** runs the proposed configuration without installing startup files.
-It is disabled while the selected application is already running; close that
-application to test the launcher. **Preview** remains available.
-Close that test GUI before starting another copy. When satisfied, press
-**Install launcher**. That button writes the launcher and applies the selected
-startup options. Check the result for **Desktop autostart ENABLED** if you selected
-it. Merely selecting the checkbox or closing the tool does not install it.
-
-The tool writes:
-
-| File | Purpose |
+| Situation | Example using PyCab |
 | --- | --- |
-| `~/launch_pycab.bash` | One executable script for manual use and desktop autostart |
-| `<working directory>/.pycab-launch.json` | Saved launcher choices |
-| `~/.local/share/applications/pycab-qt.desktop` | Optional Linux application shortcut |
-| `~/.config/autostart/pycab-qt.desktop` | Optional Linux desktop-login autostart |
+| Find an existing PyTrain Server automatically | `pycab-qt -client` |
+| Use a specific PyTrain Server | `pycab-qt -server 192.168.1.20` |
+| This Pi is the server; find the Lionel Base 3 | `pycab-qt -base` |
+| This Pi is the server; use a specific Lionel Base 3 | `pycab-qt -base 192.168.1.30` |
 
-The desktop paths honor `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when set. Existing
-files generated by the tool receive dated backups when replaced. **Remove
-launcher** removes this tool's launcher/configuration and desktop integration;
-it preserves runtime data, custom Python files, and backups.
+The numbers are examples; substitute addresses from your network. `-server`
+means the **remote PyTrain Server**, not the Lionel Base 3. `-base` selects the
+direct connection to the Lionel Base 3. Do not combine client options with direct
+server options.
 
-Run the installed launcher manually with:
+These same connection options work with `pycontrols`, `pylcs-qt`, and
+`pyroutes-qt`. Source users substitute the matching script from the table above.
+For a direct **Lionel LCS SER2 module** connection in server operation, add
+`-ser2 -port /dev/ttyUSB0 -baudrate 9600` to the appropriate `-base` command.
+Use your actual serial device; `/dev/ttyUSB0` is an example, not a guarantee.
+
+## Create a launcher
+
+Open `make_pycab` from the intended working directory on the Pi's desktop. It
+helps you choose the program, connection, screen layout, and desktop startup.
+Follow the [make_pycab guide](MAKE_PYCAB.md), including its
+[PyCab](MAKE_PYCAB.md#configure-pycab) or
+[PyControls](MAKE_PYCAB.md#configure-pycontrols) section.
+
+The generated launcher is `~/launch_pycab.bash`. It remembers its Python
+environment and working directory, so a desktop shortcut does not need an
+activated Terminal. There is one default generated launcher per account;
+installing a new configuration replaces the prior generated configuration.
+
+Automatic startup is **desktop sign-in**, not a background system service. For
+unattended startup after a reboot, configure the Pi to enter its graphical desktop
+and sign in automatically as the account that installed the launcher. Review the
+Pi's desktop/login settings or `sudo raspi-config`. A password-protected desktop
+starts the application after you sign in manually.
+
+## Start again and update
+
+For a package installation in a new Terminal:
 
 ```sh
-~/launch_pycab.bash
+. "$HOME/Railroad/venvs/pycab/bin/activate"
+cd "$HOME/Railroad/layouts/main/pycab"
+pycab-qt -client
 ```
 
-It changes to the saved working directory, sets the configured environment, and
-starts the selected interface using the saved Python executable. It passes any
-extra arguments through and leaves messages on stdout and stderr. One generated
-home-directory launcher is shared by these installation choices; installing a new
-configuration replaces the previous generated launcher.
+For PyControls, use its data folder and command instead. Installed launchers and
+shortcuts already perform the directory and environment selection.
 
-### Start automatically when a Raspberry Pi boots
-
-Run the GUI setup on the Pi's graphical desktop, or use the terminal mode below.
-On **Startup**, enable **Start when I sign in to the Linux desktop**, then press
-**Install launcher** and confirm **Desktop autostart ENABLED**.
-
-This integration runs at **desktop sign-in**, not as a system service. To make it
-run unattended after boot, configure Raspberry Pi OS to boot into the graphical
-desktop and automatically log in as the same user who installed the launcher.
-Use Raspberry Pi OS's desktop/login settings or `sudo raspi-config` to select
-that behavior. Without desktop automatic login, PyCab starts after that user signs
-in manually. Reboot to confirm the desktop opens and PyCab starts with the saved
-connection and interface settings.
-
-The generated script already selects the Python environment and working directory.
-It does not need an activated terminal at boot. Use **Install launcher** again to
-apply changed launch choices; disabling the autostart checkbox takes effect when
-you press that button again.
-
-### Configure from a terminal
-
-Run without arguments for the GUI. Any terminal options select command-line mode,
-which uses the invoking interpreter and current working directory. The examples
-below are for a package installation:
+To update the package, exit the running application, activate the same
+environment, and upgrade the same variant:
 
 ```sh
-make_pycab -cli
-make_pycab -test-launch -connection client
-make_pycab -install -connection client -autostart
-make_pycab -install -connection client -address 192.168.1.20 -autostart
-make_pycab -install -connection server -address 192.168.1.30 -autostart
-make_pycab -install -scope train -tmcc-id 41 -autostart
-make_pycab -remove
-make_pycab -help
-```
-
-For a source installation, replace `make_pycab` with `python cli/make_pycab.py`.
-`-cli` previews without writing files. `-install` validates the environment and
-writes the same files as **Install launcher**. `-autostart` enables Linux desktop
-sign-in startup; `-no-autostart` disables it. Options use a single leading `-`.
-Saved choices are reused unless overridden; add `-defaults` to start fresh.
-`-interface controls` selects PyControls, and `-scope engine -tmcc-id 41` selects
-an initial engine. Use `-help` for all current options.
-
-## Connection and launch examples
-
-Use the same connection arguments with the cab, PyControls, Routes, and LCS:
-
-| Operation | Package example | Source example |
-| --- | --- | --- |
-| Discover a PyTrain server | `pycab-qt -client` | `python cli/pycab-qt.py -client` |
-| Connect to a known server | `pycab-qt -server 192.168.1.20` | `python cli/pycab-qt.py -server 192.168.1.20` |
-| Run as a server, discovering Base 3 | `pycab-qt -base` | `python cli/pycab-qt.py -base` |
-| Run as a server with a known Base 3 | `pycab-qt -base 192.168.1.30` | `python cli/pycab-qt.py -base 192.168.1.30` |
-
-`-server` supplies the remote PyTrain server address while remaining a client;
-`-base` selects direct Base 3/server operation. Client discovery is the default
-when no server-mode arguments are supplied, so `-client` may be omitted.
-`-ser2 -port /dev/ttyUSB0 -baudrate 9600` adds the direct serial connection.
-
-For an initial Train target:
-
-```sh
-pycab-qt 41 -scope train -startup target
-```
-
-Use `-full-screen` or `-windowed` to choose a display mode explicitly. Without
-either option, the normal platform default applies.
-
-Use `-scale-by 1.25` to enlarge the PyCab interface, including popups, while keeping
-the same window or fullscreen display dimensions. The default is `1`; smaller
-values fit more controls on the screen. The same option is available in PyControls.
-From `buttons.py`, use `QtCabGui(scale_by=1.25)` or `QtControlsGui(scale_by=1.25)`.
-
-Use `-startup remember` to restore the last target in the chosen Engine/Train
-scope, or `-startup roster` to open its roster. `-echo` prints received commands;
-`-debug` enables debug logging. `-help` lists the complete options. Replace the
-command with its source-script form for a GitHub installation.
-
-No `buttons.py` is needed for these standalone GUIs. See the
-[Cab manual](pycab-qt/README.md) and [PyControls guide](qt-layout-controller.md)
-for operating the interfaces.
-
-## Custom selection-aware buttons
-
-To attach custom GPIO or other code to a directly launched cab, add
-`-buttons_file buttons.py` to the package command or the source launcher. Your
-script can import `cab_selection` from `pytrain_ui`, poll its `.current` snapshot,
-and register several callbacks with separate unsubscribe functions. See
-[selection polling and callbacks](SELECTION_API.md) for working examples and
-startup/threading rules.
-
-## Update an installation
-
-For a package installation, activate its environment and upgrade the same variant:
-
-```sh
+. "$HOME/Railroad/venvs/pycab/bin/activate"
 python -m pip install --upgrade pycab-qt
 ```
 
-Use `pycab-qt-nogpio` instead for a no-GPIO installation. For a source checkout,
-run `git pull --ff-only`, then reinstall its selected requirements file with the
-same environment's Python. Exit and relaunch the application to load updated
-code. The in-app **Update PyCab** action can perform these installation-specific
-updates; see [maintenance](../README.md#maintenance) for Local/All behavior.
+Use `pycab-qt-nogpio` in the final line if that is what you installed.
 
-## Steam Deck and Flatpak
+For a source update:
 
-The released Flatpak includes PyCab-Qt, its matching no-GPIO PyTrain dependency,
-and the required Python and Qt libraries. You do not need a Python virtual
-environment, a GitHub checkout, or `make_pycab` on the Deck.
+```sh
+. "$HOME/Railroad/venvs/pycab-source/bin/activate"
+cd "$HOME/Railroad/src/PyCab-Qt"
+git pull --ff-only
+python -m pip install -r requirements.txt
+```
 
-### First installation
+Again, use the no-GPIO requirements when appropriate. If Git reports that your
+own changes prevent the update, keep those changes and resolve them before
+continuing; do not discard them just to make an update run. Relaunch to use the
+updated code. In-app maintenance also provides installation-specific updates;
+see [Manage PyTrain](PYCAB.md#manage-pytrain-and-exit).
 
-1. Switch the Deck to **Desktop Mode** and exit Steam completely.
-2. Open the [latest stable PyCab Flatpak release](https://github.com/cdswindell/PyCab-Flatpak/releases/latest).
-3. Download **PyCab-Installer.zip** and extract it.
-4. Open a terminal in the extracted directory containing `install-bundle.sh`.
-5. Ensure the Flathub runtime source is available, then run the installer:
+## Other computers
 
-   ```sh
-   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-   bash ./install-bundle.sh
-   ```
+The package supports Python 3.11–3.14. On macOS or a PC without GPIO, use a
+private environment with `pycab-qt-nogpio`, or the source checkout's
+`requirements-nogpio.txt`. Use that operating system's own Python and environment
+activation instructions; the Pi's `apt` commands are Linux instructions.
 
-   The installer verifies the bundle checksum, installs PyCab, and creates or
-   preserves the Steam shortcut and its artwork. Existing application data is
-   retained. If Steam was still running, follow the installer's instruction to
-   exit Steam and run the shortcut helper.
-6. Restart Steam. Under **Library → Non-Steam**, open PyCab's **Properties →
-   Controller** and select **Disable Steam Input**. PyCab reads the physical
-   controller directly.
-7. Return to **Gaming Mode** and launch **PyCab** from the library. With no
-   connection override, it discovers a PyTrain server on the local network.
+macOS and Windows use a window in the setup tool. `-width 800 -height 480`
+provides a useful small-screen preview, but fonts, window borders, graphics,
+touch accuracy, and physical hardware behavior can differ from a Pi.
 
-Keep the generated Steam shortcut: its host launcher handles Restart and
-verified Flatpak updates. Launching the Flatpak directly bypasses that host
-update/relaunch loop. The initial released Qt bundle is `v2.17.7`.
+Steam Deck has a separate packaged Flatpak installation. Use the
+[PyCab Flatpak release instructions](https://github.com/cdswindell/PyCab-Flatpak/releases/latest)
+rather than this Pi installation procedure; `make_pycab` is not the Flatpak installer.
 
-### Update an existing Qt installation
+## Troubleshooting
 
-From PyCab's Admin screen, select **Local** to update only the Deck. Press
-**Update Available** when a newer Flatpak is detected. Older Qt installations
-label this button **Update PyCab**; it uses the same host update path.
+| What you see | What to check |
+| --- | --- |
+| Command not found | Activate the environment used for installation, or use its executable's full path. Source users use `python cli/...` from the checkout. |
+| “externally managed environment” | The command is using system Python. Create/activate the private environment and use `python -m pip` there. |
+| No matching PySide6 distribution | Confirm a supported Python and 64-bit Trixie. `getconf LONG_BIT` should print `64`; `uname -m` should identify `aarch64`. An older OS may have an incompatible system library. |
+| `lgpio` compilation fails, or headers/SWIG are missing | Install the GPIO build prerequisites in [Prepare the Pi](#prepare-the-pi), then repeat the failed installation inside the environment. |
+| Cannot connect or discover the server | Confirm the server is running, the devices can reach each other, and that you used the PyTrain Server's address for `-server`. Try the explicit address. |
+| Cannot discover the Lionel Base 3 | Check its power/network and use its known address with `-base`. |
+| Cannot open a display | Open the program from the signed-in Pi desktop. SSH alone does not create a graphical session. Setting `DISPLAY=:0` alone does not create one or grant access. |
+| Qt reports a missing library or platform plugin | Keep the exact error. Confirm the packages above; install an identified missing runtime library rather than mixing in another Qt/PySide installation. |
+| Cannot open the serial port | Check the actual adapter path and the account's serial-device permission. A changed USB connection can change `/dev/ttyUSB0`. |
+| Screen is cramped | Use the program's display/text-size options; see [PyCab](PYCAB.md#make-the-cab-fit) or [PyControls](PYCONTROLS.md#make-the-display-fit). |
 
-PyCab closes, the host launcher downloads the latest stable bundle and checksum,
-verifies and installs the bundle, then relaunches with the same arguments.
-Application data is preserved. A failed download or checksum check leaves the
-existing installation in place and relaunches it. No installer download is
-required for a normal in-program update. **All** scope also requests updates on
-other connected nodes; use it only when that layout-wide operation is intended.
+On an X11 session, a specific missing-keyboard-library error can require
+`libxkbcommon-x11-0`. A Wayland session uses its Wayland libraries instead.
+The normal Desktop installation already supplies its display session; do not
+switch display systems merely because an unrelated error occurred.
 
-Updates are published by
-[PyCab-Flatpak](https://github.com/cdswindell/PyCab-Flatpak), separately from
-`make_pycab`. If the application or host launcher cannot start, download the
-latest installer again and use the first-installation steps to repair it.
+For a serial **permission denied** error, inspect your actual adapter and groups:
 
-## For Developers
+```sh
+ls -l /dev/ttyUSB0
+id -nG
+```
 
-Qt is a framework for building graphical applications across desktop and embedded
-platforms. Its [official introduction](https://doc.qt.io/qt-6/qt-intro.html)
-explains the framework, its tools, and its user-interface technologies.
-[Qt for Python](https://doc.qt.io/qtforpython-6/) provides PySide6, the bindings
-that let Python code use Qt 6.
+If the device belongs to `dialout` and your account is not in that group, run
+this from your normal Pi account:
 
-PyCab uses Python/PySide6 controllers with Qt Quick interfaces written in QML.
-QML describes the visible controls and their interaction; the controllers connect
-them to the PyTrain runtime. The [PyCab and PyControls architecture guide](pycab-qt/QT_ARCHITECTURE.md)
-describes the package boundaries, entry points, event loop, threads, state updates,
-shared components, and testing approach. Start there before changing GUI behavior.
+```sh
+sudo usermod -a -G dialout "$USER"
+```
+
+Then sign out of the **entire desktop** and sign back in, or reboot; closing
+Terminal alone does not refresh the desktop's group membership. Use your actual
+device path in the check. USB serial adapters do not require enabling the Pi's
+separate GPIO UART. [Debian's serial-access group guidance](https://wiki.debian.org/SystemGroups/).
+
+## Sources
+
+Installation prerequisites were checked against current project requirements and
+these upstream references. They describe package support; they do not substitute
+for trying the installation on your particular display and Pi.
+
+- [Raspberry Pi OS and Python](https://www.raspberrypi.com/documentation/computers/os.html)
+- [Raspberry Pi remote access](https://www.raspberrypi.com/documentation/computers/remote-access.html)
+- [Qt for Python installation](https://doc.qt.io/qtforpython-6/gettingstarted.html)
+- [PySide6 6.12.1 distributions](https://pypi.org/project/PySide6/6.12.1/)
+- [Trixie Python environments](https://packages.debian.org/trixie/python3-venv)
+- [Trixie Qt cursor runtime](https://packages.debian.org/trixie/libxcb-cursor0)
+- [rpi-lgpio installation and incompatible GPIO packages](https://github.com/waveform80/rpi-lgpio/blob/main/docs/install.rst)
+- [lgpio published wheels](https://pypi.org/project/lgpio/0.2.2.0/#files)
+- [Raspberry Pi GPIO library packages](https://archive.raspberrypi.org/debian/pool/main/l/lg-gpio/)
+
+## Glossary
+
+- **Activate:** tell the current Terminal to use the chosen private Python environment.
+- **Checkout:** a local copy of a GitHub repository.
+- **Client / Server:** the touchscreen using a shared connection / the PyTrain device connected to the railroad.
+- **GPIO:** the Pi's general-purpose input/output pins, used by custom hardware integrations.
+- **IP address:** a network address such as `192.168.1.20`.
+- **Launcher:** a small file that starts a program with your chosen settings.
+- **PyPI:** the download service for released Python packages.
+- **SSH:** a remote Terminal connection, not desktop sharing.
+- **Terminal:** a window for written commands.
+- **Virtual environment:** a private Python installation area for one set of software.
+- **Working directory:** the startup folder used for runtime files and saved configuration.
+
+## Index
+
+[64-bit OS](#before-you-begin) · [Automatic startup](#create-a-launcher) ·
+[Connection](#choose-the-railroad-connection) · [Folders](#choose-organized-folders) ·
+[GitHub](#method-2-install-from-github) · [GPIO prerequisites](#prepare-the-pi) ·
+[make_pycab](#create-a-launcher) · [Packages](#method-1-install-the-pypi-package) ·
+[Serial connection](#choose-the-railroad-connection) · [SSH](#terminal-and-ssh) ·
+[Terminal](#terminal-and-ssh) · [Troubleshooting](#troubleshooting) ·
+[Updates](#start-again-and-update) · [Virtual environments](#method-1-install-the-pypi-package)
