@@ -4,6 +4,7 @@ import logging
 import os
 import queue
 import struct
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import Mock
@@ -2496,7 +2497,9 @@ def test_provider_logs_the_trigger_travel_with_its_thresholds(caplog: pytest.Log
     assert "was_pressed=True" in traced[1], "the release is reported against the squeeze it ends"
 
 
-def test_provider_logs_a_poll_that_stalled_during_a_hold(caplog: pytest.LogCaptureFixture) -> None:
+def test_provider_logs_a_poll_that_stalled_during_a_hold(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # A hold is timed from the poll, so a Tk loop that stalls costs the measurement the time
     # it was away: the gap gets a line of its own rather than being left to be inferred from
     # a hold that came out shorter than it felt.
@@ -2504,17 +2507,34 @@ def test_provider_logs_a_poll_that_stalled_during_a_hold(caplog: pytest.LogCaptu
     pygame.event = SimpleNamespace(get=lambda: [])
     provider = SteamDeckInputProvider(_startup_profile(), pygame_module=pygame, clock=_clock(0.0))
 
+    # Diagnostics intentionally have a separate clock; replace this module's namespace,
+    # not the shared time module or the injected hold clock.
+    monkeypatch.setitem(vars(steam_deck_input_module), "time", SimpleNamespace(monotonic=_clock(0.0, 1.0)))
     with caplog.at_level("DEBUG"):
         provider.poll()
-        # A button down and the last poll a second ago: what a stalled loop leaves behind.
         provider._long_press_pressed_at[5] = 0.0
-        provider._diag_poll_at -= 1.0
         provider._diag_poll()
 
     stalled = [message for message in caplog.messages if message.startswith(f"{DIAG}[poll]")]
     assert len(stalled) == 1, "the poll before the stall was on time and says nothing"
     assert "stalled gap=1.0" in stalled[0]
     assert "polls=1 into a hold" in stalled[0]
+
+
+@pytest.mark.parametrize("offset,stalled", [(-0.000001, False), (0.0, True), (0.000001, True)])
+def test_provider_poll_diagnostic_uses_exact_threshold(
+    offset: float, stalled: bool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = SteamDeckInputProvider(_startup_profile(), pygame_module=SimpleNamespace(), clock=lambda: 0.0)
+    gap = float(provider._long_press_seconds * steam_deck_input_module.DIAG_POLL_STALL_FRACTION) + offset
+    monkeypatch.setitem(vars(steam_deck_input_module), "time", SimpleNamespace(monotonic=_clock(0.0, gap)))
+    with caplog.at_level("DEBUG"):
+        provider._diag_poll()
+        provider._long_press_pressed_at[5] = 0.0
+        provider._diag_poll()
+    messages = [message for message in caplog.messages if message.startswith(f"{DIAG}[poll]")]
+    assert messages == ([f"{DIAG}[poll] stalled gap={gap:.3f}s polls=1 into a hold"] if stalled else [])
+    assert provider._diag_poll_gap == gap
 
 
 def test_provider_diagnostics_are_inert_without_debug(
@@ -3281,7 +3301,7 @@ def test_provider_without_touchpad_support_processes_joystick_only() -> None:
     assert [a.name for a in actions] == ["throttle"]
 
 
-def test_provider_start_allows_touchpad_events_and_opens_controller() -> None:
+def test_provider_start_allows_touchpad_events_and_opens_controller(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[object] = []
     opened: list[int] = []
 
@@ -3300,6 +3320,7 @@ def test_provider_start_allows_touchpad_events_and_opens_controller() -> None:
     def joystick(_index: int):
         device = SimpleNamespace()
         device.init = lambda: None
+        device.quit = lambda: calls.append("joystick.quit")
         device.get_instance_id = lambda: 7
         # Exact pygame API names are required by the fake device.
         # noinspection SpellCheckingInspection
@@ -3331,16 +3352,24 @@ def test_provider_start_allows_touchpad_events_and_opens_controller() -> None:
     )
     provider = SteamDeckInputProvider(_touchpad_profile(), pygame_module=pygame)
 
-    provider.start()
+    discover = Mock(return_value=[])
+    monkeypatch.setattr(steam_deck_input_module, "_find_deck_hidraw_paths", discover)
+    try:
+        provider.start()
+        assert ("allowed", (1, 2, 3, 6, 4, 5, 7, 8, 9)) in calls
+        assert "subsystem.init" in calls
+        assert "controller.opened" in calls
+        assert opened == [0]
+        assert provider._controllers == {7: provider._controllers[7]}
+        discover.assert_called_once_with()
+        assert provider._hidraw_readers == []
+    finally:
+        provider.stop()
+    assert calls[-2:] == ["joystick.quit", "controller.quit"]
+    assert provider._joysticks == provider._controllers == {}
 
-    assert ("allowed", (1, 2, 3, 6, 4, 5, 7, 8, 9)) in calls
-    assert "subsystem.init" in calls
-    assert "controller.opened" in calls
-    assert opened == [0]
-    assert provider._controllers == {7: provider._controllers[7]}
 
-
-def test_provider_start_without_controller_module_leaves_touchpad_disabled() -> None:
+def test_provider_start_without_controller_module_leaves_touchpad_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     pygame = SimpleNamespace(
         JOYAXISMOTION=1,
         JOYBUTTONDOWN=2,
@@ -3354,10 +3383,17 @@ def test_provider_start_without_controller_module_leaves_touchpad_disabled() -> 
     )
     provider = SteamDeckInputProvider(_touchpad_profile(), pygame_module=pygame)
 
-    provider.start()
-
-    assert provider._controller_module is None
-    assert provider._controllers == {}
+    discover = Mock(return_value=[])
+    monkeypatch.setattr(steam_deck_input_module, "_find_deck_hidraw_paths", discover)
+    try:
+        provider.start()
+        assert provider._controller_module is None
+        assert provider._controllers == {}
+        discover.assert_called_once_with()
+        assert provider._hidraw_readers == []
+    finally:
+        provider.stop()
+    assert not provider._started
 
 
 def test_remove_device_resets_touch_finger_state() -> None:
@@ -3407,8 +3443,9 @@ def test_decode_deck_pads_reads_touch_bits_and_coordinates() -> None:
 
 # The fixture seeds the native input provider's private device state deliberately.
 # noinspection PyProtectedMember
-def _native_deck_provider(events: list[SimpleNamespace]):
-    provider = SteamDeckInputProvider(ControlProfile.load(), pygame_module=_touchpad_pygame(events))
+def _native_deck_provider(events: list[SimpleNamespace], *, clock: Callable[[], float] = lambda: 0.0):
+    # Synthetic queued reports have no ambient age; expiry tests advance their own clock.
+    provider = SteamDeckInputProvider(ControlProfile.load(), pygame_module=_touchpad_pygame(events), clock=clock)
     provider._joysticks[7] = SimpleNamespace(get_name=lambda: "Steam Virtual Gamepad")
     provider._hidraw_queue = queue.Queue()
     return provider
@@ -3495,16 +3532,31 @@ def test_native_deck_filter_preserves_external_gamepads_and_sdl_fallback(native)
 
 
 def test_native_deck_filter_does_not_take_triggers_or_buttons():
-    provider = _native_deck_provider(
-        [
-            SimpleNamespace(type=1, instance_id=7, axis=5, value=1.0),
-            SimpleNamespace(type=1, instance_id=7, axis=5, value=-1.0),
-            SimpleNamespace(type=2, instance_id=7, button=1),
-        ]
-    )
+    now: list[float] = [0.0]
+    events = [SimpleNamespace(type=1, instance_id=7, axis=5, value=1.0)]
+    provider = _native_deck_provider(events, clock=lambda: now[0])
     assert provider._hidraw_queue is not None, "Native fixture must create its report queue"
     provider._hidraw_queue.put(("report", "/dev/hidraw3", _deck_state_report()))
+    assert provider.poll() == []
+    now[0] = 0.1
+    events[:] = [
+        SimpleNamespace(type=1, instance_id=7, axis=5, value=-1.0),
+        SimpleNamespace(type=2, instance_id=7, button=1),
+    ]
     assert [a.name for a in provider.poll()] == [STARTUP_IMMEDIATE, "bell"]
+
+
+@pytest.mark.parametrize("age,expired", [(0.999999, False), (1.0, False), (1.000001, True)])
+def test_native_deck_reader_age_boundary_is_explicit(age: float, expired: bool):
+    now: list[float] = [0.0]
+    provider = _native_deck_provider([], clock=lambda: now[0])
+    assert provider._hidraw_queue is not None, "Native fixture must create its report queue"
+    provider._hidraw_queue.put(("report", "/dev/hidraw3", _deck_state_report()))
+    assert provider.poll() == []
+    now[0] = age
+    assert [action.name for action in provider.poll()] == (["disconnect"] if expired else [])
+    assert provider._native_deck_active
+    assert (provider._native_deck_report_at is None) == expired
 
 
 def test_native_deck_reader_timeout_clears_holds_without_accepting_emulated_input():
@@ -3649,7 +3701,7 @@ def _paddle_provider() -> SteamDeckInputProvider:
             "19": {"action": "volume_up", "target": "focused", "repeat": True},
         }
     )
-    provider = SteamDeckInputProvider(profile, pygame_module=_touchpad_pygame([]))
+    provider = SteamDeckInputProvider(profile, pygame_module=_touchpad_pygame([]), clock=lambda: 0.0)
     provider._hidraw_queue = queue.Queue()
     return provider
 
@@ -3719,9 +3771,24 @@ def test_capability_warning_ignores_paddles_sdl_does_not_report() -> None:
 
 
 def _hidraw_provider() -> SteamDeckInputProvider:
-    provider = SteamDeckInputProvider(_touchpad_profile(), pygame_module=_touchpad_pygame([]))
+    provider = SteamDeckInputProvider(_touchpad_profile(), pygame_module=_touchpad_pygame([]), clock=lambda: 0.0)
     provider._hidraw_queue = queue.Queue()
     return provider
+
+
+@pytest.mark.parametrize("factory", [lambda: _native_deck_provider([]), _paddle_provider, _hidraw_provider])
+def test_synthetic_native_readers_have_no_ambient_input_age(factory, monkeypatch: pytest.MonkeyPatch):
+    def ambient_clock():
+        raise AssertionError("Synthetic native input must use its explicit age clock")
+
+    monkeypatch.setitem(vars(steam_deck_input_module), "time", SimpleNamespace(monotonic=ambient_clock))
+    provider = factory()
+    assert provider._clock() == 0.0
+    assert provider._hidraw_queue is not None, "Native fixture must create its report queue"
+    provider._hidraw_queue.put(("report", "/dev/hidraw3", _deck_state_report()))
+    assert provider._drain_hidraw_pads() == []
+    assert provider._drain_hidraw_pads() == []
+    assert provider._native_deck_report_at == 0.0
 
 
 def test_hidraw_pad_motion_emits_quilling_horn_for_bound_pads() -> None:
@@ -3811,6 +3878,7 @@ def test_start_hidraw_readers_starts_thread_when_deck_node_present(monkeypatch: 
 
     monkeypatch.setattr(module, "_find_deck_hidraw_paths", lambda: ["/dev/hidraw-fake"])
     started: list[str] = []
+    stopped: list[str] = []
 
     class _FakeReader:
         def __init__(self, path: str, _out_queue: queue.Queue) -> None:
@@ -3823,19 +3891,24 @@ def test_start_hidraw_readers_starts_thread_when_deck_node_present(monkeypatch: 
 
         def stop(self) -> None:
             self.stopped = True
+            stopped.append(self.path)
 
     monkeypatch.setattr(module, "_HidrawTrackpadReader", _FakeReader)
     provider = SteamDeckInputProvider(_touchpad_profile(), pygame_module=_touchpad_pygame([]))
 
-    provider._start_hidraw_readers()
-
-    assert started == ["/dev/hidraw-fake"]
-    assert provider._hidraw_queue is not None
-
-    provider._stop_hidraw_readers()
-
+    try:
+        provider._start_hidraw_readers()
+        assert started == ["/dev/hidraw-fake"]
+        assert provider._hidraw_queue is not None
+        readers = tuple(provider._hidraw_readers)
+    finally:
+        provider.stop()
+    assert all(reader.stopped for reader in readers)
     assert provider._hidraw_readers == []
     assert provider._hidraw_queue is None
+    assert stopped == started == ["/dev/hidraw-fake"]
+    provider.stop()
+    assert stopped == ["/dev/hidraw-fake"], "Repeated cleanup must not stop the same reader twice"
 
 
 def test_find_deck_hidraw_paths_returns_list() -> None:
