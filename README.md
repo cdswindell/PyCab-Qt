@@ -18,23 +18,23 @@ and reported equipment states appear on the screen.
 
 | I want to… | Use | Read and do this |
 | --- | --- | --- |
-| Operate engines, trains, switches, accessories, and routes from one cab | **PyCab** (`pycab-qt`) | [Install](doc/INSTALLATION.md), [configure its launcher](doc/MAKE_PYCAB.md#configure-pycab), then follow the [PyCab guide](doc/PYCAB.md). |
-| Watch layout status and reach switches, track power, and other controls quickly | **PyControls** (`pycontrols`) | [Install](doc/INSTALLATION.md), [choose your control panels](doc/MAKE_PYCAB.md#configure-pycontrols), then follow the [PyControls guide](doc/PYCONTROLS.md). |
-| Set up supported Lionel LCS modules and inspect the modules found on my layout | **PyLCS** (`pylcs-qt`) | [Install](doc/INSTALLATION.md), then follow the [PyLCS guide](doc/PYLCS.md). |
-| Build, edit, and align routes without opening the cab | **PyRoutes** (`pyroutes-qt`) | [Install](doc/INSTALLATION.md), then follow the [PyRoutes guide](doc/PYROUTES.md). |
+| Operate engines, trains, switches, accessories, and routes from one cab | **PyCab** (`pycab-qt`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), [configure its launcher](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md#configure-pycab), then follow the [PyCab guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md). |
+| Watch layout status and reach switches, track power, and other controls quickly | **PyControls** (`pycontrols`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), [choose your control panels](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md#configure-pycontrols), then follow the [PyControls guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md). |
+| Set up supported Lionel LCS modules and inspect the modules found on my layout | **PyLCS** (`pylcs-qt`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), then follow the [PyLCS guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md). |
+| Build, edit, and align routes without opening the cab | **PyRoutes** (`pyroutes-qt`) | [Install](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md), then follow the [PyRoutes guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md). |
 
 A **power district** is a section of track whose power you control separately.
 **Track Power** is the screen name for that job. A **Lionel LCS BPC2 module** is
 hardware that can switch those districts. These names therefore describe the
 same operating task, but the district, the screen, and the module are different
-parts of it. [See an example](doc/PYCONTROLS.md#track-power-and-power-districts).
+parts of it. [See an example](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md#track-power-and-power-districts).
 
 ## Get running on a Raspberry Pi
 
 Use a Raspberry Pi 5 with **64-bit Raspberry Pi OS Trixie with Desktop** and a
 working network connection. The preferred installation is the released PyPI
 package in its own Python virtual environment. The
-[installation guide](doc/INSTALLATION.md) explains those terms, lists the packages
+[installation guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) explains those terms, lists the packages
 needed on the Pi, and gives copyable commands. It also documents installation
 from GitHub for people who want to work with the source.
 
@@ -42,7 +42,7 @@ Keep the software, its Python environment, and your railroad's saved data in
 organized folders under `~/Railroad`. After installation, run `make_pycab` from
 the intended data folder. It creates a launcher for **either PyCab or
 PyControls**, with an optional desktop shortcut and automatic start at desktop
-sign-in. The [make_pycab guide](doc/MAKE_PYCAB.md) walks through the choices.
+sign-in. The [make_pycab guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) walks through the choices.
 PyLCS and PyRoutes use their own commands; they do not require a launcher made
 by that tool.
 
@@ -50,25 +50,25 @@ by that tool.
 
 | Guide | What you will find |
 | --- | --- |
-| [Installation](doc/INSTALLATION.md) | Prepare the Pi, install a package or source checkout, connect to PyTrain, update, and troubleshoot startup. |
-| [make_pycab](doc/MAKE_PYCAB.md) | Set up PyCab or PyControls, understand Preview, install a launcher, and arrange desktop startup. |
-| [PyCab](doc/PYCAB.md) | Select equipment, drive, use sound and lighting controls, operate accessories, and manage the connection. |
-| [PyControls](doc/PYCONTROLS.md) | Choose panels, operate compact tiles, adjust text size, and use motors, operating accessories, and Launch Pad. |
-| [PyLCS](doc/PYLCS.md) | Find Lionel LCS modules, choose modes and addresses, review assignments, and configure a module. |
-| [PyRoutes](doc/PYROUTES.md) | Find and align routes, build a route, and save or discard edits. |
+| [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | Prepare the Pi, install a package or source checkout, connect to PyTrain, update, and troubleshoot startup. |
+| [make_pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | Set up PyCab or PyControls, understand Preview, install a launcher, and arrange desktop startup. |
+| [PyCab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md) | Select equipment, drive, use sound and lighting controls, operate accessories, and manage the connection. |
+| [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | Choose panels, operate compact tiles, adjust text size, and use motors, operating accessories, and Launch Pad. |
+| [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | Find Lionel LCS modules, choose modes and addresses, review assignments, and configure a module. |
+| [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | Find and align routes, build a route, and save or discard edits. |
 
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
-use demonstration names and addresses. The [older user documents](doc/deprecated/README.md)
+use demonstration names and addresses. The [older user documents](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/deprecated/README.md)
 are retained for reference; use the guides above for current instructions.
 
 ## For contributors
 
-Start with [Qt and PySide explained](doc/QT_PYSIDE.md), then the
-[PyCab and PyControls architecture](doc/pycab-qt/QT_ARCHITECTURE.md).
+Start with [Qt and PySide explained](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/QT_PYSIDE.md), then the
+[PyCab and PyControls architecture](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/QT_ARCHITECTURE.md).
 The architecture describes the Python controllers, QML screens, PyTrain boundary,
-event loop, and testing. [Linux soak testing](doc/ci/LINUX_SOAK.md),
-[controller input](doc/pycab-qt/WORKSPACE_INPUT.md), and the
-[selection API](doc/SELECTION_API.md) remain active technical references.
+event loop, and testing. [Linux soak testing](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/ci/LINUX_SOAK.md),
+[controller input](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/WORKSPACE_INPUT.md), and the
+[selection API](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/SELECTION_API.md) remain active technical references.
 
 The installed commands are `pycab-qt`, `pycontrols`, `pylcs-qt`, `pyroutes-qt`, and
 `make_pycab`. The older `pycab`, `pylcs`, `lcs`, and `pyroutes` commands belong to
@@ -84,8 +84,8 @@ the separate legacy Tk interfaces. Use the Qt command names when following these
 
 ## Index
 
-[Accessories](doc/PYCAB.md#accessories) · [Automatic startup](doc/MAKE_PYCAB.md#desktop-shortcut-and-automatic-startup) ·
-[Installation](doc/INSTALLATION.md) · [Launchers](doc/MAKE_PYCAB.md) ·
-[Lionel LCS modules](doc/PYLCS.md) · [Power districts](doc/PYCONTROLS.md#track-power-and-power-districts) ·
-[Routes](doc/PYROUTES.md) · [Text size](doc/PYCONTROLS.md#make-the-display-fit) ·
-[Troubleshooting](doc/INSTALLATION.md#troubleshooting)
+[Accessories](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md#accessories) · [Automatic startup](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md#desktop-shortcut-and-automatic-startup) ·
+[Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) · [Launchers](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) ·
+[Lionel LCS modules](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) · [Power districts](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md#track-power-and-power-districts) ·
+[Routes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) · [Text size](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md#make-the-display-fit) ·
+[Troubleshooting](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md#troubleshooting)
