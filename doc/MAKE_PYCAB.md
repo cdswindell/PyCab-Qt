@@ -218,6 +218,13 @@ The checkboxes request what **Install launcher** will apply. Changing a checkbox
 does not immediately change desktop startup. After installing, the status must
 confirm the intended result.
 
+If an older Tk setup left `pytrain.desktop` in your autostart folder and that
+entry runs `~/launch_pytrain.bash`, **Install launcher** disables the old startup
+entry after installing the new launcher. This prevents both interfaces from
+starting at the next sign-in. Preview announces the change; the installation
+result gives the dated backup's location. The old script is preserved for manual
+use. Entries for other commands are left alone.
+
 For startup after a Pi reboot without intervention, the Pi must also boot to the
 graphical desktop and automatically sign in as this account. Configure that in
 Raspberry Pi OS; the setup tool does not alter the Pi's login policy. See

@@ -9,6 +9,7 @@ from ..launch_config import (
     LaunchConfig,
     check_environment,
     install,
+    legacy_startup_notice,
     load_configuration,
     paths,
     preview,
@@ -186,12 +187,18 @@ def main(args: list[str] | None = None) -> int:
             print(
                 f"Desktop autostart: {'enabled' if autostart else 'disabled'}\nLauncher: {destinations['launcher']}\n"
             )
+            notice = legacy_startup_notice()
+            if notice:
+                print(notice)
             print(preview(config), end="")
         elif action == "install":
             version = check_environment(config)
             locations = install(config, desktop=desktop, autostart=autostart)
             print(f"Launcher installed: {locations['launcher']}\nPython {version}")
             print("Desktop autostart: " + ("ENABLED" if locations["autostart"].is_file() else "DISABLED"))
+            if "legacy_autostart_backup" in locations:
+                print("Legacy Tk autostart disabled. Old script preserved.")
+                print(f"Legacy startup backup: {locations['legacy_autostart_backup']}")
         else:
             process = test_launch(config)
             print(f"Test launch started (PID {process.pid}).\nOutput is sent to stdout and stderr.")

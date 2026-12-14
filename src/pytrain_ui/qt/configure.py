@@ -46,6 +46,7 @@ from ..launch_config import (
     LaunchConfig,
     check_environment,
     install,
+    legacy_startup_notice,
     paths,
     preview,
     remove,
@@ -425,6 +426,9 @@ class ConfigurationDialog(QDialog):
         """Decorate the directory summary while preserving literal, copyable text."""
         if self.load_warning and self.load_warning not in text:
             text += "\nLauncher notes: " + self.load_warning
+        legacy_notice = legacy_startup_notice()
+        if legacy_notice:
+            text += "\n" + legacy_notice
         self.output.setPlainText(text)
         document = self.output.document()
         heading_format = QTextCharFormat()
@@ -781,9 +785,15 @@ class ConfigurationDialog(QDialog):
                     if self.autostart_installed
                     else "Desktop autostart DISABLED: run the launcher manually."
                 )
+                migration = ""
+                if "legacy_autostart_backup" in locations:
+                    migration = (
+                        "\nLegacy Tk autostart disabled. Old script preserved.\n"
+                        f"Legacy startup backup: {locations['legacy_autostart_backup']}"
+                    )
                 self.output.setPlainText(
                     f"Launcher installed.\n{startup}\n{locations['launcher']}\nPython {result}.\n"
-                    "Existing generated files received dated backups."
+                    "Existing generated files received dated backups." + migration
                 )
             else:
                 process = result
