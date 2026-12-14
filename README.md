@@ -48,7 +48,7 @@ by that tool.
 
 | Guide | What you will find |
 | --- | --- |
-| [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | Prepare the Pi, install a package or source checkout, connect to PyTrain, update, and troubleshoot startup. |
+| [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | Prepare the Pi, install a package or source checkout, connect to a PyTrain Server or directly to your Lionel equipment, update, and troubleshoot startup. |
 | [make_pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | Set up PyCab or PyControls, understand Preview, install a launcher, and arrange desktop startup. |
 | [PyCab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md) | Select equipment, drive, use sound and lighting controls, operate accessories, and manage the connection. |
 | [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | Choose panels, operate compact tiles, adjust text size, and use motors, operating accessories, and Launch Pad. |
