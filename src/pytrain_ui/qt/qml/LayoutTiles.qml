@@ -53,7 +53,12 @@ ColumnLayout {
     readonly property real badgeWidth: Math.max(48 * sizeScale,
         controller.rows.length ? Math.max(...controller.rows.map(row => badgeNumberMetrics.advanceWidth(String(row.tmccId)))) + 16 * sizeScale : 0,
         controller.rows.length ? Math.max(...controller.rows.map(row => badgeRoadMetrics.advanceWidth(roadNumberText(row)))) + 8 * sizeScale : 0)
-    FontMetrics { id: stateMetrics; font.pixelSize: root.stateLabelSize }
+    FontMetrics {
+        id: stateMetrics
+        font.family: Qt.application.font.family
+        font.pixelSize: root.stateLabelSize
+        font.bold: true
+    }
     readonly property bool thumbnails: ["accessories", "operating"].includes(panel)
         && controller.rows.some(row => !!row.imageSource)
     readonly property real measuredNameWidth: controller.rows.length
@@ -81,7 +86,9 @@ ColumnLayout {
                 required property var modelData
                 width: Math.max(1, root.nominalTileWidth - 20 * root.sizeScale)
                 text: modelData.stateSummary || ""
-                font.pixelSize: root.stateLabelSize
+                font.family: stateMetrics.font.family
+                font.pixelSize: stateMetrics.font.pixelSize
+                font.bold: stateMetrics.font.bold
                 wrapMode: Text.Wrap
             }
         }
@@ -342,7 +349,9 @@ ColumnLayout {
                     visible: text.length > 0
                     text: tile.modelData.kind === "SENSOR" ? tile.modelData.stateSummary || "" : ""
                     color: "#78c9f0"
-                    font.pixelSize: root.stateLabelSize
+                    font.family: stateMetrics.font.family
+                    font.pixelSize: stateMetrics.font.pixelSize
+                    font.bold: stateMetrics.font.bold
                     wrapMode: Text.Wrap
                 }
             }
