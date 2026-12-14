@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QScroller,
     QSizePolicy,
     QTabWidget,
+    QToolButton,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -69,16 +70,23 @@ class ConfigurationDialog(QDialog):
 
         self.device_is_deck = is_steam_deck()
         self.touch_mode = touch_mode
+        geometry = QApplication.primaryScreen().availableGeometry()
+        self.compact_screen = bool(self.touch_mode and geometry.height() < 600)
         if self.touch_mode:
             font = self.font()
-            font.setPixelSize(max(24, font.pixelSize()))
+            font.setPixelSize(18 if self.compact_screen else max(24, font.pixelSize()))
             self.setFont(font)
+            control_height = 44 if self.compact_screen else 64
+            choice_height = 40 if self.compact_screen else 56
+            indicator_size = 24 if self.compact_screen else 32
+            tab_height = 40 if self.compact_screen else 60
             self.setStyleSheet(
                 f"QWidget {{ font-size: {font.pixelSize()}px; }}"
-                "QLineEdit, QComboBox, QPushButton { min-height: 64px; }"
-                "QCheckBox, QRadioButton { min-height: 56px; spacing: 12px; }"
-                "QCheckBox::indicator, QRadioButton::indicator { width: 32px; height: 32px; }"
-                "QTabBar::tab { min-height: 60px; padding: 0 8px; }"
+                f"QLineEdit, QComboBox, QPushButton {{ min-height: {control_height}px; }}"
+                f"QCheckBox, QRadioButton {{ min-height: {choice_height}px; spacing: 12px; }}"
+                f"QCheckBox::indicator, QRadioButton::indicator {{ width: {indicator_size}px; "
+                f"height: {indicator_size}px; }}"
+                f"QTabBar::tab {{ min-height: {tab_height}px; padding: 0 8px; }}"
                 "QScrollBar:vertical { width: 28px; }"
                 "QScrollBar::handle:vertical { min-height: 64px; }"
                 "QComboBox QAbstractItemView::item { min-height: 56px; }"
@@ -101,8 +109,11 @@ class ConfigurationDialog(QDialog):
         self.load_warning = "\n".join(loaded.warnings)
         self.defaults = defaults
         layout = QVBoxLayout(self)
+        if self.compact_screen:
+            layout.setContentsMargins(8, 6, 8, 6)
+            layout.setSpacing(4)
         self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
+        layout.addWidget(self.tabs, 1)
         installation = self.add_tab("Setup")
         application_heading = QLabel("Application")
         application_heading.setStyleSheet("font-weight: bold;")
@@ -316,7 +327,15 @@ class ConfigurationDialog(QDialog):
         environment_group.addWidget(self.environment_label)
         environment_group.addWidget(environment)
         advanced.addRow(environment_group)
-        layout.addWidget(QLabel("Configuration preview"))
+        self.preview_toggle = QToolButton()
+        self.preview_toggle.setText("Configuration preview")
+        self.preview_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.preview_toggle.setCheckable(True)
+        self.preview_toggle.setVisible(self.compact_screen)
+        self.preview_toggle.toggled.connect(self.set_preview_expanded)
+        layout.addWidget(self.preview_toggle)
+        if not self.compact_screen:
+            layout.addWidget(QLabel("Configuration preview"))
         self.directory_summary = (
             f"Working directory: {self.working_directory}\n"
             "Cache, logs, history, and the saved profile stay in this directory.\n"
@@ -328,14 +347,15 @@ class ConfigurationDialog(QDialog):
         )
         self.output = QTextEdit()
         self.output.setReadOnly(True)
-        self.output.setMaximumHeight(120 if self.touch_mode else 180)
+        self.output.setMaximumHeight(96 if self.compact_screen else 120 if self.touch_mode else 180)
         self.update_preview_summary()
         layout.addWidget(self.output)
-        actions = QGridLayout() if self.touch_mode else QHBoxLayout()
+        self.set_preview_expanded(not self.compact_screen or bool(self.load_warning))
+        actions = QGridLayout() if self.touch_mode and not self.compact_screen else QHBoxLayout()
         for index, title in enumerate(("Preview", "Test launcher", "Install launcher", "Remove launcher", "Close")):
             button = QPushButton(title)
             button.clicked.connect(lambda _checked=False, action=title: self.perform(action))
-            if self.touch_mode:
+            if self.touch_mode and not self.compact_screen:
                 actions.addWidget(button, index // 3, index % 3)
             else:
                 actions.addWidget(button)
@@ -363,13 +383,18 @@ class ConfigurationDialog(QDialog):
         self.timer = QTimer(self)
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.finish_check)
-        geometry = QApplication.primaryScreen().availableGeometry()
         if self.touch_mode:
             for label in self.findChildren(QLabel):
                 label.setWordWrap(True)
             self.resize(geometry.width(), geometry.height())
         else:
             self.resize(min(760, geometry.width()), min(820, geometry.height()))
+
+    def set_preview_expanded(self, expanded):
+        """Give short displays settings space while keeping results accessible."""
+        self.output.setVisible(expanded)
+        self.preview_toggle.setChecked(expanded)
+        self.preview_toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
 
     def preview_identity(self):
         application = "PyControls" if self.fields["mode"].currentData() == "controls" else "PyCab"
@@ -456,8 +481,10 @@ class ConfigurationDialog(QDialog):
         form = QFormLayout(widget)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         if self.touch_mode:
-            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-            form.setVerticalSpacing(12)
+            form.setRowWrapPolicy(
+                QFormLayout.RowWrapPolicy.WrapLongRows if self.compact_screen else QFormLayout.RowWrapPolicy.WrapAllRows
+            )
+            form.setVerticalSpacing(6 if self.compact_screen else 12)
         scroll.setWidget(widget)
         self.tabs.addTab(scroll, title)
         return form
@@ -705,12 +732,14 @@ class ConfigurationDialog(QDialog):
                     self.autostart_installed = paths()["autostart"].is_file()
                     self.autostart.setChecked(self.autostart_installed)
                     self.update_autostart_status()
+                    self.set_preview_expanded(True)
                     self.output.setPlainText("Removed generated setup. Runtime files and backups were preserved.")
                 return
             config = self.configuration()
             if action == "Preview":
-                if self.touch_mode:
+                if self.touch_mode and not self.compact_screen:
                     self.output.setMaximumHeight(240)
+                self.set_preview_expanded(True)
                 destinations = paths(working_directory=config.directory)
                 summary = (
                     f"{self.preview_identity()}\n"
@@ -721,6 +750,7 @@ class ConfigurationDialog(QDialog):
                 )
                 self.set_preview(summary + preview(config))
                 return
+            self.set_preview_expanded(True)
             self.output.setPlainText("Checking the selected Python environment…")
             worker = check_environment if action == "Install launcher" else test_launch
             self.pending = (action, config, self.executor.submit(worker, config, self.cancel_check))
