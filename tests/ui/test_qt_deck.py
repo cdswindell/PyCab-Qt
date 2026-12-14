@@ -2981,6 +2981,136 @@ def test_menu_popups_observe_scope_capture_and_closed_before_next_open():
 SCOPE_NAVIGATION_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_deck_support import wait_for_native_layout
+
+def scope_profile_items(pane, workspace, bar, profile):
+    if (pane.workspace is workspace and workspace.property('previewProfile') == profile
+            and workspace.findChild(QObject, 'cabScopeBar') is bar):
+        return (bar,)
+    return None
+
+
+def scope_keypad_sequence(window, pane, bar, activate, expected_intents):
+    # A component intent is not a claim that full-app rendering classifies a
+    # physical double tap. The cheap ScopeBar fixture owns that input boundary.
+    assert expected_intents in ((('ENGINE', False), ('ENGINE', True)), (('ENGINE', True),))
+    owner = pane.evaluate('window.controllerRoster')
+    keypad = pane.workspace.findChild(QObject, 'engineTmccKeypad')
+    assert owner is not None and keypad is not None
+    assert pane.workspace.property('activeScope') == 'ENGINE'
+    assert keypad.property('popupOwner') is owner
+    assert not keypad.property('visible') and not keypad.property('opened'), (
+        'A previous acknowledged keypad opening must close before a new intent')
+    body = keypad.property('contentItem')
+    scopes = [item for item in keypad.children()
+              if item.property('popup') is keypad and item.property('owner') is owner]
+    assert body is not None and len(scopes) == 1
+    popup_scope = scopes[0]
+    previous = keypad.property('powerGeneration')
+    assert type(previous) is int
+    opened, intents = [], []
+    issued = False
+    primary = None
+
+    def current():
+        return (pane.workspace.property('activeScope') == 'ENGINE'
+                and pane.evaluate('window.controllerRoster') is owner
+                and pane.workspace.findChild(QObject, 'cabScopeBar') is bar
+                and pane.workspace.findChild(QObject, 'engineTmccKeypad') is keypad
+                and owner.property('scope') == 'ENGINE'
+                and owner.property('cab') is pane.workspace.property('cabController')
+                and owner.property('catalog') is pane.workspace.property('engineCatalogController')
+                and owner.property('selection') is pane.workspace.property('selectedEngineController')
+                and keypad.property('popupOwner') is owner
+                and keypad.property('contentItem') is body
+                and popup_scope.property('popup') is keypad
+                and popup_scope.property('owner') is owner)
+
+    def intended(scope, show_keypad):
+        if issued:
+            intents.append((scope, show_keypad))
+
+    def acknowledged():
+        if (issued and current() and keypad.property('opened')
+                and keypad.property('powerGeneration') == previous + 1):
+            opened.append(True)
+
+    def displayed():
+        if (current() and opened == [True] and tuple(intents) == expected_intents
+                and keypad.property('opened') and keypad.property('powerGeneration') == previous + 1
+                and (not pane.workspace.property('steamDeckLayout')
+                     or popup_scope.property('geometryActive'))):
+            return (bar, body)
+        return None
+
+    connections = ((bar.scopePressed, intended), (keypad.opened, acknowledged))
+    attached = []
+    try:
+        for connection, callback in connections:
+            connection.connect(callback)
+            attached.append((connection, callback))
+        issued = True
+        activate()
+        wait_until(lambda: opened == [True] and tuple(intents) == expected_intents,
+                   'The new originating keypad intent must publish its own opening')
+        measured = wait_for_native_layout(window, displayed)
+        assert measured == (bar, body) and displayed() == (bar, body), (
+            'The newly opened keypad must still belong to the current originating pane after paint')
+        assert keypad.property('errorText') == ''
+        return keypad
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        issued = False
+        cleanup_errors = []
+        for connection, callback in reversed(attached):
+            try:
+                if connection.disconnect(callback) is False:
+                    raise AssertionError('A keypad sequence receipt failed to disconnect')
+            except BaseException as cleanup_error:
+                cleanup_errors.append(cleanup_error)
+        if cleanup_errors:
+            if primary is None:
+                raise next((failure for failure in cleanup_errors if not isinstance(failure, Exception)),
+                           cleanup_errors[0])
+            for cleanup_error in cleanup_errors:
+                primary.add_note('Keypad receipt cleanup failed: ' + type(cleanup_error).__name__)
+
+
+def close_scope_keypad(pane, keypad):
+    owner = pane.evaluate('window.controllerRoster')
+    scopes = [item for item in keypad.children()
+              if item.property('popup') is keypad and item.property('owner') is owner]
+    assert len(scopes) == 1 and keypad.property('popupOwner') is owner
+    assert keypad.property('opened'), 'The current opening must be acknowledged before close'
+    popup_scope = scopes[0]
+    closed = []
+    primary = None
+
+    def acknowledged():
+        closed.append(True)
+
+    connection = keypad.closed
+    connection.connect(acknowledged)
+    try:
+        pane.evaluate('engineCatalog.cancelTransientPanels()')
+        wait_until(lambda: closed == [True] and not keypad.property('visible')
+                   and not keypad.property('opened') and not popup_scope.property('geometryActive'),
+                   'The acknowledged keypad must close and release its pane before another input')
+        assert pane.evaluate('window.controllerRoster') is owner
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            if connection.disconnect(acknowledged) is False:
+                raise AssertionError('The keypad close receipt failed to disconnect')
+        except BaseException as cleanup_error:
+            if primary is None:
+                raise
+            primary.add_note('Keypad close receipt cleanup failed: ' + type(cleanup_error).__name__)
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -2990,6 +3120,7 @@ def factory(argv):
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             pane = deck.left
+            workspace = pane.workspace
             pane.workspace.setProperty("deckPane", False)
             bar = pane.workspace.findChild(QObject, "cabScopeBar")
             events = []
@@ -3000,7 +3131,7 @@ def factory(argv):
             for profile in profiles:
                 pane.workspace.setProperty("deckPane", sys.platform != "darwin" and profile == "deck")
                 pane.workspace.setProperty("previewProfile", profile)
-                QTest.qWait(30)
+                wait_for_native_layout(window, lambda: scope_profile_items(pane, workspace, bar, profile))
                 assert pane.workspace.property("steamDeckLayout") is (profile == "deck")
                 assert pane.workspace.property("piLayout") is (profile == "pi")
                 assert bar.height() == (64 if profile == "deck" else 84)
@@ -3035,28 +3166,31 @@ def factory(argv):
                         assert events[-1] == (scope, False)
                     QTest.qWait(430)
                     assert len(events) == 2, "The double-tap timer must not repeat a completed scope switch"
-                    # Prepare the existing roster outside the timed gesture, then retain
-                    # real mouse/touch delivery through the full application's keypad consumer.
+                    # Prepare the existing roster. Classifier/native double-tap wiring is
+                    # tested separately from this full application's deferred consumer.
                     pane.evaluate('window.changeScope("ENGINE", false); window.changeScope("ENGINE", false)')
                     from tests.ui.native_deck_support import wait_for_native_target
                     key, _ = wait_for_native_target(
                         window, lambda: visual_named(pane.workspace, "scopeButton-ENGINE"))
                     first = key.mapToScene(QPointF(10, key.height() / 2)).toPoint()
                     second = key.mapToScene(QPointF(key.width() - 10, key.height() / 2)).toPoint()
-                    press(first)
-                    release(first)
-                    press(second)
-                    release(second)
+                    # Classifier/wiring is exercised by the small actual ScopeBar fixture.
+                    # Here deliver its exact false/true component intents to the real app.
+                    def keypad_intents():
+                        bar.scopePressed.emit("ENGINE", False)
+                        bar.scopePressed.emit("ENGINE", True)
+                    keypad = scope_keypad_sequence(
+                        window, pane, bar, keypad_intents, (("ENGINE", False), ("ENGINE", True)))
                     assert events[-2:] == [("ENGINE", False), ("ENGINE", True)]
-                    wait_until(lambda: pane.workspace.findChild(QObject, "engineTmccKeypad").property("visible"),
-                               "A double tap must reach the Engine keypad consumer")
-                    pane.evaluate('engineCatalog.cancelTransientPanels()')
-                    press(first)
-                    QTest.qWait(650)
-                    release(first)
+                    close_scope_keypad(pane, keypad)
+                    def hold_scope():
+                        press(first)
+                        QTest.qWait(650)
+                        release(first)
+                    keypad = scope_keypad_sequence(window, pane, bar, hold_scope, (("ENGINE", True),))
                     assert events[-1] == ("ENGINE", True)
                     assert len(events) == 5, "Hold must open one keypad without a trailing single tap"
-                    pane.evaluate('engineCatalog.cancelTransientPanels()')
+                    close_scope_keypad(pane, keypad)
                     events.clear()
                     for scope in ("SWITCH", "ROUTE", "SWITCH"):
                         key = visual_named(pane.workspace, "scopeButton-" + scope)

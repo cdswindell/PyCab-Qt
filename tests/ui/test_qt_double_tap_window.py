@@ -1,6 +1,8 @@
 """Exercise gesture classification independently of rendering and runner load."""
 
 from pathlib import Path
+import sys
+from typing import Any
 
 import pytest
 
@@ -41,7 +43,7 @@ def tap_window():
         application.processEvents()
 
 
-def invoke(timer, method):
+def invoke(timer: Any, method: str):
     assert QMetaObject.invokeMethod(timer, method, Qt.ConnectionType.DirectConnection), method
 
 
@@ -104,3 +106,61 @@ def test_real_timer_expires_once_without_repeating_an_immediate_single(tap_windo
     invoke(timer, "registerTap")
     assert events == (["single", "single"] if immediate else ["single"])
     assert timer.property("firstTapTime") == 10500
+
+
+@pytest.mark.parametrize("elapsed", [399, 400, 401])
+def test_busy_first_single_handler_does_not_move_the_original_tap_checkpoint(tap_window, elapsed):
+    """The first consumer may be busy while the real timeout remains undelivered."""
+    timer, events = tap_window
+    timer.setProperty("immediateSingleTap", True)
+    ledger = []
+
+    def first_consumer():
+        if ledger:
+            return
+        ledger.append(("first-consumer-entry", timer.property("firstTapTime"), timer.property("running")))
+        timer.setProperty("virtualTime", 10000 + elapsed)
+        ledger.append(("first-consumer-return", timer.property("virtualTime")))
+
+    connection = getattr(timer, "singleTap").connect(first_consumer)
+    try:
+        assert timer.property("interval") == 400
+        invoke(timer, "registerTap")
+        assert ledger == [("first-consumer-entry", 10000, True), ("first-consumer-return", 10000 + elapsed)]
+        assert events == ["single"]
+        assert timer.property("firstTapTime") == 10000
+        assert timer.property("running"), "The real Qt timer was not delivered during the synchronous consumer"
+        # No graphics or event pumping acknowledges elapsed time: the actual QML
+        # classifier reads the controlled clock after the first consumer returns.
+        invoke(timer, "registerTap")
+        assert events == (["single", "double"] if elapsed <= 400 else ["single", "single"])
+        assert timer.property("running") is (elapsed > 400)
+        assert timer.property("firstTapTime") == (10000 if elapsed <= 400 else 10000 + elapsed)
+    finally:
+        primary = sys.exception()
+        try:
+            assert getattr(timer, "singleTap").disconnect(connection) is not False
+        except BaseException as cleanup_error:
+            if primary is None:
+                raise
+            primary.add_note("Busy-handler disconnect also failed: " + type(cleanup_error).__name__)
+
+
+@pytest.mark.parametrize("kind", [AssertionError, KeyboardInterrupt])
+@pytest.mark.parametrize("cleanup_fault", [False, RuntimeError("retired timer")])
+def test_busy_handler_cleanup_does_not_replace_primary_failure(monkeypatch, kind, cleanup_fault):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    primary = kind("original classification failure")
+    signal = SimpleNamespace(connect=Mock(return_value=object()))
+    signal.disconnect = Mock(return_value=cleanup_fault) if cleanup_fault is False else Mock(side_effect=cleanup_fault)
+    timer = SimpleNamespace(singleTap=signal, setProperty=Mock(), property=Mock(return_value=400))
+    monkeypatch.setattr(sys.modules[__name__], "invoke", Mock(side_effect=primary))
+    with pytest.raises(kind) as caught:
+        test_busy_first_single_handler_does_not_move_the_original_tap_checkpoint((timer, []), 399)
+    assert caught.value is primary
+    assert signal.disconnect.call_count == 1
+    assert primary.__notes__ == [
+        "Busy-handler disconnect also failed: " + ("AssertionError" if cleanup_fault is False else "RuntimeError")
+    ]
