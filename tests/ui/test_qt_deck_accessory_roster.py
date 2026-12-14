@@ -21,15 +21,17 @@ from PySide6.QtQuick import QQuickItem
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
+from tests.ui.native_row_size_steps import finish_component_row_size
 
 from pytrain_ui.qt.qml_runtime import configure_qml_memory
 configure_qml_memory()
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
-engine = QQmlEngine()
 directory = TemporaryDirectory(prefix="pycab-deck-accessory-roster-")
-preferences = RowHeightPreferences(QSettings(directory.name + "/rows.ini", QSettings.Format.IniFormat))
+preferences = RowHeightPreferences(QSettings(directory.name + "/rows.ini", QSettings.Format.IniFormat), app)
+preferences.prepare_runtime(app)
+engine = QQmlEngine()
 engine.rootContext().setContextProperty("rowHeightPreferences", preferences)
 component = QQmlComponent(engine)
 component.setData(br'''
@@ -88,6 +90,7 @@ ApplicationWindow {
 ''', QUrl.fromLocalFile(str(Path(sys.argv[1]) / "deck-accessory-roster-test.qml")))
 window = component.create()
 assert window is not None, component.errors()
+preferences.start_runtime([window])
 profile = sys.argv[2]
 window.setProperty("deck", profile == "deck")
 window.setProperty("pi", profile == "pi")
@@ -169,6 +172,7 @@ def check_hold_feedback(device):
 
 for size, plain_height in (("small", 62), ("large", 156)):
     preferences.setPreferredSize(size)
+    finish_component_row_size(preferences)
     for width in (480, 639, 720):
         window.resize(width, 800)
         for kind in ("TMCC", "OPERATING", "BPC2", "ASC2", "AMC2", "SENSOR"):
@@ -301,6 +305,7 @@ for size, plain_height in (("small", 62), ("large", 156)):
                     inside_row(edit,row)
 
 preferences.setPreferredSize("small")
+finish_component_row_size(preferences)
 window.resize(720 if profile == "pi" else 639, 1280 if profile == "pi" else 800)
 window.setProperty("filterKey", "ALL")
 QTest.qWait(50)
@@ -318,6 +323,7 @@ viewport.setProperty("currentIndex", -1)
 
 for gesture_size in ("small", "large"):
     preferences.setPreferredSize(gesture_size)
+    finish_component_row_size(preferences)
     device = QTest.createTouchDevice()
     for kind, address in (("BPC2",11), ("ASC2",12)):
         row = row_for(kind)
@@ -420,6 +426,7 @@ window.setProperty("pi", False)
 for size, normal_height, relay_height, action_height in (
         ("small",112,146,60),("large",156,156,64)):
     preferences.setPreferredSize(size)
+    finish_component_row_size(preferences)
     for kind in ("TMCC","BPC2","ASC2","SENSOR","OPERATING"):
         row = row_for(kind)
         if kind != "SENSOR":
@@ -448,6 +455,7 @@ for size, normal_height, relay_height, action_height in (
             inside_row(edit,row)
 for size in ("small","large"):
     preferences.setPreferredSize(size)
+    finish_component_row_size(preferences)
     check_hold_feedback(device)
 # Exercise delayed/coalesced feedback and stale release timers without hardware delivery.
 row_for("ASC2")
@@ -473,6 +481,7 @@ evaluate(catalog,'previewMomentary("ASC2", "short", true); previewMomentary("ASC
 QTest.qWait(1650)
 assert evaluate(catalog,"Object.keys(momentaryPreviews).length") == 0
 assert_power_preview(row_for("ASC2"),False)
+preferences.close()
 window.close()
 """
 

@@ -36,6 +36,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum, TMCC1SwitchCommandEnum
 from pytrain_ui.qt.app import run_cab
 from tests.ui.native_deck_support import native_window, when_native_ready
+from tests.ui.native_row_size_steps import row_size_ui_step
 
 store = ComponentStateStore.build()
 engine = store.get_state(CommandScope.ENGINE, 1)
@@ -190,9 +191,10 @@ def app_factory(argv):
                 assert not visible(prefix + "OptionsTab").property("optionsOpen")
 
             def choose_row_size(label):
-                open_options()
-                click(visible("operationsRowHeightPicker"))
-                click(visible("operationsRowHeightOption" + label))
+                yield row_size_ui_step(row_preferences, label.lower(), lambda: (
+                    open_options(),
+                    click(visible("operationsRowHeightPicker")),
+                    click(visible("operationsRowHeightOption" + label))))
                 picker = visible("operationsRowHeightPicker")
                 content_width = evaluate("contentItem.contentWidth", picker)
                 available_width = evaluate(
@@ -301,7 +303,9 @@ def app_factory(argv):
             check_row_size(76)
             check_turnout_font_width(76)
             sent_before_resize = command_sender.call_count
-            choose_row_size("Large")
+            row_preferences = QQmlEngine.contextForObject(window).engine().rootContext().contextProperty(
+                "rowHeightPreferences")
+            yield from choose_row_size("Large")
             check_row_size(156, 64)
             name = visible("operationsRoadName")
             assert name.property("text") == "North Passenger Terminal to Yard"
@@ -355,12 +359,14 @@ def app_factory(argv):
             accessory_row = next(item for item in descendants(window.contentItem())
                                  if item.isVisible() and item.objectName().startswith("accessoryRosterRow-"))
             assert accessory_row.height() == 156
-            click(visible("accessoryRowHeightPicker"))
-            click(visible("accessoryRowHeightOptionSmall"))
+            yield row_size_ui_step(row_preferences, "small", lambda: (
+                click(visible("accessoryRowHeightPicker")),
+                click(visible("accessoryRowHeightOptionSmall"))))
             expected_small_height = 62 if window.property("workspace").property("piLayout") else 112
             assert accessory_row.height() == expected_small_height
-            click(visible("accessoryRowHeightPicker"))
-            click(visible("accessoryRowHeightOptionLarge"))
+            yield row_size_ui_step(row_preferences, "large", lambda: (
+                click(visible("accessoryRowHeightPicker")),
+                click(visible("accessoryRowHeightOptionLarge"))))
             assert accessory_row.height() == 156
             assert command_sender.call_count == sent_before_resize, "Accessory row sizing must not send train commands"
             assert not visible("accessoryRoster").isEnabled()
@@ -385,7 +391,7 @@ def app_factory(argv):
             assert row_colors()[2] == "#264c40"
             check_row_size(156, 64)
             resized_source.update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
-            choose_row_size("Small")
+            yield from choose_row_size("Small")
             evaluate('window.changeScope("SWITCH", false)')
             pump_events(100)
             open_options()
@@ -707,6 +713,29 @@ def test_switch_filters_preserve_search_gestures_row_sizes_and_live_state_colors
     assert "STATE_FILTERS_OK" in result.stdout
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Must construct a QGuiApplication"):
         assert error not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+def test_native_row_size_choice_cannot_pass_when_the_real_ui_request_is_a_no_op():
+    anchor = '            yield from choose_row_size("Large")'
+    assert FILTER_CHILD.count(anchor) == 1
+    # Keep the actual native clicks and the original assertions. Only this
+    # negative control disconnects the real intent at its existing guard seam.
+    source = FILTER_CHILD.replace(
+        anchor,
+        "            row_preferences._guard.request = lambda *_args, **_kwargs: None\n" + anchor,
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "The native row-size action did not issue exactly one intent" in result.stderr
+    assert "STATE_FILTERS_OK" not in result.stdout
 
 
 def test_scope_invalidations_handle_replacement_creation_deleted_flags_and_close(monkeypatch) -> None:

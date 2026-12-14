@@ -197,7 +197,9 @@ import os
 import faulthandler
 faulthandler.enable()
 faulthandler.dump_traceback_later(5, repeat=True)
-from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target
+from tests.ui.accessory_haptic_sequence import accessory_haptic_sequence, AccessoryResponseReceipt
+import json
 completed = []
 from PySide6.QtCore import QSettings, QTemporaryDir
 from pytrain_ui.qt import haptics as haptics_module
@@ -250,6 +252,21 @@ def factory(argv):
                 else:
                     QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, position)
                 QTest.qWait(65)
+            def accessory_row_target():
+                workspace = pane.workspace
+                if workspace.property('activeScope') != 'ACCESSORY' or workspace.property('accessoryOperatingVisible'):
+                    return None
+                view = workspace.findChild(QObject, 'accessoryRoster')
+                if view is None or not view.isVisible():
+                    return None
+                keys = {row['key'] for row in pane.controllers['accessoryCatalogController'].rows}
+                names = {'accessoryRosterRow-' + key for key in keys}
+                return next((item for item in descendants(view)
+                             if item.isVisible() and item.objectName() in names), None)
+            def current_accessory_row():
+                row, _point = ready_accessory_target(window, accessory_row_target)
+                assert row is accessory_row_target(), "Native readiness substituted a stale or other-pane accessory row"
+                return row
             def scope(name):
                 pane.evaluate('window.changeScope("' + name + '",false); window.engineCatalogVisible=true')
                 QTest.qWait(150)
@@ -283,10 +300,66 @@ def factory(argv):
                             action.assert_called_once_with(12)
                         assert output.calls == before + 2, (name,profile,output.calls,before)
                     scope('ACCESSORY')
-                    row = next(item for item in descendants(pane.workspace)
-                               if item.isVisible() and item.objectName().startswith('accessoryRosterRow-'))
+                    expected_key = 'acc:12'
+                    controller = pane.controllers['accessoryCatalogController']
+                    def published_version():
+                        row = next((entry for entry in controller.rows if entry['key'] == expected_key), None)
+                        return (id(pane.workspace), json.dumps(row, sort_keys=True)) if row is not None else None
+                    def publication():
+                        wait_until(lambda: published_version() is not None, "Current accessory data must be published")
+                        return published_version()
+                    def displayed_version():
+                        state = pane.evaluate('JSON.stringify({scope:window.activeScope, '
+                                              'operating:window.accessoryOperatingVisible, '
+                                              'same:window.controllerRoster.controller '
+                                              '=== window.accessoryCatalogController, '
+                                              'rows:window.controllerRoster.rosterRows, '
+                                              'model:window.controllerRoster.inputRoster.model})')
+                        if not state:
+                            return None
+                        state = json.loads(state)
+                        if state['scope'] != 'ACCESSORY' or state['operating'] or not state['same']:
+                            return None
+                        row = next((entry for entry in state['rows'] if entry['key'] == expected_key), None)
+                        model_row = next((entry for entry in state['model'] if entry['key'] == expected_key), None)
+                        if row is None or row != model_row:
+                            return None
+                        return id(pane.workspace), json.dumps(row, sort_keys=True)
+                    def acknowledge_pane(version):
+                        wait_until(lambda: published_version() == version and displayed_version() == version,
+                                   "The intended accessory pane must receive the current published version")
+                        return displayed_version()
+                    def display_target(version):
+                        row = current_accessory_row()
+                        assert row.objectName() == 'accessoryRosterRow-' + expected_key
+                        data = row.property('modelData')
+                        if hasattr(data, 'toVariant'):
+                            data = data.toVariant()
+                        assert (id(pane.workspace), json.dumps(data, sort_keys=True)) == version, \
+                            "The native accessory delegate must bind the current published row"
+                        assert published_version() == displayed_version() == version
+                        return row
+                    current_receipt = []
+                    def subscribe_response(version):
+                        roster = pane.workspace.property('controllerRoster')
+                        receipt = AccessoryResponseReceipt(id(pane.workspace), version, expected_key)
+                        current_receipt.append(receipt)
+                        def received(key):
+                            if roster is pane.workspace.property('controllerRoster'):
+                                receipt.observe(id(pane.workspace), published_version(), key)
+                        roster.accessoryRequested.connect(received)
+                        return lambda: roster.accessoryRequested.disconnect(received)
                     before = output.calls
-                    tap(row)
+                    def input_once(row):
+                        current_receipt[0].begin_input()
+                        tap(row)
+                    def response(version):
+                        wait_until(lambda: current_receipt[0].complete,
+                                   "The originating accessory roster must respond to this input")
+                        return current_receipt[0].complete
+                    accessory_haptic_sequence(publication=publication, acknowledge_pane=acknowledge_pane,
+                                             display_target=display_target, subscribe_response=subscribe_response,
+                                             click=input_once, response=response)
                     assert output.calls == before + 1, ('Accessory roster',profile,output.calls,before)
             elif os.environ['HAPTIC_CASE'] == 'availability':
                 feedback = QQmlEngine.contextForObject(window).contextProperty('hapticFeedback')
@@ -461,6 +534,72 @@ def test_roster_feedback_and_route_editor_button_availability(case):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ReferenceError" not in result.stderr
     assert "Binding loop" not in result.stderr
+
+
+@pytest.mark.qt_gui
+def test_accessory_haptic_input_requires_an_actual_current_delegate_receipt():
+    anchor = (
+        "from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target"
+    )
+    assert ROSTER_HAPTIC_CHILD.count(anchor) == 1
+    source = ROSTER_HAPTIC_CHILD.replace(
+        anchor,
+        anchor
+        + "\n"
+        + r"""
+_original_ready_accessory_target = ready_accessory_target
+def withhold_accessory_target(window, resolve):
+    observed = []
+    def withheld():
+        if resolve() is not None and not observed:
+            observed.append(True)
+            print("WITHHELD_REAL_ACCESSORY_DELEGATE", flush=True)
+        return None
+    return _original_ready_accessory_target(window, withheld)
+ready_accessory_target = withhold_accessory_target
+""",
+    )
+    root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", source],
+            cwd=root,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE="roster-mouse"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        _fail_roster_timeout(error)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "WITHHELD_REAL_ACCESSORY_DELEGATE" in result.stdout
+    assert "Native pointer target did not acquire positive visible hit geometry" in result.stderr
+    assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_accessory_haptic_sequence_rejects_noop_input_after_real_display_ready():
+    anchor = "click=input_once, response=response)"
+    assert ROSTER_HAPTIC_CHILD.count(anchor) == 1
+    source = ROSTER_HAPTIC_CHILD.replace(
+        anchor, "click=lambda row: print('WITHHELD_ACCESSORY_INPUT', flush=True), response=response)"
+    )
+    root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", source],
+            cwd=root,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE="roster-mouse"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        _fail_roster_timeout(error)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "WITHHELD_ACCESSORY_INPUT" in result.stdout
+    assert "The originating accessory roster must respond to this input" in result.stderr
+    assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
 
 
 def _fail_roster_timeout(error) -> NoReturn:

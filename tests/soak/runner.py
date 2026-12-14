@@ -153,13 +153,24 @@ def execute(
 
 
 def junit_result(path: Path) -> dict:
-    result: dict[str, Any] = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "failed_test_cases": []}
+    result: dict[str, Any] = {
+        "tests": 0,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "failed_test_cases": [],
+        "test_case_ids": [],
+    }
     try:
         tree = ElementTree.parse(path)
     except (OSError, ElementTree.ParseError) as error:
         return dict(result, report_error=str(error))
     for case in tree.iter("testcase"):
         result["tests"] += 1
+        identity = case.get("classname", "") + "::" + case.get("name", "")
+        if not case.get("name") or identity in result["test_case_ids"]:
+            result["report_error"] = "Missing or duplicate test identity"
+        result["test_case_ids"].append(identity)
         if case.find("skipped") is not None:
             result["skipped"] += 1
         for kind in ("failure", "error"):
@@ -175,6 +186,21 @@ def junit_result(path: Path) -> dict:
     if not result["tests"]:
         result["report_error"] = "The phase produced no test cases"
     return result
+
+
+def phase_is_clean(phase: dict) -> bool:
+    """Passing requires successful execution, complete cases and no emergency cleanup."""
+    return (
+        type(phase.get(RETURN_CODE)) is int
+        and phase[RETURN_CODE] == 0
+        and phase.get("timed_out") is False
+        and phase.get("cleanup_needed") is False
+        and not phase.get("report_error")
+        and type(phase.get("tests")) is int
+        and phase["tests"] > 0
+        and all(type(phase.get(key)) is int and phase[key] == 0 for key in ("failures", "errors", "skipped"))
+        and phase.get("failed_test_cases") == []
+    )
 
 
 def run_iteration(
@@ -221,9 +247,8 @@ def run_iteration(
         print(f"Iteration {iteration}, seed {seed}: starting {phase.name}", flush=True)
         execution = execute(command, repository, phase_environment, output / f"{phase.name}.log", phase.timeout_seconds)
         report = junit_result(junit)
-        passed = execution[RETURN_CODE] == 0 and not execution["timed_out"] and not report.get("report_error")
-        passed = passed and not report["failures"] and not report["errors"]
-        phase_result = dict(vars(phase), **execution, **report, status="passed" if passed else "failed")
+        phase_result = dict(vars(phase), **execution, **report)
+        phase_result["status"] = "passed" if phase_is_clean(phase_result) else "failed"
         result["phases"].append(phase_result)
         write_json(record, result)
         print(
@@ -239,13 +264,15 @@ def run_iteration(
 
 
 def aggregate_reports(directory: Path, expected: int, source_sha: str, harness_sha: str) -> dict:
+    if type(expected) is not int or not 1 <= expected <= 100:
+        raise ValueError("Use between 1 and 100 expected iterations")
     reports = {}
     problems = []
     for path in sorted(directory.rglob("iteration.json")):
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
             index = report["iteration"]
-            if not isinstance(index, int) or not 1 <= index <= expected or index in reports:
+            if type(index) is not int or not 1 <= index <= expected or index in reports:
                 raise ValueError(f"Duplicate or invalid iteration number: {index}")
             if report["source_sha"] != source_sha or report["harness_sha"] != harness_sha:
                 raise ValueError(f"Source/harness mismatch in iteration {index}")
@@ -259,12 +286,28 @@ def aggregate_reports(directory: Path, expected: int, source_sha: str, harness_s
             if report["status"] == "passed" and (
                 len(phases) != len(PHASES)
                 or {phase.get("name") for phase in phases} != {phase.name for phase in PHASES}
-                or any(phase.get("status") != "passed" for phase in phases)
+                or any(phase.get("status") != "passed" or not phase_is_clean(phase) for phase in phases)
             ):
-                raise ValueError(f"Incomplete passing report in iteration {index}")
+                raise ValueError(f"Incomplete or unclean passing report in iteration {index}")
+            if report["status"] == "passed":
+                for phase in phases:
+                    raw = junit_result(path.parent / f"{phase['name']}.xml")
+                    fields = ("tests", "failures", "errors", "skipped", "failed_test_cases", "test_case_ids")
+                    if raw.get("report_error") or any(raw[key] != phase.get(key) for key in fields):
+                        raise ValueError(f"Raw JUnit mismatch for {phase['name']} in iteration {index}")
             reports[index] = report
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             problems.append(f"{path}: {error}")
+    cohort = {}
+    for index, report in sorted(reports.items()):
+        if report["status"] != "passed":
+            continue
+        for phase in report["phases"]:
+            identities = sorted(phase["test_case_ids"])
+            if phase["name"] in cohort and identities != cohort[phase["name"]]:
+                problems.append(f"Test identity cohort changed for {phase['name']} in iteration {index}")
+            else:
+                cohort[phase["name"]] = identities
     missing = [index for index in range(1, expected + 1) if index not in reports]
     passed = [index for index, report in reports.items() if report["status"] == "passed"]
     failed = [index for index, report in reports.items() if report["status"] != "passed"]
@@ -323,14 +366,16 @@ def markdown_summary(result: dict) -> str:
         f"**{len(result['missing_iterations'])} missing** / {result['expected_iterations']} requested.",
         "",
         "Functional policy: units plus native GUI tests excluding `qt_performance`.",
-        "Performance diagnostics are not included or claimed passed; run `qt-performance.yml` separately on the same source SHA.",
+        "Performance diagnostics are not included or claimed passed; "
+        "run `qt-performance.yml` separately on the same source SHA.",
         "Every iteration retains its seed, package versions, phase logs, and JUnit reports in its artifact.",
         "",
     ]
     if result["timings"]:
         durations = [float(item["seconds"]) for item in result["timings"]]
         lines += [
-            f"Phase runtime per iteration: {min(durations):.1f}–{max(durations):.1f} seconds; {sum(durations):.1f} total runner seconds.",
+            f"Phase runtime per iteration: {min(durations):.1f}–{max(durations):.1f} seconds; "
+            f"{sum(durations):.1f} total runner seconds.",
             "",
         ]
     if result["failed_test_counts"]:
@@ -347,7 +392,8 @@ def markdown_summary(result: dict) -> str:
             "| ---: | ---: | --- | ---: | --- |",
         ]
         lines += [
-            f"| {phase['iteration']} | {phase['seed']} | {phase['phase']} | {phase[RETURN_CODE]} | {phase['timed_out']} |"
+            f"| {phase['iteration']} | {phase['seed']} | {phase['phase']} | "
+            f"{phase[RETURN_CODE]} | {phase['timed_out']} |"
             for phase in result["phase_failures"]
         ]
     if result["missing_iterations"]:
