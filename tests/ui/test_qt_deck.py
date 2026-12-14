@@ -57,6 +57,26 @@ def factory(argv):
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             assert deck.focusedPane == "right"
             # The Deck keeps search and sorting in a pane-sized popup and remembers edits on close.
+            from tests.ui.native_deck_support import wait_for_native_layout as observe_roster_layout
+            import json
+
+            def current_profile_items(pane, workspace, scope, profile, resolve_items):
+                if (pane.workspace is not workspace or workspace.property("activeScope") != scope
+                        or workspace.property("previewProfile") != profile):
+                    return None
+                items = resolve_items()
+                if items is None or any(item is None for item in items):
+                    return None
+                return [workspace, *items]
+
+            def observe_profile(pane, workspace, scope, profile, resolve_items):
+                try:
+                    return observe_roster_layout(window, lambda: current_profile_items(
+                        pane, workspace, scope, profile, resolve_items))
+                except AssertionError as error:
+                    error.add_note(f"Current profile layout: pane={id(pane)}, scope={scope}, profile={profile!r}")
+                    raise
+
             def click_control(control):
                 point = control.mapToScene(control.boundingRect().center()).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
@@ -72,7 +92,15 @@ def factory(argv):
                 assert abs(roster_top - tabs_bottom - 5) <= 1, "Keep a five-pixel gap below the roster tabs"
                 assert abs(scope_top - roster_bottom) <= 1, "Use the roster space down to the scope-button frame"
 
-            def check_state_tiles(workspace):
+            def check_state_tiles(workspace, expected_scope="ENGINE"):
+                origin = deck.left if deck.left.workspace is workspace else deck.right
+                observe_profile(origin, workspace, expected_scope, workspace.property("previewProfile"), lambda: [
+                    workspace.findChild(QObject, "operatingCabView"),
+                    workspace.findChild(QObject, "cabStateTiles"),
+                    visual_named(workspace, "stateTile_Mom"),
+                    workspace.findChild(QObject, "cabScopeBar"),
+                    visual_named(workspace, "scopeButton-SWITCH"),
+                ])
                 view = workspace.findChild(QObject, "operatingCabView")
                 row = workspace.findChild(QObject, "cabStateTiles")
                 tile = visual_named(row, "stateTile_Mom")
@@ -91,7 +119,14 @@ def factory(argv):
 
             for pane, workspace in ((deck.left, left), (deck.right, right)):
                 workspace.setProperty("engineCatalogVisible", True)
-                QTest.qWait(40)
+                observe_profile(pane, workspace, "ENGINE", workspace.property("previewProfile"), lambda: [
+                    pane.evaluate("window.controllerRoster"),
+                    workspace.findChild(QObject, "engineRoster"),
+                    workspace.findChild(QObject, "engineFilterTabs"),
+                    workspace.findChild(QObject, "deckRosterSearchSortKey"),
+                    pane.evaluate("window.controllerRoster").findChild(QObject, "cabMenuTitleLabel"),
+                    workspace.findChild(QObject, "cabScopeBar"),
+                ])
                 roster = workspace.findChild(QObject, "engineRoster")
                 tools_key = workspace.findChild(QObject, "deckRosterSearchSortKey")
                 tools = workspace.findChild(QObject, "deckRosterSearchSortPopup")
@@ -212,7 +247,6 @@ def factory(argv):
                 assert not tools.property("visible"), "Scope navigation must close Search/Sort"
                 workspace.setProperty("engineCatalogVisible", False)
             # Every roster uses the same key, search summary, and pane-sized popup on Deck.
-            from tests.ui.native_deck_support import wait_for_native_layout as observe_roster_layout
             roster_scopes = (
                 ("SWITCH", "switchOpsView", "deckSwitchRoster"),
                 ("ROUTE", "routeOpsView", "deckRouteRoster"),
@@ -307,7 +341,12 @@ def factory(argv):
             if left.property("previewControlsAvailable"):
                 for profile, compact in (("deck", True), ("pi", False), ("pycab", False)):
                     left.setProperty("previewProfile", profile)
-                    QTest.qWait(30)
+                    observe_profile(deck.left, left, "ENGINE", profile, lambda: [
+                        deck.left.evaluate("window.controllerRoster"),
+                        left.findChild(QObject, "engineRoster"), left.findChild(QObject, "engineFilterTabs"),
+                        left.findChild(QObject, "cabScopeBar"), visual_named(left, "scopeButtonFace-ENGINE"),
+                        visual_named(left, "engineRosterRow"), visual_named(left, "engineRosterIdBadge"),
+                    ])
                     check_roster_gaps(
                         left, left.findChild(QObject, "engineRoster"), left.findChild(QObject, "engineFilterTabs")
                     )
@@ -331,7 +370,13 @@ def factory(argv):
                     deck.left.evaluate('window.changeScope("' + scope + '", false)')
                     for profile, compact in (("deck", True), ("pi", False), ("pycab", False)):
                         left.setProperty("previewProfile", profile)
-                        QTest.qWait(30)
+                        observe_profile(deck.left, left, scope, profile, lambda: [
+                            deck.left.evaluate("window.controllerRoster"),
+                            deck.left.evaluate("window.controllerRoster.inputRoster"),
+                            left.findChild(QObject, "cabScopeBar"),
+                            left.findChild(QObject, "accessoryFilterTabs" if scope == "ACCESSORY" else
+                                           "switchFilterTabs" if scope == "SWITCH" else "routeFilterTabs"),
+                        ])
                         assert left.findChild(QObject, prefix + "SearchSortKey").isVisible() == compact
                         assert left.findChild(QObject, prefix + "SearchControls").isVisible() != compact
                         assert left.findChild(QObject, prefix + "SortControls").isVisible() != compact
@@ -349,7 +394,6 @@ def factory(argv):
                 deck.left.evaluate('window.changeScope("ENGINE", false)')
                 left.setProperty("previewProfile", "")
             left.setProperty("deckPane", True)
-            QTest.qWait(30)
             left.setProperty("engineCatalogVisible", False)
             assert deck.left.cab is not deck.right.cab
             assert deck.left.cab.selectAddress("ENGINE", 1)
@@ -359,6 +403,12 @@ def factory(argv):
             assert deck.left.cab.tmccId == 1
             assert deck.right.cab.tmccId == 2
             for pane, workspace in ((deck.left, left), (deck.right, right)):
+                observe_profile(pane, workspace, "ENGINE", workspace.property("previewProfile"), lambda: [
+                    workspace.findChild(QObject, name) for name in (
+                        "operatingCabView", "drivingSliders", "operatingColumns", "deckTargetSidebar",
+                        "targetSpeedThrottle", "throttleThumb", "variableCabControl", "variableControlThumb",
+                        "auxiliaryGrid", "cabStateTiles", "cabScopeBar")
+                ])
                 view = workspace.findChild(QObject, "operatingCabView")
                 assert view.property("deckLayout"), "Only Deck mode should enable the sidebar layout"
                 check_state_tiles(workspace)
@@ -396,7 +446,19 @@ def factory(argv):
                             item.property("text"),item.width(),item.property("contentWidth"))
                     for child in item.childItems():
                         check_aux_labels(child)
-                QTest.qWait(30)  # Horizontal text fitting completes during the next scene polish.
+                def current_aux_items():
+                    current_grid = workspace.findChild(QObject, "auxiliaryGrid")
+                    if current_grid is None:
+                        return None
+                    items = [current_grid]
+                    def collect(item):
+                        if item.objectName() == "functionButtonAuxLabel" and item.isVisible():
+                            items.extend((item.parentItem(), item))
+                        for child in item.childItems():
+                            collect(child)
+                    collect(current_grid)
+                    return items
+                observe_profile(pane, workspace, "ENGINE", workspace.property("previewProfile"), current_aux_items)
                 check_aux_labels(auxiliary)
                 assert len(aux_sizes) == 3 and len(set(aux_sizes)) == 1, "All Aux labels must share one font size"
                 # Verify the actual pointer path and signal, without sending a train command.
@@ -413,7 +475,11 @@ def factory(argv):
             left.setProperty("deckPane", False)
             for profile in ("pi", "pycab", "deck") if left.property("previewControlsAvailable") else ("",):
                 left.setProperty("previewProfile", profile)
-                QTest.qWait(20)
+                observe_profile(deck.left, left, "ENGINE", profile, lambda: [
+                    left.findChild(QObject, name) for name in (
+                        "operatingCabView", "drivingSliders", "operatingColumns", "targetSpeedThrottle",
+                        "throttleThumb", "variableCabControl", "variableControlThumb", "cabStateTiles", "cabScopeBar")
+                ])
                 expected_deck = profile == "deck"
                 assert left.property("steamDeckLayout") == expected_deck
                 view = left.findChild(QObject, "operatingCabView")
@@ -448,9 +514,7 @@ def factory(argv):
                 selection.selectEngine(address)
             wait_until(lambda: selection.count >= 10, "Newly discovered selections must enter the working set")
             targets_ready_at = monotonic()
-            QTest.qWait(30)
             target_list = left.findChild(QObject, "deckTargetList")
-            assert target_list.property("overflow"), "Long target lists must remain scrollable"
             from PySide6.QtQml import QQmlExpression
             original_content_y = target_list.property("contentY")
 
@@ -460,44 +524,59 @@ def factory(argv):
                 assert not expression.hasError(), expression.error().toString()
                 return value[0] if isinstance(value, tuple) else value
 
-            for target_index in range(target_list.property("count")):
-                # Cached offscreen delegates can be mid-incubation and are not painted.
-                # Inspect every model row after it enters the actual viewport instead.
-                frame_checkpoint = [len(painted_frames), None, 0]
+            def current_active_model():
+                if (deck.left.workspace is not left or left.property("activeScope") != "ENGINE"
+                        or not left.property("steamDeckLayout")
+                        or visual_named(left, "deckTargetList") is not target_list):
+                    return None
+                sidebar = visual_named(left, "deckTargetSidebar")
+                if (sidebar is None or sidebar.property("selection") is not selection
+                        or sidebar.property("links") is not None):
+                    return None
+                expected = [row for row in selection.selectedEngines if row["scope"] == "ENGINE"]
+                displayed = list_expression("JSON.stringify(model)")
+                if (not isinstance(displayed, str) or json.loads(displayed) != expected
+                        or target_list.property("count") != len(expected)):
+                    return None
+                return expected
 
-                def rendered_target_ready():
-                    if frame_checkpoint[2] >= 2:
-                        return True
-                    list_expression(f"positionViewAtIndex({target_index}, ListView.Contain)")
+            observe_roster_layout(window, lambda: [left, target_list] if current_active_model() is not None else None)
+            assert target_list.property("overflow"), "Long target lists must remain scrollable"
+            for target_index in range(target_list.property("count")):
+                # Scroll once as an explicit action, then observe without further positioning writes.
+                list_expression(f"positionViewAtIndex({target_index}, ListView.Contain)")
+                def current_active_items():
+                    expected = current_active_model()
+                    if expected is None or target_index >= len(expected):
+                        return None
                     candidate = list_expression(f"itemAtIndex({target_index})")
-                    window.update()
-                    if candidate is None or not candidate.isComponentComplete():
-                        return False
+                    if candidate is None:
+                        return None
+                    expression = QQmlExpression(QQmlEngine.contextForObject(candidate), candidate,
+                                               "JSON.stringify(modelData)")
+                    value = expression.evaluate()
+                    assert not expression.hasError(), expression.error().toString()
+                    data = value[0] if isinstance(value, tuple) else value
+                    if not isinstance(data, str) or json.loads(data) != expected[target_index]:
+                        return None
                     candidate_name = visual_named(candidate, "activeTargetName")
                     candidate_state = visual_named(candidate, "activeTargetState")
-                    if candidate_name is None or candidate_state is None:
-                        return False
-                    layout = candidate_name.parentItem()
-                    if not layout.isComponentComplete() or layout.width() <= 0 or layout.height() <= 0:
-                        return False
-                    top = candidate.y() - target_list.property("contentY")
-                    if top < -.5 or top + candidate.height() > target_list.height() + .5:
-                        return False
-                    if len(painted_frames) <= frame_checkpoint[0]:
-                        return False
-                    geometry = tuple((item.x(), item.y(), item.width(), item.height())
-                                     for item in (candidate, layout, candidate_name, candidate_state))
-                    frame_checkpoint[0] = len(painted_frames)
-                    frame_checkpoint[2] = frame_checkpoint[2] + 1 if geometry == frame_checkpoint[1] else 1
-                    frame_checkpoint[1] = geometry
-                    return frame_checkpoint[2] >= 2
-
-                wait_until(rendered_target_ready,
-                           "Every Active card must complete layout and paint inside the viewport")
-                target = list_expression(f"itemAtIndex({target_index})")
+                    dismiss_key = visual_named(candidate, candidate.objectName().replace(
+                        "deckTarget-", "deckDismiss-", 1))
+                    if candidate_name is None or candidate_state is None or dismiss_key is None:
+                        return None
+                    return [left, target_list, candidate, candidate_name.parentItem(),
+                            candidate_name, candidate_state, dismiss_key]
+                target = observe_roster_layout(window, current_active_items)[2]
+                top = target.y() - target_list.property("contentY")
+                assert top >= -.5 and top + target.height() <= target_list.height() + .5, (
+                    "The explicitly positioned Active card must be inside its viewport")
                 name = visual_named(target, "activeTargetName")
                 state = visual_named(target, "activeTargetState")
                 gap = state.y() - name.y() - name.height()
+                assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
+                dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
+                assert dismiss.width() == dismiss.height() == 44
                 gap_diagnostic = {
                     "gap": gap, "target": target.objectName(),
                     "target_size": [target.width(), target.height()],
@@ -544,11 +623,6 @@ def factory(argv):
                     except Exception as diagnostic_error:
                         gap_diagnostic["observation_error"] = repr(diagnostic_error)
                 assert 0 <= gap <= 3, gap_diagnostic
-                assert target.height() < 106, "Pack Active tile lines without shrinking the dismiss key"
-                dismiss = visual_named(target, target.objectName().replace("deckTarget-", "deckDismiss-", 1))
-                wait_until(lambda: dismiss.width() == dismiss.height() == 44,
-                           "Deck dismiss key geometry must finish after the profile change")
-                assert dismiss.width() == dismiss.height() == 44
             target_list.setProperty("contentY", original_content_y)
             window.requestUpdate()
             QTest.qWait(20)
@@ -567,7 +641,7 @@ def factory(argv):
             deck.left.evaluate('operatingCabView.sidebarTrainRequested(41)')
             QTest.qWait(30)
             assert left.property("activeScope") == "TRAIN" and deck.left.cab.tmccId == 41
-            check_state_tiles(left)
+            check_state_tiles(left, expected_scope="TRAIN")
             assert left.findChild(QObject, "deckTargetSidebar").isVisible()
             assert not left.findChild(QObject, "trainLinkedCarBar").isVisible()
             links = deck.left.controllers["trainLinkController"]
