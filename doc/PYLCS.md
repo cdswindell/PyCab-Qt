@@ -3,7 +3,7 @@
 PyLCS opens the module inventory and setup screens in their own window. Use it
 to review the **Lionel LCS modules** reported on your railroad, choose a supported
 module's mode and starting address, and send its configuration sequence.
-It does not require the full PyCab cab to be open.
+It does not require PyCab to be open.
 
 Install the program using the [installation guide](INSTALLATION.md). If you also
 operate PyCab or PyControls, their launcher setup is covered separately in

@@ -1,4 +1,4 @@
-# make_pycab: set up your cab or control-panel launcher
+# make_pycab: set up your PyCab or PyControls launcher
 
 `make_pycab` remembers how you want **PyCab** or **PyControls** to start. You
 choose the program, railroad connection, and display arrangement, review the
@@ -105,14 +105,14 @@ Choose **Program → PyCab**, then open **Options**.
    Engine and Train remember their selections separately.
 3. If using a specified ID, enter its **Initial TMCC ID**. Engine/Train IDs are
    checked in the range **1–9999**. An unavailable target opens the roster.
-   The other scopes open their rosters instead of restoring an Engine/Train cab.
+   The other scopes open their rosters instead of restoring an Engine/Train operating screen.
 4. Choose **Roster row height**: **Small** for more entries or **Large** for
    larger text and controls in Switch, Route, Accessory, and My LCS Modules.
    Engine/Train rosters retain their own layout.
 5. Choose the [display mode](#choose-the-window-or-full-screen).
 
 The separate [PyCab guide](PYCAB.md) explains how to select a different engine or
-scope once the cab is running. The launch setting chooses where you begin; it
+scope once PyCab is running. The launch setting chooses where you begin; it
 does not lock you to that equipment.
 
 ## Configure PyControls

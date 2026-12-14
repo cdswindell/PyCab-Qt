@@ -2,7 +2,7 @@
 
 PyRoutes opens the Routes roster and Route Builder in a separate window. Use it
 when you want to line up a route or change its sequence of turnout settings
-without opening the full cab. The route information and controls are shared with
+without opening PyCab. The route information and controls are shared with
 [PyCab](PYCAB.md#routes), through PyTrain and the **Lionel Base 3**.
 
 Start with the [installation guide](INSTALLATION.md). The executable is

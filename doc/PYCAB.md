@@ -1,4 +1,4 @@
-# PyCab: operate your railroad from a touchscreen cab
+# PyCab: operate your railroad from one screen
 
 PyCab brings engines, trains, switches, accessories, and routes into one
 touchscreen application. It operates through PyTrain and the **Lionel Base 3**,
@@ -25,7 +25,7 @@ rather than driving, see [PyControls](PYCONTROLS.md).
 10. [Accessories](#accessories)
 11. [Equipment information and edits](#equipment-information-and-edits)
 12. [Manage PyTrain and exit](#manage-pytrain-and-exit)
-13. [Make the cab fit](#make-the-cab-fit)
+13. [Make the screen fit](#make-the-screen-fit)
 14. [Steam Deck controls](#steam-deck-controls)
 15. [Useful startup options](#useful-startup-options)
 16. [Glossary](#glossary)
@@ -49,9 +49,9 @@ explains a known server address or a direct **Lionel Base 3** connection.
 Your startup choices determine whether you see a remembered target, a particular
 Engine/Train ID, or a roster. Select **Engine** or **Train** and open its roster
 to choose different equipment. An unavailable startup target opens the roster.
-Selecting a cab does not itself command movement.
+Selecting equipment does not itself command movement.
 
-![Example portrait PyCab engine cab with All Stop, operating tabs, controls, throttle, and scope buttons](images/pycab-controls.png)
+![Example portrait PyCab engine operating screen with All Stop, operating tabs, controls, throttle, and scope buttons](images/pycab-controls.png)
 
 *Sample-data Qt capture from the project's documented screen set. The artwork
 and enabled controls depend on the selected locomotive and its reported capabilities.*
@@ -102,8 +102,8 @@ number is a nameplate number and need not be the command address.
   Accessory, and My LCS Modules**. Engine/Train rosters retain their own layout
   and do not have this Options/row-height selector.
 
-Tap an Engine/Train row to open its cab. The cab's **Cab** button returns from its
-roster to the selected target when one exists. Engine/Train IDs can have up to
+Tap an Engine/Train row to open its operating screen. The roster's **Cab** button
+returns to the selected target when one exists. Engine/Train IDs can have up to
 four digits. Enter an ID and use the selection/enter action to choose it. Do not
 confuse selection with **Set**, which is an address-programming action.
 
@@ -113,7 +113,7 @@ touched the row. Available information depends on the locomotive and connection.
 
 ## Drive an engine or train
 
-Check the name and TMCC ID before moving a control. The cab shows **Current
+Check the name and TMCC ID before moving a control. The screen shows **Current
 Speed** as reported and the throttle's requested target separately.
 
 1. Select the correct Engine or Train.
@@ -182,7 +182,7 @@ specific control; two taps on an ordinary command can send it twice.
 ## Trains and operating cars
 
 **Train** scope addresses a Lionel train/consist rather than one Engine address.
-Choose its roster entry and operate the resulting train cab. Its **Active Cars**
+Choose its roster entry and operate the resulting train screen. Its **Active Cars**
 area lists its operating cars, followed by other active train tiles when present.
 Tap a car for its supported functions or another train tile to change selection.
 
@@ -275,7 +275,7 @@ Use PyTrain's guided **Accessory Configurator** rather than writing its settings
 file by hand:
 
 1. Activate the same Python environment and change to the working directory used
-   by the cab or control panel.
+   by PyCab or PyControls.
 2. Run `configure` in Terminal. The PyTrain dependency supplies this command.
 3. Follow its accessory-type, variant, display-name, and command-address prompts.
    Match the assignments to the actual accessory and connected Lionel hardware.
@@ -299,7 +299,7 @@ describes shared configuration for maintainers.
 **Info** lists the configured operation assignments. These are different from
 editing a generic accessory's Lionel Base 3 record. Configured Launch Pads use
 their own Engine address and optional track-power Accessory address; the default
-launch address is 39. Configuration does not replace the ordinary Engine cab for
+launch address is 39. Configuration does not replace the ordinary Engine operating screen for
 that address. [PyControls](PYCONTROLS.md#launch-pad) offers the Launch Pad screen too.
 
 ## Equipment information and edits
@@ -349,7 +349,9 @@ Update availability depends on how PyCab was installed. Native package/source
 updates use that installation method; a Steam Deck Flatpak update uses its host
 launcher. See [updating](INSTALLATION.md#start-again-and-update).
 
-## Make the cab fit
+<a id="make-the-cab-fit"></a>
+
+## Make the screen fit
 
 The Pi normally uses the detected display in full screen. Small/large rows for
 Switch, Route, Accessory, and My LCS Modules are a saved local preference.
@@ -411,7 +413,7 @@ root. To save ordinary startup choices without remembering these options, use
 
 - **Client:** a PyTrain device using another device's Server connection to the railroad.
 - **Active tile:** a shortcut to equipment considered active; not a new command address.
-- **Cab:** the operating screen for the selected target.
+- **Cab button:** returns from a roster to the selected equipment's operating screen.
 - **Consist / Train:** a group addressed in Train scope rather than as one Engine.
 - **Decorator:** a small button mark identifying a hold or alternate operation.
 - **LCS:** Lionel's Layout Control System.
@@ -425,10 +427,11 @@ root. To save ordinary startup choices without remembering these options, use
 ## Index
 
 [Accessories](#accessories) · [All Stop](#find-your-way-around) · [Button marks](#read-the-button-marks) ·
-[Cab sizing](#make-the-cab-fit) · [Couplers](#sounds-lights-and-other-controls) ·
+[Couplers](#sounds-lights-and-other-controls) ·
 [Engine selection](#start-and-select-equipment) · [Info and editing](#equipment-information-and-edits) ·
 [Lights](#sounds-lights-and-other-controls) · [Maintenance](#manage-pytrain-and-exit) ·
 [Motors](#motors-and-lamps) · [Relative throttle](#drive-an-engine-or-train) ·
-[Routes](#routes) · [Rows](#use-a-roster) · [Sounds](#sounds-lights-and-other-controls) ·
+[Routes](#routes) · [Rows](#use-a-roster) · [Screen sizing](#make-the-screen-fit) ·
+[Sounds](#sounds-lights-and-other-controls) ·
 [Steam Deck](#steam-deck-controls) · [Switches](#switches) ·
 [Trains](#trains-and-operating-cars) · [Uncoupling tracks](#uncoupling-tracks)

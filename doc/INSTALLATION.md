@@ -169,14 +169,14 @@ For a layout with an existing PyTrain Server, try:
 pycab-qt -client
 ```
 
-When the cab opens, continue with the [PyCab guide](PYCAB.md). Use
+When PyCab opens, continue with the [PyCab guide](PYCAB.md). Use
 [make_pycab](MAKE_PYCAB.md) when you want a saved launcher and desktop startup.
 
 The installed programs are:
 
 | Command | Purpose | Operating guide |
 | --- | --- | --- |
-| `pycab-qt` | Cab for engines, trains, switches, accessories, and routes | [PyCab](PYCAB.md) |
+| `pycab-qt` | Operate engines, trains, switches, accessories, and routes | [PyCab](PYCAB.md) |
 | `pycontrols` | Layout control and status panels | [PyControls](PYCONTROLS.md) |
 | `pylcs-qt` | Lionel LCS module setup and inventory | [PyLCS](PYLCS.md) |
 | `pyroutes-qt` | Route operation and Route Builder | [PyRoutes](PYROUTES.md) |
@@ -329,7 +329,7 @@ rather than this Pi installation procedure; `make_pycab` is not the Flatpak inst
 | Cannot open a display | Open the program from the signed-in Pi desktop. SSH alone does not create a graphical session. Setting `DISPLAY=:0` alone does not create one or grant access. |
 | Qt reports a missing library or platform plugin | Keep the exact error. Confirm the packages above; install an identified missing runtime library rather than mixing in another Qt/PySide installation. |
 | Cannot open the serial port | Check the actual adapter path and the account's serial-device permission. A changed USB connection can change `/dev/ttyUSB0`. |
-| Screen is cramped | Use the program's display/text-size options; see [PyCab](PYCAB.md#make-the-cab-fit) or [PyControls](PYCONTROLS.md#make-the-display-fit). |
+| Screen is cramped | Use the program's display/text-size options; see [PyCab](PYCAB.md#make-the-screen-fit) or [PyControls](PYCONTROLS.md#make-the-display-fit). |
 
 On an X11 session, a specific missing-keyboard-library error can require
 `libxkbcommon-x11-0`. A Wayland session uses its Wayland libraries instead.
