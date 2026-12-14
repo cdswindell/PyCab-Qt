@@ -88,9 +88,19 @@ def exercise():
                     {key: "OFF", label: "Off", selected: win.powerState === 0}
                 ].concat(kind === "ASC2" ? [{key: "HOLD", label: "Hold", selected: false}] : []) : []
             }))
-            function holdQuickAction(address, pressed) { win.calls += address + (pressed ? "+" : "-") }
-            function quickAction(action, address, kind) { win.calls += action + address + kind }
-            function toggleQuickAction(address, kind) { win.calls += "TOGGLE" + address + kind }
+            signal actionObserved(string action, int address, string kind, bool pressed)
+            function holdQuickAction(address, pressed) {
+                win.calls += address + (pressed ? "+" : "-")
+                actionObserved("HOLD", address, "ASC2", pressed)
+            }
+            function quickAction(action, address, kind) {
+                win.calls += action + address + kind
+                actionObserved(action, address, kind, false)
+            }
+            function toggleQuickAction(address, kind) {
+                win.calls += "TOGGLE" + address + kind
+                actionObserved("TOGGLE", address, kind, false)
+            }
         }
         AccessoryCatalog {
             id: roster
@@ -229,6 +239,66 @@ def exercise():
         assert bool(relay_button(row,"ON").property("selected")) is on
         assert bool(relay_button(row,"OFF").property("selected")) is not on
 
+    def fixture_action(source, signal_name, expected, action, clicked_source=None):
+        # Private to this synchronous fixture backend/current catalog: not a delayed-operation epoch service.
+        receipts, accepted, retired_sources, connections = [], [], [], []
+        issued, returned, withheld = [False], [False], []
+        def response(*arguments):
+            if issued[0] and arguments == expected:
+                if (os.environ.get("PYTRAIN_ACCESSORY_RESPONSE_NEGATIVE")
+                        and signal_name == "actionObserved" and expected[0] == "ON"):
+                    withheld.append(arguments)
+                else:
+                    receipts.append(True)
+        def clicked(*_arguments):
+            if issued[0]:
+                accepted.append(True)
+        def retired(identity, *_arguments):
+            retired_sources.append(identity)
+        def connect(owner, name, callback):
+            getattr(owner, name).connect(callback)
+            connections.append((owner, name, callback))
+        def cleanup():
+            errors = []
+            for owner, name, callback in reversed(connections):
+                try:
+                    if not isValid(owner):
+                        assert id(owner) in retired_sources, "A retired source needs its actual destruction receipt"
+                    else:
+                        assert getattr(owner, name).disconnect(callback) is not False
+                except BaseException as error:
+                    errors.append(error)
+            if errors:
+                raise errors[0]
+        try:
+            connect(source, "destroyed", partial(retired, id(source)))
+            connect(source, signal_name, response)
+            if clicked_source is not None:
+                connect(clicked_source, "destroyed", partial(retired, id(clicked_source)))
+                connect(clicked_source, "clicked", clicked)
+            issued[0] = True
+            action()
+            returned[0] = True
+            if withheld:
+                assert len(withheld) == 1
+                current_effect = window.property("calls")
+                assert current_effect == expected[0] + str(expected[1]) + expected[2]
+                print("ACTUAL_ACCESSORY_RESPONSE_WITHHELD_AFTER_EFFECT", expected, current_effect, flush=True)
+            wait_until(lambda: returned[0] and len(receipts) == 1
+                       and (clicked_source is None or len(accepted) == 1),
+                       "This original input must produce its exact originating action receipt")
+            assert isValid(source), "The originating response owner must remain current"
+        except BaseException as primary:
+            try:
+                cleanup()
+            except BaseException as error:
+                primary.add_note("Accessory action observation cleanup failed: " + type(error).__name__)
+            raise
+        else:
+            cleanup()
+
+    backend = catalog.property("controller")
+
     def check_hold_feedback(device):
         window.setProperty("powerState", 0)
         row = row_for("ASC2")
@@ -245,8 +315,8 @@ def exercise():
         assert relay_button(row,"HOLD") is hold and hold.property("heldAddress") == 12
         assert_power_preview(row,True)
         QTest.qWait(600)
-        QTest.touchEvent(window,device).release(0,point,window).commit()
-        wait_until(lambda: window.property("calls") == "12+12-", "The original hold owner must release")
+        fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", False),
+                       lambda: QTest.touchEvent(window,device).release(0,point,window).commit())
         assert window.property("calls") == "12+12-", "Release the original momentary owner once"
         row = named(viewport,"accessoryRosterRow-ASC2")
         assert_power_preview(row,False)
@@ -418,13 +488,13 @@ def exercise():
             window.setProperty("calls", "")
             on = next(item for item in descendants(row) if item.property("action") == "ON")
             point = scene_center(on)
-            QTest.touchEvent(window, device).press(0, point, window).commit()
-            QTest.qWait(20)
+            fixture_action(on, "accessoryPressChanged", (True,),
+                           lambda: QTest.touchEvent(window, device).press(0, point, window).commit())
             window.setProperty("powerState", 1)
             observe_preserved_row(row)
             assert window.property("calls") == "", "Feedback must preserve release activation"
-            QTest.touchEvent(window, device).release(0, point, window).commit()
-            QTest.qWait(35)
+            fixture_action(backend, "actionObserved", ("ON", address, kind, False),
+                           lambda: QTest.touchEvent(window, device).release(0, point, window).commit(), on)
             assert window.property("calls") == f"ON{address}{kind}", "A touch action must run once on the captured row"
             row = row_for(kind)
             assert row.property("color").name() == "#264c40"
@@ -447,8 +517,11 @@ def exercise():
             QTest.touchEvent(window, device).press(0, point, window).commit()
             QTest.qWait(650)
             assert window.property("calls") == ("12+" if action == "HOLD" else ""), action
-            QTest.touchEvent(window, device).release(0, point, window).commit()
-            QTest.qWait(40)
+            response_owner = catalog if action == "EDIT" else backend
+            response_signal = "editRequested" if action == "EDIT" else "actionObserved"
+            expected_response = (12, "ASC2") if action == "EDIT" else (action, 12, "ASC2", False)
+            fixture_action(response_owner, response_signal, expected_response,
+                           lambda: QTest.touchEvent(window, device).release(0, point, window).commit(), button)
             assert window.property("calls") == ("12+12-" if action == "HOLD" else action + "12ASC2"), action
 
         row = row_for("ASC2")
@@ -458,9 +531,9 @@ def exercise():
         QTest.qWait(650)
         assert window.property("calls") == "12+", "ASC2 row-body hold must remain available"
         assert_power_preview(row,True)
-        QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+        fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", False),
+                       lambda: QTest.mouseRelease(window, Qt.LeftButton, pos=point))
         assert window.property("calls") == "12+12-"
-        QTest.qWait(40)
         row = row_for("ASC2")
         point = scene_center(named(row,"accessoryIdBadge"))
         window.setProperty("calls", "")
@@ -482,10 +555,11 @@ def exercise():
         row = row_for("TMCC")
         window.setProperty("calls", "")
         window.setProperty("opened", "")
-        point = scene_center(named(row,"tmccAccessoryEditButton"))
-        QTest.touchEvent(window, device).press(0,point,window).commit()
-        QTest.touchEvent(window, device).release(0,point,window).commit()
-        QTest.qWait(40)
+        edit = named(row,"tmccAccessoryEditButton")
+        point = scene_center(edit)
+        fixture_action(catalog, "infoRequested", ("TMCC",), lambda: (
+            QTest.touchEvent(window, device).press(0,point,window).commit(),
+            QTest.touchEvent(window, device).release(0,point,window).commit()), edit)
         assert window.property("calls") == "INFOTMCC"
         assert window.property("opened") == "", "Edit must not also open the row's Controls page"
 
@@ -494,17 +568,18 @@ def exercise():
                 row = row_for(direct_kind)
                 window.setProperty("calls", "")
                 window.setProperty("opened", "")
-                point = scene_center(named(row,"accessoryEditButton"))
-                QTest.mouseClick(window,Qt.LeftButton,pos=point)
-                QTest.qWait(40)
+                edit = named(row,"accessoryEditButton")
+                point = scene_center(edit)
+                fixture_action(catalog, "infoRequested", (direct_kind,),
+                               lambda: QTest.mouseClick(window,Qt.LeftButton,pos=point), edit)
                 assert window.property("calls") == "INFO" + direct_kind
                 assert window.property("opened") == "", "Info owns the pencil gesture"
 
         row = row_for("OPERATING")
         window.setProperty("opened", "")
-        QTest.touchEvent(window, device).press(0, scene_center(row), window).commit()
-        QTest.touchEvent(window, device).release(0, scene_center(row), window).commit()
-        QTest.qWait(40)
+        fixture_action(catalog, "accessoryRequested", ("OPERATING",), lambda: (
+            QTest.touchEvent(window, device).press(0, scene_center(row), window).commit(),
+            QTest.touchEvent(window, device).release(0, scene_center(row), window).commit()))
         assert window.property("opened") == "OPERATING"
 
     # Switching back to an ordinary profile restores its approved sizes and placement.
@@ -650,6 +725,26 @@ def test_accessory_roster_body_failure_retires_live_context_before_worker_gc():
     )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Controlled accessory roster body failure" in result.stderr
+    assert "ACCESSORY_FIXTURE_RETIRED_ON_GUI" in result.stdout
+    assert "ACCESSORY_ROSTER_CHECKS_COMPLETED" not in result.stdout
+    assert "retirement failed" not in result.stderr
+
+
+@pytest.mark.qt_gui
+def test_accessory_roster_matching_backend_value_cannot_replace_current_response_receipt():
+    from tests.ui.native_deck_support import run_native_program
+
+    qml_directory = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
+    result = run_native_program(
+        DECK_ROSTER_CHILD,
+        arguments=(str(qml_directory), "deck"),
+        environment={"PYTRAIN_ACCESSORY_RESPONSE_NEGATIVE": "1"},
+        timeout=40,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ACTUAL_ACCESSORY_RESPONSE_WITHHELD_AFTER_EFFECT" in result.stdout
+    assert "ON11BPC2" in result.stdout
+    assert "This original input must produce its exact originating action receipt" in result.stderr
     assert "ACCESSORY_FIXTURE_RETIRED_ON_GUI" in result.stdout
     assert "ACCESSORY_ROSTER_CHECKS_COMPLETED" not in result.stdout
     assert "retirement failed" not in result.stderr

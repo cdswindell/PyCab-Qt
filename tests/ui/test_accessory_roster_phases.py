@@ -385,3 +385,233 @@ def test_actual_artwork_readiness_uses_source_and_status_with_original_budget(ca
     else:
         wait(image, "current.svg")
         assert ledger == ([] if case == "ready" else ["current-loader-completion", 0.002])
+
+
+class FixtureSignal:
+    def __init__(self, ledger, name):
+        self.ledger, self.name, self.callbacks = ledger, name, []
+        self.stale = None
+        self.disconnect_result = None
+        self.fail_connect = False
+
+    def connect(self, callback):
+        self.ledger.append("connect:" + self.name)
+        if self.fail_connect:
+            raise RuntimeError("controlled response-connect failure")
+        self.callbacks.append(callback)
+        if self.stale is not None:
+            callback(*self.stale)
+
+    def disconnect(self, callback):
+        self.ledger.append("disconnect:" + self.name)
+        self.callbacks.remove(callback)
+        return self.disconnect_result
+
+    def emit(self, *arguments):
+        self.ledger.append("emit:" + self.name)
+        for callback in tuple(self.callbacks):
+            callback(*arguments)
+
+
+def response_context(mode, *, press=False, clicked=True):
+    from functools import partial
+
+    ledger = []
+    source = SimpleNamespace(
+        valid=True,
+        destroyed=FixtureSignal(ledger, "source.destroyed"),
+        observed=FixtureSignal(ledger, "source.response"),
+    )
+    source.actionObserved = source.observed
+    source.accessoryPressChanged = source.observed
+    button = SimpleNamespace(
+        valid=True, destroyed=FixtureSignal(ledger, "button.destroyed"), clicked=FixtureSignal(ledger, "button.clicked")
+    )
+    other = FixtureSignal(ledger, "wrong-source")
+    expected = (True,) if press else ("ON", 12, "ASC2", False)
+    state = {"returned": False, "calls": "ON12ASC2"}  # Old desired data is never an admission receipt.
+    primary = KeyboardInterrupt("original action cancellation")
+    if mode == "stale":
+        source.observed.stale = expected
+    elif mode == "connect-error":
+        source.observed.fail_connect = True
+    elif mode in {"cleanup-error", "cancel"}:
+        source.observed.disconnect_result = False
+
+    def current_response():
+        source.observed.emit(*expected)
+        if clicked:
+            button.clicked.emit()
+
+    def action():
+        ledger.append("native-input")
+        if mode in {"accepted", "cleanup-error", "retired-control", "retired-owner", "missing-retirement", "withheld"}:
+            current_response()
+        elif mode == "clicked-first":
+            button.clicked.emit()
+            source.observed.emit(*expected)
+        elif mode == "wrong-source":
+            other.emit(*expected)
+            if clicked:
+                button.clicked.emit()
+        elif mode == "wrong-tuple":
+            source.observed.emit("ON", 99, "BPC2", False)
+            if clicked:
+                button.clicked.emit()
+        elif mode == "duplicate":
+            current_response()
+            source.observed.emit(*expected)
+        elif mode == "held-clicked":
+            source.observed.emit(*expected)
+        if mode in {"retired-control", "missing-retirement"}:
+            if mode == "retired-control":
+                button.destroyed.emit()
+                button.clicked.callbacks.clear()
+                button.destroyed.callbacks.clear()
+            button.valid = False
+        elif mode == "retired-owner":
+            source.destroyed.emit()
+            source.observed.callbacks.clear()
+            source.destroyed.callbacks.clear()
+            source.valid = False
+        ledger.append("input-returned")
+        state["returned"] = True
+
+    def wait(predicate, message):
+        assert state["returned"], "No response may resume the fixture before its original input returns"
+        ledger.append("wait-originating-response")
+        if mode == "held":
+            assert not predicate()
+            ledger.append("release-response")
+            current_response()
+        elif mode == "held-clicked":
+            assert not predicate()
+            ledger.append("release-originating-click")
+            button.clicked.emit()
+        elif mode == "cancel":
+            raise primary
+        assert predicate(), message
+
+    namespace = dict(
+        partial=partial,
+        isValid=lambda item: item.valid,
+        wait_until=wait,
+        os=SimpleNamespace(environ={"PYTRAIN_ACCESSORY_RESPONSE_NEGATIVE": "1"} if mode == "withheld" else {}),
+        window=SimpleNamespace(property=lambda _name: state["calls"]),
+    )
+    invoke = extracted("fixture_action", namespace)
+    return SimpleNamespace(
+        run=lambda: invoke(
+            source,
+            "accessoryPressChanged" if press else "actionObserved",
+            expected,
+            action,
+            button if clicked else None,
+        ),
+        source=source,
+        button=button,
+        ledger=ledger,
+        primary=primary,
+        state=state,
+    )
+
+
+@pytest.mark.parametrize("mode", ["accepted", "clicked-first", "held", "held-clicked", "retired-control"])
+def test_actual_action_step_waits_exact_source_tuple_and_originating_acceptance(mode):
+    c = response_context(mode)
+    c.run()
+    assert (
+        c.ledger.index("native-input") < c.ledger.index("input-returned") < c.ledger.index("wait-originating-response")
+    )
+    assert not c.source.observed.callbacks and not c.source.destroyed.callbacks
+    assert not c.button.clicked.callbacks and not c.button.destroyed.callbacks
+
+
+@pytest.mark.parametrize("mode", ["accepted", "held"])
+def test_actual_pressed_admission_uses_current_control_before_feedback(mode):
+    c = response_context(mode, press=True, clicked=False)
+    c.run()
+    assert "emit:source.response" in c.ledger
+    assert not any("button" in entry for entry in c.ledger)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "no-op",
+        "stale",
+        "wrong-source",
+        "wrong-tuple",
+        "duplicate",
+        "retired-owner",
+        "missing-retirement",
+        "cleanup-error",
+        "connect-error",
+        "withheld",
+    ],
+)
+def test_actual_action_step_rejects_old_value_wrong_origin_and_incomplete_cleanup(mode):
+    c = response_context(mode)
+    with pytest.raises((AssertionError, RuntimeError)):
+        c.run()
+    assert c.state["calls"] == "ON12ASC2", "Matching old output data cannot replace a new receipt"
+    assert not c.source.observed.callbacks and not c.source.destroyed.callbacks
+    if c.button.valid:
+        assert not c.button.clicked.callbacks and not c.button.destroyed.callbacks
+    if mode == "connect-error":
+        assert "native-input" not in c.ledger
+
+
+def test_actual_action_step_preserves_cancellation_and_attempts_every_disconnect():
+    c = response_context("cancel")
+    with pytest.raises(KeyboardInterrupt) as caught:
+        c.run()
+    assert caught.value is c.primary
+    assert c.primary.__notes__ == ["Accessory action observation cleanup failed: AssertionError"]
+    assert not c.source.observed.callbacks and not c.source.destroyed.callbacks
+    assert not c.button.clicked.callbacks and not c.button.destroyed.callbacks
+
+
+@pytest.mark.parametrize(
+    "function,call,expected",
+    [
+        (
+            "holdQuickAction",
+            "holdQuickAction(12,true);holdQuickAction(12,false)",
+            [["12+", ["HOLD", 12, "ASC2", True]], ["12+12-", ["HOLD", 12, "ASC2", False]]],
+        ),
+        ("quickAction", "quickAction('ON',12,'ASC2')", [["ON12ASC2", ["ON", 12, "ASC2", False]]]),
+        ("toggleQuickAction", "toggleQuickAction(12,'ASC2')", [["TOGGLE12ASC2", ["TOGGLE", 12, "ASC2", False]]]),
+    ],
+)
+def test_actual_mock_backend_notifies_only_after_its_original_side_effect(function, call, expected):
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtQml import QJSEngine
+    from shiboken6 import isValid
+    from tests.ui.test_qt_roster_menu_sequences import qml_block
+
+    tree = ast.parse(DECK_ROSTER_CHILD)
+    qml = next(
+        node.args[0].value.decode()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setData"
+    )
+    actual = qml_block(qml, "function " + function + "(")
+    application = QCoreApplication.instance() or QCoreApplication([])
+    engine = QJSEngine(application)
+    try:
+        program = (
+            "var win={calls:''},events=[];function actionObserved(){events.push([win.calls,Array.from(arguments)]);};"
+            + actual
+            + ";"
+            + call
+            + ";JSON.stringify(events)"
+        )
+        result = engine.evaluate(program)
+        assert not result.isError(), result.toString()
+        assert json.loads(result.toString()) == expected
+    finally:
+        engine.deleteLater()
+        QCoreApplication.sendPostedEvents(engine, QEvent.Type.DeferredDelete)
+        assert not isValid(engine)
