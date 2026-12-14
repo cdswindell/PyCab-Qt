@@ -95,10 +95,10 @@ class PanelConfiguration(QWidget):
         was_blocked = first.blockSignals(True)
         try:
             first.clear()
-            for key in selected:
+            for key in sorted(selected, key=lambda name: PANELS[name][0].casefold()):
                 first.addItem(PANELS[key][0], key)
-            if previous in selected:
-                first.setCurrentIndex(first.findData(previous))
+            if selected:
+                first.setCurrentIndex(first.findData(previous if previous in selected else selected[0]))
             first.setEnabled(bool(selected))
         finally:
             first.blockSignals(was_blocked)
