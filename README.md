@@ -53,7 +53,7 @@ by that tool.
 | [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | Choose panels, operate compact tiles, adjust text size, and use motors, operating accessories, and Launch Pad. |
 | [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | Find Lionel LCS modules, choose modes and addresses, review assignments, and configure a module. |
 | [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | Find and align routes, build a route, and save or discard edits. |
-| [make_pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | Set up PyCab or PyControls, understand Preview, install a launcher, and arrange desktop startup. |
+| [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | Set up PyCab or PyControls to launch automatically when you power up your Raspberry Pi. |
 
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
 use demonstration names and addresses. The [older user documents](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/deprecated/README.md)
