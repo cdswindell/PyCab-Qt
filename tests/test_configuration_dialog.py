@@ -11,7 +11,10 @@ import pytest
 # The subprocess isolates QApplication from unit tests that use QCoreApplication.
 @pytest.mark.qt_gui
 @pytest.mark.qt_smoke
-def test_configuration_dialog_captures_directory_and_exposes_operating_modes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("platform_name", ["darwin", "linux"])
+def test_configuration_dialog_captures_directory_and_exposes_operating_modes(
+    tmp_path: Path, platform_name: str
+) -> None:
     root = Path(__file__).resolve().parents[1]
     # Literal Qt and configuration API field names retain their framework spelling.
     # noinspection SpellCheckingInspection
@@ -33,7 +36,8 @@ saved = paths()["config"]
 saved.write_text(json.dumps({"launch": {"panels": ["power,routes"],
     "working_directory": "/old/directory", "interpreter": "/old/python",
     "connection": "base", "mode": "controls", "use_base": False, "installation": "package"}}))
-dialog = ConfigurationDialog()
+with patch("src.pytrain_ui.qt.configure.sys.platform", sys.argv[1]):
+    dialog = ConfigurationDialog(touch_mode=False)
 dialog.show()
 app.processEvents()
 config = dialog.configuration()
@@ -77,11 +81,16 @@ assert set(headings) == {"Application", "Connection", "Startup"}
 assert str(paths()["launcher"]) not in {label.text() for label in installation.findChildren(QLabel)}
 assert installation.isAncestorOf(dialog.desktop)
 assert installation.isAncestorOf(dialog.autostart)
-startup_notes = [label for label in installation.findChildren(QLabel) if label.text() in {
-    "Use this same script manually or at Linux desktop login.",
-    "Desktop autostart is available on Linux.",
-    "Press <b>Install launcher</b> to install the script and apply these startup options."}]
+startup_notes = [label for label in installation.findChildren(QLabel)
+    if label is dialog.autostart_status or label.text() in {
+        "Use this same script manually or at Linux desktop login.",
+        "Press <b>Install launcher</b> to install the script and apply these startup options."}]
 assert len(startup_notes) == 3
+assert dialog.autostart_status in startup_notes
+if sys.argv[1] == "linux":
+    assert dialog.autostart_status.text().startswith("Desktop autostart is currently disabled.")
+else:
+    assert dialog.autostart_status.text() == "Desktop autostart is available on Linux."
 startup_notes.sort(key=lambda label: label.y())
 assert all(note.font().italic() for note in startup_notes)
 for previous, following in zip(startup_notes, startup_notes[1:]):
@@ -372,7 +381,7 @@ print("CONFIGURATION_DIALOG_OK")
     source.parent.mkdir(parents=True)
     source.touch()
     result = subprocess.run(
-        [sys.executable, "-c", program],
+        [sys.executable, "-c", program, platform_name],
         cwd=tmp_path,
         env=dict(
             os.environ,
