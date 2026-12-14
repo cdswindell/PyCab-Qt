@@ -622,8 +622,18 @@ def app_factory(argv):
             QTest.mousePress(window, Qt.LeftButton, pos=point)
             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
             wait_until(lambda: controller.motorView(key)["motors"][0] == {"level": 100, "on": True})
+            # Optimistic UI publication precedes the background sender. Observe the
+            # final power command before checking the complete three-packet sequence.
+            wait_until(lambda: any(
+                isinstance(request, CommandReq)
+                and request.address == controller.rows[0]["tmccId"]
+                and request.command.name == "AUX1_OPT_ONE"
+                for request in sent[previous_commands:]
+            ))
             requests = sent[previous_commands:]
-            assert len(requests) == 3
+            assert len(requests) == 3, [
+                (type(request).__name__, str(getattr(request, "command", ""))) for request in requests
+            ]
             assert isinstance(requests[0], Amc2Req) and requests[0].speed == 100
             assert requests[1].command.name == "NUMERIC" and requests[1].data == 1
             assert requests[2].command.name == "AUX1_OPT_ONE"
