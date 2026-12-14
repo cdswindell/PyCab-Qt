@@ -58,6 +58,9 @@ You need:
   and a touchscreen that is connected and working. Install and configure
   [Raspberry Pi OS Trixie (64-bit) with Desktop, as described above](#operating-system).
   Connect the Pi to your network using **Wi-Fi or a wired Ethernet cable**.
+  **Wi-Fi gives you more freedom to place the Pi around your layout** because
+  you do not need to run a network cable to it. As with any Wi-Fi-connected
+  device, a **strong, reliable Wi-Fi signal at the Pi's location is essential**.
 
   For the screen, consider Raspberry Pi's official **5-inch, 7-inch, or 10-inch
   Touch Display 2 LCD touchscreens**. [Compare the screen options](https://www.raspberrypi.com/products/touch-display-2/)
@@ -123,8 +126,14 @@ for example:
 ssh yourname@railroad-pi.local
 ```
 
-Replace both names with the ones you chose. You can use the Pi's IP address
-instead of its hostname. For the graphical programs, use the Pi's desktop
+`yourname` and `railroad-pi` are examples: replace them with the user name and
+computer name you chose in [Raspberry Pi Imager](#appendix-a-prepare-a-new-pi-with-raspberry-pi-imager).
+**Each Pi on your network must have its own unique computer name.** If you
+name yours `yard-panel`, use `yard-panel.local` in the SSH command. The `.local`
+ending follows the computer name; you do not enter it as part of the name in
+Imager. You can also use the Pi's IP address instead of its hostname.
+
+For the graphical programs, use the Pi's desktop
 directly or a desktop-sharing connection such as Raspberry Pi Connect or VNC.
 Do the first graphical setup from that desktop. See
 [Raspberry Pi's remote-access instructions](https://www.raspberrypi.com/documentation/computers/remote-access.html).
@@ -452,7 +461,7 @@ Complete the **Customisation** screens before writing the card:
 
 | Setting | What to enter |
 | --- | --- |
-| **Hostname** (computer name) | A name such as `railroad-pi`. Give each Pi on your layout a different name. |
+| **Hostname** (computer name) | Choose a unique name for each Pi on your network, such as `railroad-pi` or `yard-panel`. Enter the name without `.local`. |
 | **Localisation** | Your location, time zone, and keyboard layout. |
 | **User** | A lowercase user name, such as `railroad`, and a password you will remember. This is your Pi login; it can differ from your Mac or Windows login. |
 | **Wi-Fi** | Your network's name and password. Use the local network that reaches your Lionel Base 3 or PyTrain Server. With wired Ethernet, connect the Pi to your router using a cable instead. |
@@ -479,8 +488,9 @@ SSH command:
 ssh railroad@railroad-pi.local
 ```
 
-Here, `railroad` is the **user name** and `railroad-pi` is the **computer name**.
-Substitute your choices and enter the **Pi's password** when prompted.
+Here, `railroad` is the **user name** and `railroad-pi` is the **computer name**
+chosen in Imager. These are examples; substitute your own choices and add
+`.local` after your Pi's computer name. Enter the **Pi's password** when prompted.
 See [Terminal and SSH](#terminal-and-ssh) for using this connection, then
 continue with [Prepare the Pi](#prepare-the-pi) to install PyCab-Qt.
 
