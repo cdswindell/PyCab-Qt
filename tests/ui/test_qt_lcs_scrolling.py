@@ -751,13 +751,25 @@ def report_lcs_delivery_timeout(error):
             pass
 
 
+# Completed child output is diagnostic data; reporting must not change its outcome.
+# noinspection PyBroadException
+def report_lcs_delivery_completed(result):
+    for label, value, stream in (("STDOUT", result.stdout, sys.stdout), ("STDERR", result.stderr, sys.stderr)):
+        try:
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", errors="replace")
+            print("LCS_COMPLETED_" + label, value or "", file=stream, flush=True)
+        except BaseException:
+            pass
+
+
 # Reporting must not replace the already captured TimeoutExpired instance.
 # noinspection PyBroadException
 def run_lcs_delivery_child():
     diagnostic = os.environ.get("PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC") == "1"
     source = lcs_delivery_diagnostic_source(LCS_DELIVERY_CHILD) if diagnostic else LCS_DELIVERY_CHILD
     try:
-        return subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-c", source],
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
             capture_output=True,
@@ -772,6 +784,12 @@ def run_lcs_delivery_child():
             except BaseException:
                 pass
         raise
+    if diagnostic:
+        try:
+            report_lcs_delivery_completed(result)
+        except BaseException:
+            pass
+    return result
 
 
 @pytest.mark.qt_gui
@@ -915,6 +933,8 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
         assert predicate(), message
 
     input_api = SimpleNamespace(touchEvent=lambda _window, _device: Touch(), qWait=operations.spacing)
+    # The extracted helper resolves the actual Qt API identifier through this namespace.
+    # noinspection SpellCheckingInspection
     namespace = {
         "wait_for_native_target": target,
         "QSignalSpy": spy,

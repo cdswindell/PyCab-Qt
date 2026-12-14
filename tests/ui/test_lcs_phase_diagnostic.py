@@ -26,6 +26,7 @@ def test_diagnostic_preserves_original_child_assertions_inputs_and_budgets():
     ]
     selected = {"tap", "top", "wait_until", "wait_for_native_layout", "wait_for_native_target", "finish_deliveries"}
 
+    # noinspection SpellCheckingInspection
     def inputs(tree):
         return [
             ast.dump(n)
@@ -141,3 +142,51 @@ def test_diagnostic_requires_each_exact_current_source_seam(mutation):
     )
     with pytest.raises(ValueError, match="exactly one LCS diagnostic seam"):
         module.lcs_delivery_diagnostic_source(source)
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+@pytest.mark.parametrize("exit_status", [0, 7])
+def test_actual_runner_forwards_completed_phases_only_when_opted_in(monkeypatch, diagnostic, exit_status):
+    monkeypatch.setenv("PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC", "1" if diagnostic else "0")
+    result = subprocess.CompletedProcess(
+        ["selected child"], exit_status, "LCS_PHASE checks-body-complete\n", "stack detail\n"
+    )
+    run = Mock(return_value=result)
+    output = Mock()
+    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr("builtins.print", output)
+    assert module.run_lcs_delivery_child() is result
+    if diagnostic:
+        assert output.call_args_list == [
+            (("LCS_COMPLETED_STDOUT", result.stdout), {"file": module.sys.stdout, "flush": True}),
+            (("LCS_COMPLETED_STDERR", result.stderr), {"file": module.sys.stderr, "flush": True}),
+        ]
+    else:
+        output.assert_not_called()
+    assert result.returncode == exit_status
+    assert result.stdout == "LCS_PHASE checks-body-complete\n" and result.stderr == "stack detail\n"
+
+
+@pytest.mark.parametrize("exit_status", [0, 7])
+@pytest.mark.parametrize("fault", [OSError("closed logger"), KeyboardInterrupt("logger cancelled")])
+def test_actual_runner_preserves_completed_record_when_output_fails(monkeypatch, exit_status, fault):
+    monkeypatch.setenv("PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC", "1")
+    result = subprocess.CompletedProcess(["selected child"], exit_status, "last phase", "last diagnostic")
+    monkeypatch.setattr(module.subprocess, "run", Mock(return_value=result))
+    output = Mock(side_effect=fault)
+    monkeypatch.setattr("builtins.print", output)
+    assert module.run_lcs_delivery_child() is result
+    assert output.call_count == 2, "A broken stdout logger must not skip the independent stderr attempt"
+    assert result.returncode == exit_status
+
+
+@pytest.mark.parametrize("primary", [RuntimeError("application failed"), KeyboardInterrupt("application cancelled")])
+def test_completed_output_reporting_cannot_replace_application_failure(monkeypatch, primary):
+    monkeypatch.setenv("PYTRAIN_QT_LCS_PHASE_DIAGNOSTIC", "1")
+    monkeypatch.setattr(module.subprocess, "run", Mock(side_effect=primary))
+    report = Mock()
+    monkeypatch.setattr(module, "report_lcs_delivery_completed", report)
+    with pytest.raises(type(primary)) as caught:
+        module.run_lcs_delivery_child()
+    assert caught.value is primary
+    report.assert_not_called()
