@@ -3664,6 +3664,137 @@ def factory(argv):
 )
 
 
+# Keep the positive full-application TCP/rendering scenarios above unchanged.
+# The held-publication counterexample owns only the selected cab pipeline: it
+# must not spend its 20-second transport/presentation watchdog constructing two
+# unrelated complete workspace graphs.
+# noinspection SpellCheckingInspection
+FOCUSED_TCP_RUN = r'''
+from importlib.resources import files
+from types import SimpleNamespace
+from pytrain_ui.qt.qml_runtime import configure_qml_memory
+configure_qml_memory()
+from PySide6.QtCore import QUrl
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
+from shiboken6 import delete
+from pytrain_ui.qt.cab_controller import CabController
+from pytrain_ui.qt.selection_controller import SelectedEngineController
+from pytrain_ui.qt.state_info_controller import StateInfoController
+from tests.ui.test_qt_deck import close_tcp_fixture
+
+with patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=Mock()), \
+     patch("pytrain.protocol.command_req.CommandReq.send"), \
+     patch("pytrain.protocol.sequence.ramp_speed_req.RampSpeedReq.send"), \
+     patch("pytrain.pdi.pdi_req.PdiReq.send"), \
+     patch("pytrain_ui.qt.session.save_engine"):
+    QQuickStyle.setStyle("Basic")
+    app = factory([])
+    owned = {"server shutdown": server.shutdown, "server close": server.server_close}
+    try:
+        sender = QueuedCommandSender(coalesce_throttles=True)
+        owned["sender"] = sender.close
+        cab = CabController(CommandScope.ENGINE, 1, remember_initial=False,
+                            request_sender=sender.submit, background_refresh=True,
+                            throttle_canceler=sender.cancel_throttle,
+                            throttle_pending=sender.throttle_pending)
+        owned["cab"] = cab.close
+        bridge = QtStateChangeBridge({CommandScope.ENGINE, CommandScope.TRAIN, CommandScope.SYNC}, app)
+        owned["bridge"] = bridge.close
+        bridge.changesReady.connect(cab.applyStateChanges)
+        selection = SelectedEngineController(cab, background_refresh=True)
+        owned["selection"] = selection.close
+        bridge.changesReady.connect(selection.applyTrainStateChanges)
+        info = StateInfoController(background_refresh=True)
+        owned["info"] = info.shutdown
+        engine = QQmlApplicationEngine()
+        owned["engine"] = lambda: delete(engine)
+        context = engine.rootContext()
+        context.setContextProperty("startFullscreen", False)
+        context.setContextProperty("focusedCab", cab)
+        context.setContextProperty("focusedSelection", selection)
+        context.setContextProperty("focusedInfo", info)
+        directory = QUrl.fromLocalFile(str(files("pytrain_ui.qt.qml"))).toString()
+        qml = """import QtQuick
+    import """ + '"' + directory + '"' + """ as Production
+    Production.CabWindow {
+        objectName: "standalonePanelWindow"
+        width: 640; height: 800
+        property Item operatingCab: view
+        Production.CabView {
+            id: view
+            anchors.fill: parent
+            cab: focusedCab
+            selection: focusedSelection
+            infoController: focusedInfo
+            deckLayout: true
+        }
+    }
+    """
+        engine.loadData(qml.encode(), QUrl("file:///focused-tcp-publication.qml"))
+        assert len(engine.rootObjects()) == 1
+        window = engine.rootObjects()[0]
+        pane = SimpleNamespace(cab=cab, workspace=window.property("operatingCab"))
+        result = app.exec()
+        assert result == 0
+    finally:
+        close_tcp_fixture(tuple(owned[name] for name in (
+            "bridge", "engine", "info", "selection", "cab", "sender", "server shutdown", "server close")
+            if name in owned))
+sys.exit(1 if failures else 0)
+'''
+
+
+def close_tcp_fixture(actions):
+    """Attempt every owned close without replacing an active failure/cancel."""
+    import sys
+
+    primary = sys.exception()
+    errors = []
+    for action in actions:
+        try:
+            action()
+        except BaseException as error:
+            errors.append(error)
+    if errors:
+        if primary is None:
+            primary = next((error for error in errors if not isinstance(error, Exception)), errors[0])
+        for error in errors:
+            if error is not primary:
+                # Reporting must never replace the original body/cleanup failure.
+                # noinspection PyBroadException
+                try:
+                    primary.add_note(f"TCP fixture cleanup: {error!r}")
+                except BaseException:
+                    pass
+        if sys.exception() is None:
+            raise primary
+
+
+def focused_tcp_source():
+    """Reuse the exact TCP/input/assertion body with a selected-cab host."""
+    acquisition = """            window = native_window(app, ("deck" if mode == "deck" else "cab"))
+            context = QQmlEngine.contextForObject(window)
+            if mode == "deck":
+                deck = context.contextProperty("deckController")
+                deck._timer.stop()
+                pane = deck.right
+            else:
+                pane = QtDeckPane({"cabController": context.contextProperty("cabController")})
+                pane.workspace = window.property("workspace")"""
+    scope = """            pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')"""
+    query = 'window_query=lambda: native_window(app, ("deck" if mode == "deck" else "cab"))'
+    for seam in (acquisition, scope, query):
+        assert TCP_FEEDBACK_CHILD.count(seam) == 1, "The original TCP fixture seam changed"
+    body, tail = TCP_FEEDBACK_CHILD.rsplit("\nwith patch(", 1)
+    assert "result = _run(" in tail
+    body = body.replace(acquisition, '            window = native_window(app, "standalone")')
+    body = body.replace(scope, "")
+    body = body.replace(query, 'window_query=lambda: native_window(app, "standalone")')
+    return body + FOCUSED_TCP_RUN
+
+
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("mode", ["single", "deck"])
 def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mode: str) -> None:
@@ -3675,7 +3806,7 @@ def test_reset_feedback_and_tcp_wait_do_not_block_release_or_rebuild_controls(mo
 
 @pytest.mark.qt_gui
 def test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation():
-    result = run_native_program(TCP_FEEDBACK_CHILD, arguments=("deck", "hold-publication"), timeout=20)
+    result = run_native_program(focused_tcp_source(), arguments=("deck", "hold-publication"), timeout=20)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "TCP_RESET_PUBLICATION deck pane_speed 7" in result.stdout
     assert "Published Reset feedback must reach the selected cab" in result.stderr
