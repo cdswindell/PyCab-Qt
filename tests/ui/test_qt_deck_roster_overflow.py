@@ -13,6 +13,8 @@ ROSTER_OVERFLOW_CHILD = (
 from tempfile import TemporaryDirectory
 from PySide6.QtCore import QSettings
 from PySide6.QtQml import QQmlEngine, QQmlExpression
+from tests.ui.native_deck_support import wait_for_native_layout as observe_roster_layout
+import json
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Asc2Action, PdiCommand
 from pytrain.pdi.pdi_req import PdiReq
@@ -49,6 +51,26 @@ def roster_rows(roster):
     return [row for index in range(roster.property("count"))
             if (row := evaluate(roster, f"itemAtIndex({index})")) is not None]
 
+
+def current_roster_layout_items(pane, scope, panel, roster, address):
+    if (pane.workspace.property("activeScope") != scope
+            or pane.evaluate("window.controllerRoster") is not panel
+            or panel.property("inputRoster") is not roster
+            or panel.property("directTmccId") != address):
+        return None
+    if scope in ("ENGINE", "TRAIN") and panel.property("scope") != scope:
+        return None
+    published = evaluate(panel, "JSON.stringify(rosterRows)")
+    displayed = evaluate(roster, "JSON.stringify(Array.from({length:count}, (_,i) => "
+                                "model.get ? model.get(i).rowData : model[i]))")
+    if not isinstance(published, str) or not isinstance(displayed, str):
+        return None
+    if json.loads(published) != json.loads(displayed):
+        return None
+    rows = [row for row in roster_rows(roster) if row.isVisible()]
+    return [panel, roster, *rows] if rows else None
+
+
 def factory(argv):
     app = QGuiApplication(argv)
     def checks():
@@ -65,22 +87,13 @@ def factory(argv):
                     for address in (0, 12, 0, 12):
                         panel.setProperty("directTmccId", address)
                         wait_until(lambda: roster.property("count") == 1 if address else roster.property("count") >= 20)
-                        # Scrollbar gutters deliberately update after layout; count alone is not a frame fence.
-                        def layout_settled():
-                            overflowing = roster.property("contentHeight") > roster.height() + .5
-                            gutter = bar.width() + bar.property("gutterGap") if overflowing else 0
-                            delegates = roster_rows(roster)
-                            return (overflowing == (address == 0) and bar.isVisible() == overflowing
-                                    and bar.property("gutterWidth") == gutter and bool(delegates)
-                                    and all(abs(item.width() - (roster.width() - gutter)) < .5
-                                            for item in delegates))
+                        # Current model ownership plus independent layout/paint, never desired gutter/row bounds.
                         try:
-                            wait_until(layout_settled, f"{scope} roster layout did not settle for filter {address}")
-                        except AssertionError:
-                            raise AssertionError((scope, address, roster.width(), roster.height(),
-                                                  roster.property("contentHeight"), bar.isVisible(),
-                                                  bar.property("gutterWidth"),
-                                                  [(item.objectName(), item.width()) for item in roster_rows(roster)])) from None
+                            observe_roster_layout(window, lambda: current_roster_layout_items(
+                                pane, scope, panel, roster, address))
+                        except AssertionError as error:
+                            error.add_note(f"Current roster layout: pane={id(pane)}, scope={scope}, filter={address}")
+                            raise
                         overflow = roster.property("contentHeight") > roster.height() + .5
                         assert overflow == (address == 0), (scope, address, roster.property("contentHeight"))
                         expected = bar.width() + bar.property("gutterGap") if overflow else 0
@@ -102,7 +115,11 @@ def factory(argv):
                 pane.evaluate("accessoryCatalog.restoreRosterPosition(" + repr(key) + ")")
                 panel.setProperty("typeFilter", "ASC2")
                 wait_until(lambda: roster.property("count") == 3)
-                QTest.qWait(100)
+                try:
+                    observe_roster_layout(window, lambda: current_roster_layout_items(pane, scope, panel, roster, 0))
+                except AssertionError as error:
+                    error.add_note(f"Current roster layout: pane={id(pane)}, scope={scope}, category=ASC2")
+                    raise
                 assert not bar.isVisible()
                 assert bar.property("gutterWidth") == 0, "A fitting category must release the scrollbar gutter"
         except BaseException:

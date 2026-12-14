@@ -212,6 +212,7 @@ def factory(argv):
                 assert not tools.property("visible"), "Scope navigation must close Search/Sort"
                 workspace.setProperty("engineCatalogVisible", False)
             # Every roster uses the same key, search summary, and pane-sized popup on Deck.
+            from tests.ui.native_deck_support import wait_for_native_layout as observe_roster_layout
             roster_scopes = (
                 ("SWITCH", "switchOpsView", "deckSwitchRoster"),
                 ("ROUTE", "routeOpsView", "deckRouteRoster"),
@@ -220,21 +221,33 @@ def factory(argv):
             for pane, workspace in ((deck.left, left), (deck.right, right)):
                 for scope, view_name, prefix in roster_scopes:
                     pane.evaluate('window.changeScope("' + scope + '", false)')
-                    QTest.qWait(50)
-                    tools_key = workspace.findChild(QObject, prefix + "SearchSortKey")
-                    tools = workspace.findChild(QObject, prefix + "SearchSortPopup")
-                    search_controls = workspace.findChild(QObject, prefix + "SearchControls")
-                    sort_controls = workspace.findChild(QObject, prefix + "SortControls")
-                    roster_root = tools.property("parent")
-                    title = roster_root.findChild(QObject, "cabMenuTitleLabel")
-                    # The scope change schedules layout polish; wait for its geometry,
-                    # keeping the same one-pixel requirement under parallel CI load.
-                    wait_until(
-                        lambda: abs(
-                            title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x() - workspace.width() / 2
-                        ) <= 1,
-                        message=scope + " title layout did not center",
-                    )
+                    # Resolve the current declared header graph before measuring; no settling pause or wanted bounds.
+                    def current_title_items():
+                        if pane.workspace is not workspace or workspace.property("activeScope") != scope:
+                            return None
+                        owner = pane.evaluate("window.controllerRoster")
+                        if owner is None:
+                            return None
+                        current_tools = owner.findChild(QObject, prefix + "SearchSortPopup")
+                        current_key = owner.findChild(QObject, prefix + "SearchSortKey")
+                        current_search = owner.findChild(QObject, prefix + "SearchControls")
+                        current_sort = owner.findChild(QObject, prefix + "SortControls")
+                        current_title = owner.findChild(QObject, "cabMenuTitleLabel")
+                        if any(item is None for item in (
+                                current_tools, current_key, current_search, current_sort, current_title)):
+                            return None
+                        if current_tools.property("parent") is not owner:
+                            return None
+                        return [workspace, owner, current_title.parentItem(), current_title, current_key]
+                    try:
+                        measured_header = observe_roster_layout(window, current_title_items)
+                    except AssertionError as error:
+                        error.add_note(f"Current roster header: pane={id(pane)}, scope={scope}")
+                        raise
+                    roster_root, title, tools_key = measured_header[1], measured_header[3], measured_header[4]
+                    tools = roster_root.findChild(QObject, prefix + "SearchSortPopup")
+                    search_controls = roster_root.findChild(QObject, prefix + "SearchControls")
+                    sort_controls = roster_root.findChild(QObject, prefix + "SortControls")
                     title_center = title.mapToItem(workspace, QPointF(title.width() / 2, 0)).x()
                     assert abs(title_center - workspace.width() / 2) <= 1, scope + " title must remain centered"
                     assert title.property("contentWidth") <= title.width() + 1
@@ -1972,6 +1985,8 @@ RESPONSIVE_BLOCKING_CHECKS = r"""
                                      TMCC1EngineCommandEnum.RING_BELL]
 """
 
+# The application profile token in this embedded scenario is intentionally lowercase.
+# noinspection SpellCheckingInspection
 RESET_CADENCE_CHECKS = r"""
             pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
             QTest.qWait(30)
