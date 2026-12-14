@@ -44,23 +44,8 @@ runs a computer or mobile device, such as Windows, macOS, or iOS. **Trixie** is
 the release name of the Raspberry Pi operating system used in this guide;
 **64-bit** identifies the operating-system version to choose.
 
-**With Desktop** means it includes a familiar screen with windows, menus, and
-icons. These programs use that desktop to display their controls. Choose this
-edition from the [official Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/).
-
-The preferred installation is the released PyPI package in its own Python
-virtual environment. The
-[installation guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) explains those terms, lists the packages
-needed on the Pi, and gives copyable commands. It also documents installation
-from GitHub for people who want to work with the source.
-
-Keep the software, its Python environment, and your railroad's saved data in
-organized folders under `~/Railroad`. After installation, run `make_pycab` from
-the intended data folder. It creates a launcher for **either PyCab or
-PyControls**, with an optional desktop shortcut and automatic start at desktop
-sign-in. The [make_pycab guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) walks through the choices.
-PyLCS and PyRoutes use their own commands; they do not require a launcher made
-by that tool.
+Follow the [Installation guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md)
+to prepare your Pi, install the software, and set it up for your railroad.
 
 ## Documentation
 

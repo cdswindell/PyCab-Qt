@@ -136,7 +136,9 @@ sudo apt install git
 
 ## Choose organized folders
 
-This arrangement keeps railroad software out of the top level of your home folder:
+Keep the software, its Python environment, and your railroad's saved data in
+organized folders under `~/Railroad`. This arrangement keeps railroad software
+out of the top level of your home folder:
 
 ```text
 Railroad/
@@ -268,9 +270,12 @@ Use your actual serial device; `/dev/ttyUSB0` is an example, not a guarantee.
 
 ## Create a launcher
 
-Open `make_pycab` from the intended working directory on the Pi's desktop. It
-helps you choose the program, connection, screen layout, and desktop startup.
-Follow the [make_pycab guide](MAKE_PYCAB.md), including its
+After installation, open `make_pycab` from the intended data folder on the Pi's
+desktop. It creates a launcher for **either PyCab or PyControls**, with an
+optional desktop shortcut and automatic start at desktop sign-in. It also
+helps you choose the connection and screen layout. PyLCS and PyRoutes use their
+own commands; they do not require a launcher made by this tool.
+Follow the [Make Pycab guide](MAKE_PYCAB.md), including its
 [PyCab](MAKE_PYCAB.md#configure-pycab) or
 [PyControls](MAKE_PYCAB.md#configure-pycontrols) section.
 
