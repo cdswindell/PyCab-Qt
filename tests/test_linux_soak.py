@@ -94,15 +94,15 @@ def test_timeout_retains_exact_available_output_and_reaps_selected_process(tmp_p
         retired.append(selected)
         return True
 
-    popen, cleanup_group = Mock(side_effect=launch), Mock(side_effect=cleanup)
+    process_factory, cleanup_group = Mock(side_effect=launch), Mock(side_effect=cleanup)
     process.wait = Mock(side_effect=wait)
-    operations.attach_mock(popen, "launch")
+    operations.attach_mock(process_factory, "launch")
     operations.attach_mock(process.wait, "wait")
     operations.attach_mock(cleanup_group, "cleanup")
     clock = Mock(side_effect=[100.0, 100.5])
     # Intercept the public subprocess constructor at its existing API seam.
     # noinspection SpellCheckingInspection
-    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    monkeypatch.setattr(runner.subprocess, "Popen", process_factory)
     monkeypatch.setattr(runner, "cleanup_process_group", cleanup_group)
     monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=clock))
     result = runner.execute(command, tmp_path, environment, log, 1)
