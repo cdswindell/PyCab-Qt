@@ -16,6 +16,9 @@ DENSITY_SETUP = r"""
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Asc2Action
 from pytrain.db.comp_data import AccessoryData
+# This valid longer mode must wrap even with the larger standard touch target.
+sensor_state.update(IrdaReq(50, PdiCommand.IRDA_RX, IrdaAction.SEQUENCE,
+                           sequence=IrdaSequence.SLOW_SPEED_NORMAL_SPEED))
 for address in range(60, 76):
     state = store.get_state(CommandScope.ACC, address)
     state.initialize(CommandScope.ACC, address)
@@ -64,13 +67,14 @@ DENSITY_CHECKS = r"""
             expected = next(row["stateSummary"] for row in rows if row["kind"] == "SENSOR")
             assert summary.property("text") == expected
             assert summary.isVisible() and not summary.property("truncated")
+            assert summary.property("lineCount") >= 2
             assert summary.property("contentHeight") <= summary.height() + 1
             bottom = summary.mapToItem(sensor_tile, QPointF(summary.width(), summary.height()))
             assert bottom.x() <= sensor_tile.width() + 1 and bottom.y() <= sensor_tile.height() + 1
             assert evaluate("font.family === stateMetrics.font.family"
                             " && font.pixelSize === stateMetrics.font.pixelSize"
                             " && font.bold === stateMetrics.font.bold", summary)
-            base_height = grid.property("cellHeight") - 6 * evaluate("root.sizeScale", grid)
+            base_height = grid.property("cellHeight") - evaluate("root.rowGap", grid)
             ordered_keys = json.loads(evaluate("JSON.stringify(root.rows.map(row => row.key))", grid))
             ordinary_only = [tile for row, tile in zip(ordinary, tiles)
                              if ordered_keys.index(row["key"]) // 2 != sensor_index // 2]

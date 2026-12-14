@@ -73,15 +73,25 @@ def app_factory(argv):
             assert content.contains(stop.mapToScene(QPointF(stop.width() - 1, stop.height() - 1)))
             first = visual_named(pane, "layoutTile:ACC:1")
             assert grid.height() >= 200, "Compact headers must leave room for at least two rows"
-            assert grid.property("cellHeight") <= 52
-            if not show_tabs:
-                def current_last_row():
-                    last = visual_named(pane, "layoutTile:ACC:12")
-                    return [grid, last] if last is not None else None
-                grid, last = wait_for_native_layout(window, current_last_row)
-                assert grid.property("columns") == 2
-                assert grid.height() >= 6 * grid.property("cellHeight"), "Six compact rows must fit"
-                assert last.mapToItem(grid, QPointF(last.width(), last.height())).y() <= grid.height()
+            assert grid.property("columns") == 2
+            assert grid.property("cellHeight") == 54 * scale
+            visible_count = 10 if scale == 1 else 12
+            def current_visible_rows():
+                tiles = [visual_named(pane, f"layoutTile:ACC:{address}")
+                         for address in range(1, visible_count + 1)]
+                return [grid, *tiles] if all(tile is not None for tile in tiles) else None
+            grid, *visible_tiles = wait_for_native_layout(window, current_visible_rows)
+            for tile in visible_tiles:
+                top = tile.mapToItem(grid, QPointF(0, 0))
+                bottom = tile.mapToItem(grid, QPointF(tile.width(), tile.height()))
+                assert tile.height() == 50 * scale
+                assert top.x() >= 0 and top.y() >= 0
+                assert bottom.x() <= grid.width() and bottom.y() <= grid.height(), (
+                    "Five complete rows must fit with filter tabs; smaller text must expose more rows")
+            gap = visible_tiles[2].mapToItem(grid, QPointF(0, 0)).y() - visible_tiles[0].mapToItem(
+                grid, QPointF(0, visible_tiles[0].height())).y()
+            assert gap == 4 * scale
+            assert visual_named(pane, "layoutTabsRow").isVisible() == show_tabs
             badge = visual_named(first, "layoutTileBadge:ACC:1")
             number = visual_named(badge, "layoutTileNumber:ACC:1")
             assert number.property("text") == "1"
@@ -206,7 +216,7 @@ with (
     patch.object(CommandReq, "send"), patch.object(PdiReq, "send"),
 ):
     code = run_layout([("power", "switches", "routes")], width=800, height=480,
-                      full_screen=False, columns=1 if show_tabs else 2,
+                      full_screen=False, columns=2,
                       show_tabs=show_tabs, scale_by=scale)
 assert code == 0 and not failures, failures
 """

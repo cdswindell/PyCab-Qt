@@ -131,8 +131,10 @@ ColumnLayout {
     }
     readonly property real summaryTextHeight: Math.max(0,
         ...Array.from(summaryMeasurements.children).map(item => item.implicitHeight))
+    // Compact touch targets are 50 pixels high with 4-pixel gaps at Text Scaling 1.0.
+    readonly property real rowGap: (smallRows ? 4 / 0.75 : 6) * sizeScale
     readonly property real baseTileCellHeight: Math.max(
-        smallRows ? (44 / 0.75 + 6) * sizeScale : 106 * sizeScale,
+        smallRows ? 50 / 0.75 * sizeScale + rowGap : 106 * sizeScale,
         Math.max(nameTextHeight + (stackedThumbnails ? 56 * sizeScale : 0), badgeContentHeight)
             + (smallRows ? 8 : 26) * sizeScale)
     readonly property real tileCellHeight: Math.ceil(baseTileCellHeight
@@ -164,9 +166,9 @@ ColumnLayout {
         return result
     }
     readonly property real compactContentHeight: Math.max(0,
-        rowOffsets[rowOffsets.length - 1] - 6 * sizeScale)
+        rowOffsets[rowOffsets.length - 1] - rowGap)
     readonly property bool contentOverflows: (compactAccessories ? compactContentHeight
-        : Math.ceil(rows.length / columnCount) * tileCellHeight - 6 * sizeScale) > list.height + 0.5
+        : Math.ceil(rows.length / columnCount) * tileCellHeight - rowGap) > list.height + 0.5
     onColumnCountChanged: if (list) list.positionViewAtBeginning()
     onPanelChanged: { optionsTab.closeOptions(); stateFilter = -2; typeFilter = "ALL"; list.positionViewAtBeginning() }
     onVisibleChanged: if (!visible) optionsTab.closeOptions()
@@ -331,7 +333,7 @@ ColumnLayout {
                 const top = root.rowOffsets[row]
                 const rowHeight = root.rowHeights[row]
                 if (!Number.isFinite(top) || !Number.isFinite(rowHeight)) return
-                const bottom = top + rowHeight - 6 * root.sizeScale
+                const bottom = top + rowHeight - root.rowGap
                 let next = contentY
                 if (mode === GridView.Beginning) next = top
                 else if (mode === GridView.Center) next = (top + bottom - height) / 2
@@ -373,7 +375,7 @@ ColumnLayout {
             width: list.cellWidth-6
             height: (root.compactAccessories ? (root.rowHeights[Math.floor(index / root.columnCount)]
                 || Math.ceil(root.baseTileCellHeight))
-                : list.cellHeight) - 6 * root.sizeScale
+                : list.cellHeight) - root.rowGap
             Binding on x {
                 when: root.compactAccessories
                 value: (tile.index % root.columnCount) * list.cellWidth
