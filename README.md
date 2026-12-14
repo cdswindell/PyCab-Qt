@@ -10,7 +10,6 @@ For Mac and Windows installation, see [Other computers](https://github.com/cdswi
 
 ## Contents
 
-- [See the programs](#see-the-programs)
 - [Choose a program](#choose-a-program)
 - [Get running on a Raspberry Pi](#get-running-on-a-raspberry-pi)
 - [Documentation](#documentation)
@@ -18,9 +17,7 @@ For Mac and Windows installation, see [Other computers](https://github.com/cdswi
 - [Glossary](#glossary)
 - [Index](#index)
 
-## See the programs
-
-Screenshots use example layout data. Select a picture to see it at full size.
+The PyCab-Qt suite includes:
 
 ### PyCab
 
