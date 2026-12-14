@@ -383,6 +383,131 @@ def test_deck_lcs_editor_scrolls_by_touch_mouse_and_joystick_with_visible_overfl
     assert "ReferenceError:" not in result.stderr, result.stderr
 
 
+# These private sender identities are observed before any delivery or display action.
+# noinspection PyProtectedMember
+def focused_lcs_targets(window, controller, cab):
+    """Resolve the actual configuration and opposite command owner, never a substitute pane."""
+    panel, view = window.property("configurationPanel"), window.property("operatingCab")
+    owner, other_owner = window.property("configurationOwner"), window.property("operatingOwner")
+    assert panel is not None and view is not None and owner is not None and other_owner is not None
+    assert owner is not other_owner, "The configuration and operating controls need distinct owners"
+    assert panel.property("popupOwner") is owner and panel.property("controller") is controller
+    assert view.parentItem() is other_owner and view.property("cab") is cab and view.window() is window
+    assert controller._command_sender is not cab.request_sender.__self__, (
+        "The opposite owner needs an independent sender"
+    )
+    return panel, view
+
+
+def close_focused_lcs_resources(actions):
+    """Destructive fixture teardown only; attempt each owner and preserve primary cancellation."""
+    primary, errors = sys.exception(), []
+    for close in actions:
+        try:
+            close()
+        except BaseException as error:
+            errors.append(error)
+    if primary is not None:
+        for error in errors:
+            primary.add_note("Focused LCS cleanup also failed: " + type(error).__name__)
+    elif errors:
+        cancellation = next((error for error in errors if not isinstance(error, Exception)), None)
+        raise cancellation if cancellation is not None else errors[0]
+
+
+# Construct only the production controls exercised by the transport/close scenario.
+# The complete two-workspace integration remains LCS_SCROLL_CHILD above.
+# noinspection SpellCheckingInspection
+LCS_FOCUSED_RUN = r'''
+from importlib.resources import files
+from PySide6.QtCore import QUrl
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
+from shiboken6 import delete
+from pytrain_ui.qt.cab_controller import CabController
+from pytrain_ui.qt.selection_controller import SelectedEngineController
+from pytrain_ui.qt.state_info_controller import StateInfoController
+from pytrain_ui.qt.lcs_controller import LcsConfigController
+from pytrain_ui.qt.qml_runtime import configure_qml_memory
+from tests.ui.test_qt_lcs_scrolling import close_focused_lcs_resources
+
+with patch.object(QueuedCommandSender, "submit", observed_submit), \
+     patch.object(QueuedCommandSender, "_run", observed_worker), \
+     patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=Mock()), \
+     patch("pytrain.protocol.command_req.CommandReq.send"), \
+     patch("pytrain.protocol.sequence.ramp_speed_req.RampSpeedReq.send"), \
+     patch("pytrain.pdi.pdi_req.PdiReq.send"), \
+     patch("pytrain_ui.qt.session.save_engine"):
+    configure_qml_memory()
+    QQuickStyle.setStyle("Basic")
+    app = factory([])
+    program_sender = QueuedCommandSender(coalesce_throttles=False)
+    cab_sender = QueuedCommandSender()
+    focused_lcs = LcsConfigController(command_sender=program_sender, background_refresh=True)
+    focused_cab = CabController(CommandScope.ENGINE, 1, remember_initial=False,
+                               request_sender=cab_sender.submit, background_refresh=True)
+    focused_selection = SelectedEngineController(focused_cab, background_refresh=True)
+    focused_info = StateInfoController(background_refresh=True)
+    engine = QQmlApplicationEngine()
+    context = engine.rootContext()
+    context.setContextProperty("startFullscreen", False)
+    context.setContextProperty("focusedLcs", focused_lcs)
+    context.setContextProperty("focusedCab", focused_cab)
+    context.setContextProperty("focusedSelection", focused_selection)
+    context.setContextProperty("focusedInfo", focused_info)
+    qml_directory = QUrl.fromLocalFile(str(files("pytrain_ui.qt.qml"))).toString()
+    source = """import QtQuick
+import """ + '"' + qml_directory + '"' + """ as Production
+Production.CabWindow {
+    id: host
+    objectName: "standalonePanelWindow"
+    width: 1280; height: 800
+    property var configurationPanel: configuration
+    property Item configurationOwner: leftOwner
+    property Item operatingCab: cabView
+    property Item operatingOwner: rightOwner
+    Item {
+        id: leftOwner
+        x: 3; y: 3; width: (host.width - 2) / 2 - 6; height: host.height - 6
+        Production.LcsConfig {
+            id: configuration
+            parent: leftOwner
+            popupOwner: leftOwner
+            controller: focusedLcs
+            steamDeckLayout: true
+        }
+    }
+    Item {
+        id: rightOwner
+        x: (host.width + 2) / 2 + 3; y: 3
+        width: (host.width - 2) / 2 - 6; height: host.height - 6
+        Production.CabView {
+            id: cabView
+            anchors.fill: parent
+            cab: focusedCab
+            selection: focusedSelection
+            infoController: focusedInfo
+            deckLayout: true
+        }
+    }
+}
+"""
+    try:
+        engine.loadData(source.encode(), QUrl("file:///focused-lcs-transport.qml"))
+        assert len(engine.rootObjects()) == 1
+        result = app.exec()
+        assert result == 0
+    finally:
+        # Product close/nonblocking behavior is asserted in checks before this destructive cleanup.
+        close_focused_lcs_resources((focused_lcs.close, focused_selection.close, focused_info.shutdown,
+                                    focused_cab.close, program_sender.close, cab_sender.close,
+                                    lambda: delete(engine)))
+assert not failures
+sys.exit(0)
+'''
+
+
 # Block an actual request.send boundary while the real Qt application stays live.
 # Embedded Qt identifiers retain their framework spelling.
 # noinspection SpellCheckingInspection
@@ -391,6 +516,7 @@ LCS_DELIVERY_CHILD = (
     + r"""
 from threading import Event
 from shiboken6 import isValid
+from tests.ui.test_qt_lcs_scrolling import focused_lcs_targets
 
 started, unblock, expired, other_command = (Event() for _ in range(4))
 
@@ -413,16 +539,14 @@ def factory(argv):
             # Queued reply bookkeeping never reads a QObject or model.
             queued.append((generation, error))
         try:
-            window = native_window(app, 'deck')
-            deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
-            deck._timer.stop()
-            pane, other = deck.left, deck.right
-            panel = pane.evaluate("accessoryLcsConfig")
+            window = native_window(app, 'standalone')
+            assert isinstance(window, QQuickWindow)
+            controller = focused_lcs
+            panel, cab_view = focused_lcs_targets(window, controller, focused_cab)
             opened = QSignalSpy(panel.opened)
             assert opened.isValid()
-            pane.evaluate('window.changeScope("ACCESSORY", false); accessoryLcsConfig.openForModule("amc2",26,"ACC")')
+            evaluate(panel, 'openForModule("amc2",26,"ACC")')
             wait_until(lambda: opened.count() > 0, "The current configuration popup did not open")
-            controller = pane.controllers["lcsConfigController"]
             assert panel.property("controller") is controller
             assert controller.deviceKey == "amc2" and controller.baseId == 26
             original_apply = controller._on_configuration_delivered
@@ -434,7 +558,7 @@ def factory(argv):
             controller.configurationDelivered.emit(prior_generation, "")
             wait_until(lambda: queued == [(prior_generation, "")])
             records = admitted(controller._command_sender)
-            bell_records = admitted(other.cab.request_sender.__self__)
+            bell_records = admitted(focused_cab.request_sender.__self__)
             checkpoint = len(records)
             panel.setProperty("page", 3)
             window.resize(1280, 600)
@@ -472,12 +596,11 @@ def factory(argv):
                 wait_until(lambda: moved.count() > 0, "The current review drag did not scroll")
                 wait_for_native_layout(window, lambda: (flick,))
                 assert flick.property("contentY") > 20, "Review scrolling must work while the transport waits"
-                other.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-                wait_until(lambda: other.cab.scope == "ENGINE" and other.cab.tmccId > 0
-                           and other.cab._pending_target is None)
-                bell, _ = wait_for_native_target(window, lambda: visual_named(other.workspace, "actionControl_bell"))
+                wait_until(lambda: focused_cab.scope == "ENGINE" and focused_cab.tmccId > 0
+                           and focused_cab._pending_target is None)
+                bell, _ = wait_for_native_target(window, lambda: visual_named(cab_view, "actionControl_bell"))
                 bell_checkpoint = len(bell_records)
-                bell_target = other.cab.tmccId
+                bell_target = focused_cab.tmccId
                 tap(window, device, bell)
                 current_bell = current_deliveries(bell_records, bell_checkpoint,
                     lambda request: request.scope == CommandScope.ENGINE and request.address == bell_target
@@ -535,15 +658,11 @@ def factory(argv):
                     normal_returns.clear()
                     app.quit()
     when_native_ready(app, checks,
-                      window_query=lambda: native_window(app, 'deck'),
+                      window_query=lambda: native_window(app, 'standalone'),
                       on_failure=failures.append)
     return app
 """
-    + DECK_RUN.replace(
-        'with patch("PySide6.QtGui.QGuiApplication"',
-        'with patch.object(QueuedCommandSender, "submit", observed_submit), '
-        'patch.object(QueuedCommandSender, "_run", observed_worker), patch("PySide6.QtGui.QGuiApplication"',
-    )
+    + LCS_FOCUSED_RUN
 )
 
 
@@ -568,7 +687,9 @@ def test_lcs_configuration_transport_wait_keeps_scroll_other_pane_and_shutdown_r
 @pytest.mark.parametrize(
     "stage", ["held", "prior-only", "queued-before-return", "wrong-generation", "current", "closed", "error"]
 )
-def test_configuration_apply_requires_current_whole_program_and_exact_reply(queued_lcs_readback, monkeypatch, stage):
+def test_configuration_apply_requires_current_whole_program_and_exact_reply(
+    queued_lcs_readback, monkeypatch, stage: str
+):
     from unittest.mock import Mock
     from PySide6.QtCore import Qt
     from pytrain.protocol.command_req import CommandReq
@@ -693,6 +814,8 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
         assert predicate(), message
 
     input_api = SimpleNamespace(touchEvent=lambda _window, _device: Touch(), qWait=operations.spacing)
+    # The extracted function resolves the real Qt API identifier through this namespace.
+    # noinspection SpellCheckingInspection
     namespace = {
         "wait_for_native_target": target,
         "QSignalSpy": spy,
