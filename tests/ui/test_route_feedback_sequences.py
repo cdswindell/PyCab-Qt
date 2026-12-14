@@ -83,6 +83,8 @@ def test_route_publication_requires_selected_whole_read_and_current_gui_apply(ro
         "replaced",
         "reacquired",
         "current",
+        "linux-deck",
+        "linux-wrong-view",
         "stable-wrong",
     ],
 )
@@ -95,12 +97,14 @@ def test_current_route_graph_precedes_layout_and_preserves_wrong_color_oracle(st
         property=lambda name: {
             "activeScope": "ENGINE" if stage == "wrong-scope" else "ROUTE",
             "previewProfile": "deck",
+            "steamDeckLayout": stage not in ("linux-deck", "linux-wrong-view"),
         }.get(name)
     )
 
     def graph():
         view = SimpleNamespace(
-            parentItem=lambda: workspace, property=lambda name: {"controller": controller, "deckLayout": True}.get(name)
+            parentItem=lambda: workspace,
+            property=lambda name: {"controller": controller, "deckLayout": stage != "linux-deck"}.get(name),
         )
         row = SimpleNamespace(
             parentItem=lambda: view,
@@ -150,7 +154,7 @@ def test_current_route_graph_precedes_layout_and_preserves_wrong_color_oracle(st
         assert current[1].property("color").name() == "#264c40", "Original aligned color must remain the oracle"
         paint(current)
 
-    if stage in ("current", "reacquired"):
+    if stage in ("current", "reacquired", "linux-deck"):
         outcome()
         assert order == ["current", "layout", "color"]
         paint.assert_called_once_with(active[0])
@@ -374,3 +378,38 @@ def test_actual_pulse_cleanup_preserves_primary_and_retires_observer(fault: str,
     assert primary.__notes__ == [
         "Route pulse disconnect also failed: " + ("RuntimeError" if fault == "raise" else "AssertionError")
     ]
+
+
+@pytest.mark.parametrize(
+    "platform,deck_pane,expected", [("linux", False, False), ("osx", False, True), ("linux", True, True)]
+)
+def test_actual_workspace_platform_properties_define_route_layout(platform: str, deck_pane: bool, expected: bool):
+    from importlib.resources import files
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    source = files("pytrain_ui.qt.qml").joinpath("CabWorkspace.qml").read_text()
+    names = ("previewControlsAvailable", "devicePreviewActive", "steamDeckLayout")
+    declarations = [
+        next(line.strip() for line in source.splitlines() if "property bool " + name + ":" in line) for name in names
+    ]
+    # Exercise the actual declared expressions; only the host platform is injected.
+    declarations = [line.replace("Qt.platform.os", "testPlatform") for line in declarations]
+    qml = 'import QtQml\nQtObject {\nproperty string testPlatform: "' + platform + '"\n'
+    qml += "property bool deckPane: " + str(deck_pane).lower() + '\nproperty string previewProfile: "deck"\n'
+    qml += "\n".join(declarations) + "\n}"
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(qml.encode(), QUrl())
+    assert not component.isError(), [error.toString() for error in component.errors()]
+    workspace = component.create()
+    assert workspace is not None
+    workspace.setParent(engine)
+    assert workspace.property("steamDeckLayout") is expected
+    if platform == "linux" and not deck_pane:
+        assert workspace.property("devicePreviewActive") is False
+        assert workspace.property("steamDeckLayout") is not (workspace.property("previewProfile") == "deck"), (
+            "The old profile-label admission contradicts the actual Linux workspace binding"
+        )
+    assert app is QCoreApplication.instance()

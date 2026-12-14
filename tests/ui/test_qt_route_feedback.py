@@ -127,13 +127,15 @@ def admit_route_row(controller, reads, window, workspace, profile, resolve, *, a
             and workspace.property("activeScope") == "ROUTE"
             and workspace.property("previewProfile") == profile
             and view.property("controller") is controller
-            and view.property("deckLayout") is (profile == "deck")
+            and view.property("deckLayout") is workspace.property("steamDeckLayout")
             and current is not None
             and data == current
             and align.property("text") == "Align"
         )
 
-    waiter(lambda: bound(resolve()), "The current Route2 publication and owning row did not bind")
+    waiter(
+        lambda: bound(resolve()), f"The current Route2 publication and owning row did not bind for profile {profile!r}"
+    )
 
     def measured():
         items = resolve()
