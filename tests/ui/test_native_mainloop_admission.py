@@ -121,8 +121,17 @@ window = engine.rootObjects()[0]
 assert isinstance(window, QQuickWindow)
 mode = sys.argv[1]
 checks_seen, failures, queries, frames = [], [], [], []
+execution_order = []
+actual_executor = app.exec
+def selected_executor():
+    execution_order.append("selected-enter")
+    result = actual_executor()
+    execution_order.append(("selected-return", result))
+    return result
+app.exec = selected_executor
 main_thread = get_ident()
 def lookup():
+    execution_order.append("query")
     queries.append(True)
     return window
 def checks():
@@ -130,7 +139,7 @@ def checks():
     assert mainloop_admission(app).running
     checks_seen.append(len(checks_seen) + 1)
     app.exit(0)
-when_native_ready(app, checks, window_query=lookup, on_failure=failures.append)
+probe_timer = when_native_ready(app, checks, window_query=lookup, on_failure=failures.append)
 # A real nested event loop can paint an exposed scene during construction.
 # It must not consume readiness budget or admit checks into that wrong loop.
 nested = QEventLoop()
@@ -147,21 +156,42 @@ nested.exec()
 window.frameSwapped.disconnect(painted)
 assert len(frames) >= 2 and window.isExposed() and window.isSceneGraphInitialized()
 assert not checks_seen and not queries and not failures
-if mode == 'early-return':
-    QTimer.singleShot(0, app.quit)
-    try:
-        app.exec()
-    except AssertionError as error:
-        assert 'before scheduled checks were admitted' in str(error)
+if mode in ('early-return', 'probe-then-return', 'nonzero'):
+    # Hold only this readiness probe, independent of the event queue's timer order.
+    # The selected executor below still enters the actual Qt application loop.
+    probe_timer.stop()
+    probe_timer.timeout.emit()
+    assert not queries and not checks_seen, "A pre-executor probe cannot inspect the scene"
+    phase_queries = []
+    def return_without_admission():
+        assert mainloop_admission(app).running and execution_order == ["selected-enter"]
+        execution_order.append("selected-phase")
+        if mode == 'probe-then-return':
+            probe_timer.timeout.emit()
+        phase_queries.append(len(queries))
+        assert not checks_seen and not failures
+        app.exit(7 if mode == 'nonzero' else 0)
+    QTimer.singleShot(0, return_without_admission)
+    if mode == 'nonzero':
+        assert app.exec() == 7
     else:
-        raise AssertionError('A zero-return without admission must fail')
+        try:
+            app.exec()
+        except AssertionError as error:
+            assert 'before scheduled checks were admitted' in str(error)
+        else:
+            raise AssertionError('A zero-return without admission must fail')
+    expected_queries = 1 if mode == 'probe-then-return' else 0
+    assert phase_queries == [expected_queries] and len(queries) == expected_queries
+    assert execution_order == (["selected-enter", "selected-phase"] +
+                               (["query"] if expected_queries else []) +
+                               [("selected-return", 7 if mode == 'nonzero' else 0)])
+    assert not probe_timer.isActive() and not checks_seen and not failures
+    # A captured stale probe must not query after the selected executor returned.
+    probe_timer.timeout.emit()
+    assert len(queries) == expected_queries
     app.processEvents()
-    assert not queries and not checks_seen
-elif mode == 'nonzero':
-    QTimer.singleShot(0, lambda: app.exit(7))
-    assert app.exec() == 7
-    app.processEvents()
-    assert not checks_seen
+    assert len(queries) == expected_queries and not checks_seen and not failures
 else:
     assert app.exec() == 0
     assert checks_seen == [1] and not failures
@@ -182,8 +212,70 @@ print('MAINLOOP_ADMISSION_OK', mode, flush=True)
 
 
 @pytest.mark.qt_gui
-@pytest.mark.parametrize("mode", ["ready-reuse", "early-return", "nonzero"])
+@pytest.mark.parametrize("mode", ["ready-reuse", "early-return", "probe-then-return", "nonzero"])
 def test_real_painted_constructor_loop_cannot_admit_main_loop_checks(mode):
     result = run_native_program(MAINLOOP_CHILD, arguments=(mode,), timeout=12)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MAINLOOP_ADMISSION_OK" in result.stdout
+
+
+@pytest.mark.parametrize("result", [0, 7])
+@pytest.mark.parametrize("probe_during_executor", [False, True])
+def test_current_probe_order_is_bounded_by_selected_executor_and_retired_after_return(
+    monkeypatch, result: int, probe_during_executor: bool
+):
+    from unittest.mock import Mock
+    from PySide6 import QtCore
+    import shiboken6
+    from tests.ui import native_deck_support as support
+    from tests.ui.manual_timer import ManualTimer
+
+    app, window, checks, failed = Mock(), Mock(), Mock(), Mock()
+    timer = ManualTimer(app, [])
+    timer.deleteLater = Mock()
+    window.isVisible.return_value = False
+    order = []
+
+    def query():
+        assert mainloop_admission(app).running
+        order.append("query")
+        return window
+
+    lookup = Mock(side_effect=query)
+
+    def execute():
+        assert mainloop_admission(app).running
+        order.append("selected-enter")
+        if probe_during_executor:
+            timer.fire()
+        checks.assert_not_called()
+        order.append(("selected-return", result))
+        return result
+
+    app.exec.side_effect = execute
+    # The constructor seam uses Qt's exact public timer spelling.
+    # noinspection SpellCheckingInspection
+    monkeypatch.setattr(QtCore, "QTimer", lambda _owner: timer)
+    monkeypatch.setattr(shiboken6, "isValid", lambda _window: True)
+    monkeypatch.setattr(support, "monotonic", lambda: 100)
+    support.when_native_ready(app, checks, window_query=lookup, on_failure=failed, timeout=5)
+    stale_probe = timer.callbacks[0]
+    timer.fire()
+    lookup.assert_not_called()
+    checks.assert_not_called()
+    assert not order
+    if result == 0:
+        with pytest.raises(AssertionError, match="before scheduled checks were admitted"):
+            app.exec()
+    else:
+        assert app.exec() == result
+    query_count = lookup.call_count
+    assert query_count == int(probe_during_executor)
+    assert order == ["selected-enter"] + (["query"] if probe_during_executor else []) + [("selected-return", result)]
+    assert not timer.active and not mainloop_admission(app).running
+    timer.deleteLater.assert_called_once_with()
+    stale_probe()
+    assert lookup.call_count == query_count
+    checks.assert_not_called()
+    failed.assert_not_called()
+    window.update.assert_not_called()
