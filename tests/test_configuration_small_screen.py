@@ -20,7 +20,7 @@ def test_touch_configuration_keeps_settings_and_actions_accessible(tmp_path: Pat
     program = r"""
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -28,9 +28,15 @@ from src.pytrain_ui.qt.configure import ConfigurationDialog
 app = QApplication([])
 width, height = map(int, sys.argv[1:])
 compact = height < 600
-screen = SimpleNamespace(availableGeometry=lambda: QRect(0, 0, width, height))
-with patch("src.pytrain_ui.qt.configure.QApplication.primaryScreen", return_value=screen):
+geometry = QRect(0, 0, width, height)
+screen = SimpleNamespace(availableGeometry=Mock(return_value=geometry), size=Mock(return_value=geometry.size()))
+# These are Pi display contracts even when the native test runs on macOS.
+# Replace only this module binding; never mutate the process-wide sys.platform.
+with patch("src.pytrain_ui.qt.configure.QApplication.primaryScreen", return_value=screen), \
+     patch("src.pytrain_ui.qt.app.sys", SimpleNamespace(platform="linux")):
     dialog = ConfigurationDialog(touch_mode=True)
+    dialog.full_screen_radio.setChecked(True)  # Pi fullscreen default, independent of the test host.
+assert screen.size.call_count > 0, "Pi fullscreen defaults must use the real QScreen.size contract"
 dialog.show()
 app.processEvents()
 assert dialog.size().width() == width
