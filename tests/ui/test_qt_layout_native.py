@@ -188,10 +188,14 @@ def app_factory(argv):
                     parent = popup.property("contentItem")
                 return next(item for item in descendants(parent or window.contentItem()) if item.objectName() == name)
 
+            def current_options():
+                tab = named("layoutOptionsTab", pane)
+                return tab if tab.isVisible() else named("layoutOptionsButton", pane)
+
             def open_options():
                 tab = named("layoutOptionsTab", pane)
                 if not tab.property("optionsOpen"):
-                    click(tab)
+                    click(current_options())
                 settle_geometry(lambda: named("layoutColumnPicker", pane))
 
             def close_options():
@@ -290,7 +294,7 @@ def app_factory(argv):
             controller = pane.property("controller")
             assert controller.tileView.preferredColumns == 1
             controller.tileView.setPreferredColumns(2)
-            settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", "layoutOptionsTab")
+            settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", current_options)
             grid = named("layoutTileGrid", pane)
             assert grid.property("columns") == 2
             initial_cell_height = grid.property("cellHeight")
@@ -364,7 +368,9 @@ def app_factory(argv):
             road_label = named("layoutTileRoadNumber:ACC:1", badge)
             assert badge_text == [number_label, road_label]
             assert road_label.property("text") == "#9999"
-            assert road_label.mapToItem(badge, QPointF(road_label.width(), road_label.height())).y() <= badge.height() + 1
+            assert (
+                road_label.mapToItem(badge, QPointF(road_label.width(), road_label.height())).y() <= badge.height() + 1
+            )
             assert number_label.property("text") == "1"
             assert abs(number_label.mapToItem(badge, QPointF(number_label.width()/2, 0)).x() - badge.width()/2) <= 1
             assert number_label.mapToItem(badge, QPointF(0, 0)).y() >= 0
@@ -401,7 +407,7 @@ def app_factory(argv):
             controller.selectPanel("power")
             pump_events(40)
             window.setWidth(1920 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutOptionsTab")
+            settle_geometry("layoutTileGrid", current_options)
             assert column_picker.property("count") == 4
             choose_columns(4)
             assert grid.property("columns") == 4
@@ -411,10 +417,10 @@ def app_factory(argv):
             assert grid.property("columns") <= 2
             assert controller.tileView.preferredColumns == 4
             window.setWidth(1920 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutOptionsTab")
+            settle_geometry("layoutTileGrid", current_options)
             assert grid.property("columns") == 4
             window.setWidth(800 * len(panes))
-            settle_geometry("layoutTileGrid", "layoutOptionsTab")
+            settle_geometry("layoutTileGrid", current_options)
             choose_columns(2)
             scroll_bar = named("layoutTileScrollBar", pane)
             assert scroll_bar.isVisible()
@@ -603,7 +609,9 @@ def app_factory(argv):
             assert named("layoutAllStop", pane).isEnabled()
             settings = motor_options.findChild(QObject, "layoutOptionsPanel").property("contentItem")
             for hidden_setting in ("layoutShowTabs", "layoutShowUnnamed", "layoutColumnPicker"):
-                assert not next(item for item in descendants(settings) if item.objectName() == hidden_setting).isVisible()
+                assert not next(
+                    item for item in descendants(settings) if item.objectName() == hidden_setting
+                ).isVisible()
             increase_scale = named("layoutScaleIncrease", settings)
             assert increase_scale.width() >= 48 and increase_scale.height() >= 48
             click(increase_scale)
@@ -755,7 +763,7 @@ def app_factory(argv):
             assert named("layoutTileBadge:configured:loader", pane).width() >= 36
             window.setWidth(720 * len(panes))
             settle_geometry(
-                "layoutTileGrid", "layoutOptionsTab", "layoutPanelChooser",
+                "layoutTileGrid", current_options, "layoutPanelChooser",
                 "layoutThumbnail:configured:loader", "layoutRoadName:configured:loader",
             )
             assert named("layoutColumnPicker", pane).property("count") >= 2
@@ -1046,7 +1054,8 @@ def app_factory(argv):
                     close_options()
                     for badge in [item for item in descendants(pane)
                                   if item.isVisible() and item.objectName().startswith("layoutTileBadge:")]:
-                        texts = [item for item in descendants(badge) if item.property("text") is not None and item.isVisible()]
+                        texts = [item for item in descendants(badge)
+                                 if item.property("text") is not None and item.isVisible()]
                         assert len(texts) in (1, 2)
                         assert texts[0].objectName().startswith("layoutTileNumber:")
                         assert texts[0].height() <= badge.height()

@@ -9,10 +9,14 @@ ColumnLayout {
     readonly property real sizeScale: (typeof layoutViewPreferences !== "undefined" ? layoutViewPreferences.scale
         : typeof layoutScaleBy === "undefined" ? 1 : layoutScaleBy) * (smallRows ? 0.75 : 1)
     property bool showTabs: typeof layoutShowTabs === "undefined" ? true : layoutShowTabs
+    readonly property bool filterTabsVisible: showTabs && filters.length > 0
     property string sortKey: "tmccId"
     property int stateFilter: -2
     property bool showUnnamed: false
     readonly property string panel: controller.panel
+    // Only mixed compact hardware rows need variable heights; other catalogs stay virtualized.
+    readonly property bool compactAccessories: smallRows && panel === "accessories"
+    readonly property Item activeView: compactAccessories ? compactList : uniformList
     readonly property bool supportsUnnamed: ["power", "switches", "accessories"].includes(panel)
     readonly property var filters: panel === "power" ? ["All", "On", "Off"]
         : panel === "switches" ? ["All", "Thru", "Out"]
@@ -95,13 +99,40 @@ ColumnLayout {
     }
     readonly property real summaryTextHeight: Math.max(0,
         ...Array.from(summaryMeasurements.children).map(item => item.implicitHeight))
-    readonly property real tileCellHeight: Math.ceil(Math.max(
+    readonly property real baseTileCellHeight: Math.max(
         smallRows ? (44 / 0.75 + 6) * sizeScale : 106 * sizeScale,
         Math.max(nameTextHeight + (stackedThumbnails ? 56 * sizeScale : 0), badgeContentHeight)
             + (smallRows ? 8 : 26) * sizeScale)
+    readonly property real tileCellHeight: Math.ceil(baseTileCellHeight
         + (summaryTextHeight > 0 ? summaryTextHeight + 6 * sizeScale : 0))
-    readonly property bool contentOverflows: Math.ceil(rows.length / columnCount) * tileCellHeight
-        - 6 * sizeScale > list.height + 0.5
+    readonly property var summaryHeights: {
+        const result = {}
+        for (const item of summaryMeasurements.children) {
+            if (item.modelData)
+                result[item.modelData.key] = item.implicitHeight
+        }
+        return result
+    }
+    readonly property var rowHeights: {
+        const result = []
+        for (let index = 0; index < rows.length; ++index) {
+            const row = Math.floor(index / columnCount)
+            const summary = summaryHeights[rows[index].key] || 0
+            const height = Math.ceil(baseTileCellHeight + (summary > 0 ? summary + 6 * sizeScale : 0))
+            result[row] = Math.max(result[row] || 0, height)
+        }
+        return result
+    }
+    readonly property var rowOffsets: {
+        const result = [0]
+        for (const height of rowHeights)
+            result.push(result[result.length - 1] + height)
+        return result
+    }
+    readonly property real compactContentHeight: Math.max(0,
+        rowOffsets[rowOffsets.length - 1] - 6 * sizeScale)
+    readonly property bool contentOverflows: (compactAccessories ? compactContentHeight
+        : Math.ceil(rows.length / columnCount) * tileCellHeight - 6 * sizeScale) > list.height + 0.5
     onColumnCountChanged: if (list) list.positionViewAtBeginning()
     onPanelChanged: { optionsTab.closeOptions(); stateFilter = -2; list.positionViewAtBeginning() }
     onVisibleChanged: if (!visible) optionsTab.closeOptions()
@@ -127,7 +158,7 @@ ColumnLayout {
         }
         CabButton {
             objectName: "layoutOptionsButton"
-            visible: !root.showTabs
+            visible: !root.filterTabsVisible
             Layout.preferredWidth: 120 * root.sizeScale
             Layout.minimumWidth: 90
             Layout.preferredHeight: Math.max(root.smallRows ? 44 : 0, 56 * root.sizeScale)
@@ -139,7 +170,7 @@ ColumnLayout {
     }
     RowLayout {
         objectName: "layoutTabsRow"
-        visible: root.showTabs
+        visible: root.filterTabsVisible
         Layout.fillWidth: true
         spacing: 6
         Flickable {
@@ -192,19 +223,82 @@ ColumnLayout {
             onColumnsSelected: count => root.controller.tileView.setPreferredColumns(count)
         }
     }
-    GridView {
+    // Keep one public view identity while selecting the appropriate internal layout.
+    Item {
         id: list
         objectName: "layoutTileGrid"
         enabled: !optionsTab.optionsOpen
         opacity: optionsTab.optionsOpen ? 0.45 : 1
         Layout.fillWidth: true
         Layout.fillHeight: true
-        clip: true
-        interactive: root.contentOverflows
+        readonly property int count: tileModel.count
         readonly property int columns: root.columnCount
-        cellWidth: (width - (root.contentOverflows ? 14 : 0)) / columns
-        cellHeight: root.tileCellHeight
-        model: tileModel
+        readonly property real cellWidth: (width - (root.contentOverflows ? 14 : 0)) / columns
+        // Uniform cell height remains a baseline; mixed rows expose their individual heights.
+        readonly property real cellHeight: root.compactAccessories ? Math.ceil(root.baseTileCellHeight) : root.tileCellHeight
+        readonly property real contentY: root.activeView.contentY
+        readonly property real contentHeight: root.activeView.contentHeight
+        readonly property bool interactive: root.activeView.interactive
+        readonly property var rowHeights: root.rowHeights
+        function positionViewAtBeginning() { root.activeView.positionViewAtBeginning() }
+        function positionViewAtEnd() { root.activeView.positionViewAtEnd() }
+        function positionViewAtIndex(index, mode) { root.activeView.positionViewAtIndex(index, mode) }
+        function cancelFlick() { root.activeView.cancelFlick() }
+        GridView {
+            id: uniformList
+            anchors.fill: parent
+            visible: !root.compactAccessories
+            clip: true
+            interactive: root.contentOverflows
+            cellWidth: list.cellWidth
+            cellHeight: root.tileCellHeight
+            model: !root.compactAccessories ? tileModel : null
+            delegate: tileDelegate
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ListScrollBar {
+                objectName: root.compactAccessories ? "" : "layoutTileScrollBar"
+                policy: root.contentOverflows ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+        }
+        Flickable {
+            id: compactList
+            anchors.fill: parent
+            visible: root.compactAccessories
+            clip: true
+            interactive: root.contentOverflows
+            contentWidth: width
+            contentHeight: root.compactContentHeight
+            boundsBehavior: Flickable.StopAtBounds
+            function positionViewAtBeginning() { contentY = 0 }
+            function positionViewAtEnd() { contentY = Math.max(0, contentHeight - height) }
+            function positionViewAtIndex(index, mode) {
+                if (index < 0 || index >= tileModel.count) return
+                const row = Math.floor(index / root.columnCount)
+                const top = root.rowOffsets[row]
+                const rowHeight = root.rowHeights[row]
+                if (!Number.isFinite(top) || !Number.isFinite(rowHeight)) return
+                const bottom = top + rowHeight - 6 * root.sizeScale
+                let next = contentY
+                if (mode === GridView.Beginning) next = top
+                else if (mode === GridView.Center) next = (top + bottom - height) / 2
+                else if (mode === GridView.End) next = bottom - height
+                else if (mode === GridView.Visible) {
+                    if (bottom <= contentY || top >= contentY + height) next = top
+                } else if (mode === GridView.Contain) {
+                    if (top < contentY) next = top
+                    else if (bottom > contentY + height) next = bottom - height
+                }
+                contentY = Math.max(0, Math.min(next, Math.max(0, contentHeight - height)))
+            }
+            Repeater {
+                model: root.compactAccessories ? tileModel : null
+                delegate: tileDelegate
+            }
+            ScrollBar.vertical: ListScrollBar {
+                objectName: root.compactAccessories ? "layoutTileScrollBar" : ""
+                policy: root.contentOverflows ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+        }
         Label {
             objectName: "layoutNoneFound"
             anchors.centerIn: parent
@@ -213,18 +307,27 @@ ColumnLayout {
             color: "#b0c5db"
             font.pixelSize: 20
         }
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ListScrollBar {
-            objectName: "layoutTileScrollBar"
-            policy: root.contentOverflows ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-        }
-        delegate: FunctionButton {
+    }
+    Component {
+        id: tileDelegate
+        FunctionButton {
             id: tile
             required property var rowData
+            required property int index
             readonly property var modelData: rowData
             objectName: "layoutTile:" + modelData.scope + ":" + modelData.tmccId
             width: list.cellWidth-6
-            height: list.cellHeight - 6 * root.sizeScale
+            height: (root.compactAccessories ? (root.rowHeights[Math.floor(index / root.columnCount)]
+                || Math.ceil(root.baseTileCellHeight))
+                : list.cellHeight) - 6 * root.sizeScale
+            Binding on x {
+                when: root.compactAccessories
+                value: (tile.index % root.columnCount) * list.cellWidth
+            }
+            Binding on y {
+                when: root.compactAccessories
+                value: root.rowOffsets[Math.floor(tile.index / root.columnCount)] || 0
+            }
             activateOnRelease: true
             activateOnHold: modelData.kind === "ASC2" && !modelData.uncoupler
             property bool holdActive: false

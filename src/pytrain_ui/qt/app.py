@@ -260,10 +260,9 @@ def _run(
     # platform for deterministic rendering on macOS, Raspberry Pi, and Steam Deck.
     QQuickStyle.setStyle("Basic")
 
-    from .application_identity import application_display_name, prepare_application_identity
+    from .application_identity import application_display_name
 
     display_name = application_display_name(layout=bool(layout_panels), standalone_panel=standalone_panel)
-    prepare_application_identity(display_name)
     argv = sys.argv if args is None else [sys.argv[0], *args]
     app = QGuiApplication(argv)
     app.setApplicationName("PyTrain")

@@ -253,8 +253,6 @@ Route tiles flash using PyCab's pending-route feedback while an alignment reques
 is outstanding. They stay green after authoritative state reports the route aligned;
 expiration or a failed request does not manufacture a successful alignment.
 
-On macOS, the running Dock entries use PyCab, PyControls, PyRoutes, or PyLCS.
-The macOS/Windows-only `setproctitle` dependency names the process before Qt creates its
-Dock entry; Qt display names use the same label. Linux, Raspberry Pi, and Steam
-Deck installations do not install this dependency. Existing saved Qt settings
-remain in the PyTrain namespace.
+Qt display names identify PyCab, PyControls, PyRoutes, or PyLCS. Existing saved
+Qt settings remain in the PyTrain namespace. When launched through Python on
+macOS, the Dock tooltip may show Python.

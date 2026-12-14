@@ -188,7 +188,7 @@ def test_shutdown_rejects_touch_input_and_cancels_checks_before_executor_shutdow
 
 @pytest.mark.parametrize("mode", ["idle", "busy", "keypad"])
 def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and_closes(
-    configuration_flow, monkeypatch, mode
+    configuration_flow, monkeypatch, mode: str
 ):
     flow = configuration_flow
     dialog_type = configure.ConfigurationDialog
@@ -223,9 +223,6 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
         return 130
 
     flow.calls.event_loop.side_effect = event_loop
-    from pytrain_ui.qt import application_identity
-
-    monkeypatch.setattr(application_identity, "prepare_application_identity", flow.calls.process_name)
     monkeypatch.setattr(configure, "QApplication", application_factory)
     monkeypatch.setattr(configure, "ConfigurationDialog", flow.calls.dialog)
     # Constructor and handler patch targets retain their public API spelling.
@@ -250,7 +247,6 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
     )
     final_shutdown = shutdown + [call.executor.shutdown(wait=False, cancel_futures=True)]
     assert flow.calls.mock_calls == [
-        call.process_name("Configure PyCab"),
         call.application_name("Configure PyCab"),
         call.dialog(),
         call.window_icon(),
