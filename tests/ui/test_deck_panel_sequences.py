@@ -2,13 +2,14 @@
 
 import ast
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.ui.test_qt_deck import ADMIN_SCROLL_CHILD, PANEL_CHILD
 
 
-def actual(source, name, namespace):
+def actual(source: str, name: str, namespace: dict[str, Any]) -> Any:
     matches = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == name]
     assert len(matches) == 1
     function = matches[0]
@@ -64,20 +65,54 @@ class Item:
 
 
 def admin_context():
-    controller = object()
     workspace = Item(manageVisible=True)
-    flick = Item(contentY=0, contentHeight=500, height=100, moving=False, dragging=False, flicking=False)
-    panel, scroll, hint, bar, close = Item(admin=controller), Item(contentItem=flick), Item(), Item(), Item()
+    flick = Item(contentY=0, contentHeight=500, height=100, originY=0, moving=False, dragging=False, flicking=False)
+    expected_network = SimpleNamespace(as_map=lambda: {"address": "192.0.2.10"})
+    network = SimpleNamespace(_generation=4)
+    controller = SimpleNamespace(network=network, versionSummary="current version")
+    panel, scroll, hint, bar, close = (
+        Item(admin=controller, revision=2),
+        Item(contentItem=flick, contentHeight=500, availableHeight=100),
+        Item(text="▲ More above"),
+        Item(),
+        Item(),
+    )
+    body, update, version, network_card = (
+        Item(implicitHeight=500),
+        Item(text="current update"),
+        Item(text=controller.versionSummary),
+        Item(reading=expected_network.as_map()),
+    )
     workspace.named = dict(
         managePyTrainPanel=panel,
         managePyTrainScroll=scroll,
         managePyTrainScrollHint=hint,
         managePyTrainScrollBar=bar,
         managePyTrainCloseButton=close,
+        managePyTrainBody=body,
+        managePyCabUpdateStatus=update,
+        managePyTrainVersion=version,
+        networkCard=network_card,
     )
     pane = SimpleNamespace(workspace=workspace, input_state={"manageScroll": True})
-    namespace = dict(QObject=object, window=object())
-    for name in ("admin_graph", "admin_layout_items", "position_admin", "observe_admin_drag"):
+    namespace = dict(
+        QObject=object,
+        window=object(),
+        ADMIN_READING=("fixture",),
+        ADMIN_UPDATE="current update",
+        ADMIN_NETWORK=expected_network,
+        admin_publications={id(controller): {"status": ("fixture",), "update": "current update"}},
+        network_publications={id(network): (4, expected_network.as_map())},
+    )
+    for name in (
+        "admin_graph",
+        "admin_map",
+        "current_admin_publication",
+        "admin_extent",
+        "admin_layout_items",
+        "position_admin",
+        "observe_admin_drag",
+    ):
         actual(ADMIN_SCROLL_CHILD, name, namespace)
     return SimpleNamespace(
         namespace=namespace,
@@ -88,6 +123,11 @@ def admin_context():
         panel=panel,
         hint=hint,
         bar=bar,
+        scroll=scroll,
+        body=body,
+        network=network,
+        update=update,
+        network_card=network_card,
     )
 
 
@@ -251,6 +291,8 @@ def routed_context(mode: str, side: str):
     return SimpleNamespace(ledger=ledger, panes=panes, admissions=admissions, router=router, profile=profile)
 
 
+# Directional pad action names are exact router protocol keys.
+# noinspection SpellCheckingInspection
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize(
     "mode,commands,expected",
@@ -469,7 +511,7 @@ def qml_braced(source, anchor):
 
 
 @pytest.mark.parametrize("state", ["held", "canceled", "disabled", "hidden", "released", "not-deferred"])
-def test_actual_admin_hold_gate_never_admits_canceled_or_ineligible_command(state):
+def test_actual_admin_hold_gate_never_admits_canceled_or_ineligible_command(state: str):
     import json
     from pathlib import Path
     from PySide6.QtCore import QCoreApplication, QEvent
@@ -526,6 +568,8 @@ var pressGuard={cancel:function(){events.push('guard.cancel');}};
         assert not isValid(engine)
 
 
+# Directional pad action names are exact router protocol keys.
+# noinspection SpellCheckingInspection
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_closed_route_picker_still_routes_back_in_blocked_builder(side):
     from pytrain_ui.controls.steam_deck_input import DeckAction
@@ -548,6 +592,8 @@ def test_actual_lcs_review_has_no_choices_and_is_not_a_missing_view():
     assert resolver(c.pane, c.workspace) is None
 
 
+# Directional pad action names are exact router protocol keys.
+# noinspection SpellCheckingInspection
 @pytest.mark.parametrize("failure", [None, "no-input", "stale", "wrong-method", "held-display", "cancel"])
 def test_actual_named_invocation_and_current_display_are_separate_receipts(failure):
     from contextlib import ExitStack
@@ -595,3 +641,535 @@ def test_actual_named_invocation_and_current_display_are_separate_receipts(failu
     assert not any(name == "right" for name, _method, _arguments in c.ledger)
     for admission in c.admissions.values():
         admission.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "phase",
+    [
+        "current",
+        "held-status",
+        "held-update",
+        "held-network",
+        "old-network",
+        "wrong-controller",
+        "old-revision",
+        "held-update-binding",
+        "held-network-binding",
+    ],
+)
+def test_admin_publication_requires_actual_owner_data_and_independent_binding_paths(phase):
+    c = admin_context()
+    receipts = c.namespace["admin_publications"][id(c.controller)]
+    if phase == "held-status":
+        receipts.pop("status")
+    elif phase == "held-update":
+        receipts.pop("update")
+    elif phase == "held-network":
+        c.namespace["network_publications"].clear()
+    elif phase == "old-network":
+        c.network._generation += 1
+    elif phase == "wrong-controller":
+        c.namespace["admin_publications"] = {id(object()): receipts}
+    elif phase == "old-revision":
+        c.panel.properties["revision"] = 0
+    elif phase == "held-update-binding":
+        c.update.properties["text"] = "previous status"
+    elif phase == "held-network-binding":
+        c.network_card.properties["reading"] = {"address": "old network"}
+    result = c.namespace["current_admin_publication"](c.pane, c.workspace, c.controller)
+    assert (result is not None) == (phase == "current")
+
+
+def test_admin_publication_release_and_binding_precede_display_and_single_scroll():
+    c = admin_context()
+    ledger = []
+    receipts = c.namespace["admin_publications"][id(c.controller)]
+    receipts.pop("update")
+
+    def current():
+        return c.namespace["current_admin_publication"](c.pane, c.workspace, c.controller)
+
+    assert current() is None
+    ledger.append("producer-apply")
+    receipts["update"] = "current update"
+    c.update.properties["text"] = "held QML binding"
+    assert current() is None
+    ledger.append("originating-binding")
+    c.update.properties["text"] = "current update"
+    assert current() is not None
+    original_set = c.flick.setProperty
+
+    def set_once(name, value):
+        ledger.append("one-original-scroll")
+        original_set(name, value)
+
+    c.flick.setProperty = set_once
+    c.namespace["wait_until"] = lambda predicate, _message: predicate() or pytest.fail("No scroll receipt")
+
+    def display(_window, resolver):
+        ledger.append("display")
+        assert c.body in resolver()
+
+    c.namespace["observe_admin_layout"] = display
+    c.namespace["position_admin"](c.pane, c.workspace, c.controller, c.flick, 400)
+    assert ledger == ["producer-apply", "originating-binding", "one-original-scroll", "display"]
+
+
+@pytest.mark.parametrize("change", ["extent", "revision", "network-generation", "range-mismatch"])
+def test_admin_single_scroll_rejects_content_changes_without_retargeting(change):
+    c = admin_context()
+    actions = []
+    original_set = c.flick.setProperty
+
+    def set_once(name, value):
+        actions.append((name, value))
+        original_set(name, value)
+
+    def display(_window, resolver):
+        assert c.body in resolver()
+        if change == "extent":
+            c.flick.properties["contentHeight"] = c.scroll.properties["contentHeight"] = 550
+            c.body.properties["implicitHeight"] = 550
+        elif change == "revision":
+            c.panel.properties["revision"] += 1
+        elif change == "network-generation":
+            c.network._generation += 1
+        else:
+            c.scroll.properties["availableHeight"] = 90
+
+    c.flick.setProperty = set_once
+    c.namespace.update(wait_until=lambda predicate, _message: predicate(), observe_admin_layout=display)
+    with pytest.raises(AssertionError):
+        c.namespace["position_admin"](c.pane, c.workspace, c.controller, c.flick, 400)
+    assert actions == [("contentY", 400)]
+    assert not c.flick.contentYChanged.callbacks
+
+
+def original_admin_bottom_assertion():
+    candidates: list[ast.stmt] = []
+    for node in ast.walk(ast.parse(ADMIN_SCROLL_CHILD)):
+        if not isinstance(node, ast.Assert):
+            continue
+        assert isinstance(node, ast.stmt)
+        if ast.unparse(node.test) == "hint.property('text') == '▲ More above'":
+            candidates.append(node)
+    assert len(candidates) == 1
+    return compile(ast.Module(body=candidates, type_ignores=[]), "unchanged Admin bottom hint assertion", "exec")
+
+
+def test_stable_bad_hint_reaches_original_assertion_after_current_publication_and_display():
+    c = admin_context()
+    c.hint.properties["text"] = "More below ▼"
+    c.namespace.update(
+        wait_until=lambda predicate, _message: predicate(),
+        observe_admin_layout=lambda _window, resolver: tuple(resolver()),
+    )
+    c.namespace["position_admin"](c.pane, c.workspace, c.controller, c.flick, 400)
+    with pytest.raises(AssertionError):
+        exec(original_admin_bottom_assertion(), {"hint": c.hint})
+
+
+def test_old_position_helper_accepts_stale_extent_then_original_hint_assertion_fails():
+    c = admin_context()
+    # Remove only the added extent checks from the actual helper AST.
+    function = next(
+        node
+        for node in ast.walk(ast.parse(ADMIN_SCROLL_CHILD))
+        if isinstance(node, ast.FunctionDef) and node.name == "position_admin"
+    )
+
+    class OldFence(ast.NodeTransformer):
+        def visit_Assign(self, node):
+            if any(isinstance(target, ast.Name) and target.id == "extent" for target in node.targets):
+                return None
+            return self.generic_visit(node)
+
+        def visit_Assert(self, node):
+            if any(isinstance(part, ast.Name) and part.id == "admin_extent" for part in ast.walk(node.test)):
+                return None
+            return node
+
+    exec(
+        compile(
+            ast.fix_missing_locations(ast.Module(body=[OldFence().visit(function)], type_ignores=[])),
+            "old extent-unobserving Admin helper",
+            "exec",
+        ),
+        c.namespace,
+    )
+
+    def display(_window, resolver):
+        assert c.flick in resolver()
+        c.flick.properties["contentHeight"] = c.scroll.properties["contentHeight"] = 550
+        c.hint.properties["text"] = "More below ▼"
+
+    c.namespace.update(wait_until=lambda predicate, _message: predicate(), observe_admin_layout=display)
+    c.namespace["position_admin"](c.pane, c.workspace, c.controller, c.flick, 400)
+    assert c.flick.property("contentY") == 400
+    with pytest.raises(AssertionError):
+        exec(original_admin_bottom_assertion(), {"hint": c.hint})
+
+
+# Qt class names below are literal namespace keys for extracted code.
+# noinspection SpellCheckingInspection
+@pytest.mark.parametrize("kind", ["status", "update", "network"])
+def test_admin_receipt_wrappers_record_only_actual_applied_results(kind: str):
+    expected = SimpleNamespace(as_map=lambda: {"address": "current"})
+    owner = SimpleNamespace(_closed=False, _reading=("old",), updateStatus="old")
+    gui_thread = object()
+    namespace: dict[str, Any] = {
+        "admin_publications": {},
+        "network_publications": {},
+        "Slot": lambda *args: lambda function: function,
+        "QThread": SimpleNamespace(currentThread=lambda: gui_thread),
+    }
+    if kind == "status":
+        name, arguments = "apply_admin_status", (("new",),)
+        namespace["original_status_apply"] = lambda target, value: setattr(target, "_reading", value)
+    elif kind == "update":
+        name, arguments = "apply_admin_update", ("new", None)
+        namespace["original_update_apply"] = lambda target, value, error: setattr(target, "updateStatus", value)
+    else:
+        name, arguments = "apply_admin_network", (7, expected)
+        owner = SimpleNamespace(
+            _closed=SimpleNamespace(is_set=lambda: False), _owners={1}, _generation=7, reading={"address": "old"}
+        )
+        namespace["original_network_apply"] = lambda target, generation, value: setattr(
+            target, "reading", value.as_map()
+        )
+    owner.thread = lambda: gui_thread
+    callback = actual(ADMIN_SCROLL_CHILD, name, namespace)
+    # No-op apply cannot acknowledge the new result simply because it was delivered.
+    original_key = "original_" + ("network_apply" if kind == "network" else kind + "_apply")
+    original = namespace[original_key]
+    namespace[original_key] = lambda *args: None
+    callback(owner, *arguments)
+    assert not namespace["admin_publications"] and not namespace["network_publications"]
+    namespace[original_key] = original
+    callback(owner, *arguments)
+    assert namespace["network_publications"] if kind == "network" else namespace["admin_publications"]
+
+
+@pytest.mark.parametrize("projection", ["dict", "js-map", "invalid"])
+def test_actual_admin_network_map_accepts_only_map_projections(projection):
+    c = admin_context()
+    value = {"address": "192.0.2.10"}
+    if projection != "dict":
+        value = SimpleNamespace(toVariant=lambda: {"address": "192.0.2.10"} if projection == "js-map" else "not a map")
+    if projection == "invalid":
+        with pytest.raises(AssertionError, match="actual map"):
+            c.namespace["admin_map"](value)
+    else:
+        assert c.namespace["admin_map"](value) == {"address": "192.0.2.10"}
+
+
+# Qt class names below are literal namespace keys for extracted code.
+# noinspection SpellCheckingInspection
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("apply_admin_status", (("new",),)),
+        ("apply_admin_update", ("new", None)),
+        ("apply_admin_network", (7, object())),
+    ],
+)
+def test_admin_queued_apply_receipt_refuses_wrong_thread(name, arguments):
+    called = []
+    namespace = {
+        "Slot": lambda *args: lambda function: function,
+        "QThread": SimpleNamespace(currentThread=lambda: "worker"),
+        "original_status_apply": lambda *args: called.append(args),
+        "original_update_apply": lambda *args: called.append(args),
+        "original_network_apply": lambda *args: called.append(args),
+    }
+    callback = actual(ADMIN_SCROLL_CHILD, name, namespace)
+    with pytest.raises(AssertionError, match="GUI owner thread"):
+        callback(SimpleNamespace(thread=lambda: "GUI"), *arguments)
+    assert called == []
+
+
+@pytest.mark.parametrize("kind", ["status", "update", "network"])
+def test_registered_admin_override_receives_actual_queued_result_on_owner_thread(kind: str):
+    from threading import Event, Thread
+    from time import monotonic
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread, Qt, Signal, Slot
+    from shiboken6 import isValid
+
+    application = QCoreApplication.instance() or QCoreApplication([])
+
+    class ProducerOwner(QObject):
+        statusReady = Signal(object)
+        updateReady = Signal(object, object)
+        networkReady = Signal(int, object)
+
+        def __init__(self):
+            super().__init__()
+            self._closed = Event() if kind == "network" else False
+            self._owners, self._generation = {1}, 7
+            self._update_check = lambda: "current"
+            self._reading, self.updateStatus, self.reading = (), "old", {}
+            if kind == "status":
+                self.statusReady.connect(self._apply_status, Qt.ConnectionType.QueuedConnection)
+            elif kind == "update":
+                self.updateReady.connect(self._apply_update_status, Qt.ConnectionType.QueuedConnection)
+            else:
+                self.networkReady.connect(self._apply, Qt.ConnectionType.QueuedConnection)
+
+    namespace = dict(
+        Slot=Slot,
+        Event=Event,
+        admin_update_gates={},
+        QThread=QThread,
+        admin_publications={},
+        network_publications={},
+        admin_module=SimpleNamespace(AdminController=ProducerOwner),
+        network_module=SimpleNamespace(NetworkMonitor=ProducerOwner),
+        original_status_apply=lambda target, value: setattr(target, "_reading", value),
+        original_update_apply=lambda target, value, error: setattr(target, "updateStatus", value),
+        original_network_apply=lambda target, generation, value: setattr(target, "reading", value.as_map()),
+    )
+    for name in ("held_admin_update", "apply_admin_status", "apply_admin_update", "apply_admin_network"):
+        actual(ADMIN_SCROLL_CHILD, name, namespace)
+    class_name = "ObservedNetworkMonitor" if kind == "network" else "ObservedAdminController"
+    definition = [
+        node
+        for node in ast.parse(ADMIN_SCROLL_CHILD).body
+        if isinstance(node, ast.ClassDef) and node.name == class_name
+    ]
+    assert len(definition) == 1
+    exec(compile(ast.Module(body=definition, type_ignores=[]), "actual registered Admin observer", "exec"), namespace)
+    owner = namespace[class_name]()
+    reading = SimpleNamespace(as_map=lambda: {"address": "current"})
+
+    def publish():
+        if kind == "status":
+            owner.statusReady.emit(("current",))
+        elif kind == "update":
+            owner.updateReady.emit("current", None)
+        else:
+            owner.networkReady.emit(7, reading)
+
+    worker = Thread(target=publish)
+    worker.start()
+    worker.join(1)
+    assert not worker.is_alive()
+    assert not namespace["admin_publications"] and not namespace["network_publications"]
+    try:
+        deadline = monotonic() + 1
+        while not (namespace["admin_publications"] or namespace["network_publications"]) and monotonic() < deadline:
+            application.processEvents()
+        assert namespace["network_publications"] if kind == "network" else namespace["admin_publications"]
+        assert owner.thread() is application.thread()
+    finally:
+        owner.deleteLater()
+        QCoreApplication.sendPostedEvents(owner, QEvent.Type.DeferredDelete)
+        assert not isValid(owner)
+
+
+@pytest.mark.parametrize("publication", ["before-measurement", "after-measurement"])
+def test_actual_hint_binding_observes_status_publication_without_retarget(publication: str):
+    from pathlib import Path
+    from PySide6.QtCore import QCoreApplication, QEvent, QThread, QUrl, Slot
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from shiboken6 import isValid
+    from pytrain_ui.qt.admin_controller import AdminController
+
+    application = QCoreApplication.instance() or QCoreApplication([])
+    source = (Path(__file__).resolve().parents[2] / "src/pytrain_ui/qt/qml/ManagePanel.qml").read_text()
+    anchor = 'objectName: "managePyTrainScrollHint"'
+    assert source.count(anchor) == 1
+    hint = source.split(anchor, 1)[1]
+    more_below = hint.split("readonly property bool moreBelow:", 1)[1].split("\n            visible:", 1)[0].strip()
+    text = hint.split("\n            text:", 1)[1].splitlines()[0].strip()
+    # Mock only display sizing; the hint expressions are exact production source and remain live QML bindings.
+    program = """import QtQml
+QtObject {
+    id: root
+    property string updateStatus: ""
+    property real currentY: 0
+    readonly property real extent: updateStatus.length > 0 ? 550 : 500
+    property QtObject scroll: QtObject {
+        property QtObject contentItem: QtObject { property real contentY: root.currentY }
+        property real contentHeight: root.extent
+        property real availableHeight: 100
+    }
+    readonly property bool moreBelow: MORE_BELOW
+    readonly property string text: TEXT
+}""".replace("MORE_BELOW", more_below).replace("TEXT", text)
+    engine = QQmlEngine(application)
+    component = QQmlComponent(engine, engine)
+    component.setData(program.encode(), QUrl())
+    root = component.create()
+    assert root is not None, [error.toString() for error in component.errors()]
+    c = admin_context()
+    ledger = []
+
+    class UpdateOwner(SimpleNamespace):
+        # Match the actual Qt property API.
+        # noinspection PyPep8Naming
+        @property
+        def updateStatus(self):
+            return self._update_status
+
+    owner = UpdateOwner(
+        **vars(c.controller),
+        _closed=False,
+        _flatpak_tag=None,
+        _update_status="old",
+        thread=lambda: application.thread(),
+    )
+    c.panel.properties["admin"] = owner
+    c.namespace["admin_publications"][id(owner)] = c.namespace["admin_publications"].pop(id(c.controller))
+    c.controller = owner
+    c.namespace.update(Slot=Slot, QThread=QThread, original_update_apply=AdminController._apply_update_status)
+    apply = actual(ADMIN_SCROLL_CHILD, "apply_admin_update", c.namespace)
+
+    def display_publication():
+        ledger.append("actual-apply-notify")
+        root.setProperty("updateStatus", owner.updateStatus)
+        c.update.properties["text"] = owner.updateStatus
+        extent = root.property("extent")
+        c.flick.properties["contentHeight"] = c.scroll.properties["contentHeight"] = extent
+        c.body.properties["implicitHeight"] = extent
+        c.panel.properties["revision"] += 1
+
+    owner.changed = SimpleNamespace(emit=display_publication)
+    actions = []
+    original_set = c.flick.setProperty
+
+    def scroll_once(name, value):
+        actions.append((name, value))
+        original_set(name, value)
+        root.setProperty("currentY", value)
+
+    c.flick.setProperty = scroll_once
+    c.namespace["wait_until"] = lambda predicate, _message: predicate() or pytest.fail("Missing input admission")
+
+    def display(_window, resolver):
+        assert c.body in resolver()
+        if publication == "after-measurement":
+            assert root.property("text") == "▲ More above"
+            apply(owner, "current update", None)
+            assert root.property("text") == "More below ▼"
+
+    c.namespace["observe_admin_layout"] = display
+    try:
+        if publication == "before-measurement":
+            apply(owner, "current update", None)
+            assert c.namespace["current_admin_publication"](c.pane, c.workspace, owner) is not None
+            c.namespace["position_admin"](c.pane, c.workspace, owner, c.flick, 450)
+            assert root.property("text") == "▲ More above"
+            c.hint.properties["text"] = root.property("text")
+            exec(original_admin_bottom_assertion(), {"hint": c.hint})
+            assert actions == [("contentY", 450)]
+        else:
+            with pytest.raises(AssertionError, match="content changed"):
+                c.namespace["position_admin"](c.pane, c.workspace, owner, c.flick, 400)
+            assert actions == [("contentY", 400)]
+            c.hint.properties["text"] = root.property("text")
+            with pytest.raises(AssertionError):
+                exec(original_admin_bottom_assertion(), {"hint": c.hint})
+        assert ledger == ["actual-apply-notify"]
+    finally:
+        root.deleteLater()
+        QCoreApplication.sendPostedEvents(root, QEvent.Type.DeferredDelete)
+        assert not isValid(root)
+        engine.deleteLater()
+        QCoreApplication.sendPostedEvents(engine, QEvent.Type.DeferredDelete)
+        assert not isValid(engine)
+
+
+def test_owned_admin_worker_gate_holds_detached_result_until_initial_display_release():
+    from threading import Event, Thread
+
+    gate, entered, completed = Event(), Event(), []
+    worker = actual(ADMIN_SCROLL_CHILD, "held_admin_update", {})
+
+    def work():
+        completed.append("actual producer value")
+        return "controlled status"
+
+    def run():
+        entered.set()
+        completed.append(worker(gate, 17, work))
+
+    thread = Thread(target=run)
+    thread.start()
+    assert entered.wait(1)
+    try:
+        assert completed == []
+        gate.set()
+    finally:
+        gate.set()
+        thread.join(1)
+    assert not thread.is_alive()
+    assert completed == ["actual producer value", "controlled status"]
+
+
+def test_expired_owned_admin_gate_does_not_execute_external_work():
+    calls = []
+    worker = actual(ADMIN_SCROLL_CHILD, "held_admin_update", {})
+    with pytest.raises(AssertionError, match="initial panel layout"):
+        worker(SimpleNamespace(wait=lambda timeout: False), 17, lambda: calls.append("work"))
+    assert calls == []
+
+
+@pytest.mark.parametrize("phase", ["healthy", "initial-display-fails", "application-fails"])
+def test_all_owned_admin_gates_release_on_normal_return_or_original_failure(phase):
+    from threading import Event
+
+    gates = {1: Event(), 2: Event()}
+    release = actual(ADMIN_SCROLL_CHILD, "release_admin_updates", {"admin_update_gates": gates})
+    primary = KeyboardInterrupt("original cancellation")
+    try:
+        try:
+            if phase != "healthy":
+                raise primary
+        finally:
+            release()
+    except KeyboardInterrupt as error:
+        assert phase != "healthy" and error is primary
+    assert all(gate.is_set() for gate in gates.values())
+
+
+@pytest.mark.parametrize("phase", ["current", "initial-held", "old-owner", "old-revision", "apply-held"])
+def test_actual_admin_initial_display_release_apply_binding_then_second_display(phase):
+    from threading import Event
+
+    c = admin_context()
+    gate, ledger = Event(), []
+    c.namespace["admin_publications"][id(c.controller)].pop("update")
+    c.namespace["admin_update_gates"] = {id(c.controller): gate}
+    c.namespace["admin_layout_items"] = actual(ADMIN_SCROLL_CHILD, "admin_layout_items", c.namespace)
+    publish = actual(ADMIN_SCROLL_CHILD, "publish_after_admin_layout", c.namespace)
+
+    def display(_window, resolver):
+        assert c.body in resolver()
+        ledger.append("initial-display" if not gate.is_set() else "published-display")
+        if phase == "initial-held" and not gate.is_set():
+            raise AssertionError("Held initial display")
+        if phase == "old-owner" and not gate.is_set():
+            c.pane.workspace = object()
+
+    def wait(predicate, message):
+        assert gate.is_set()
+        ledger.append("released-once")
+        if phase != "apply-held":
+            c.namespace["admin_publications"][id(c.controller)]["update"] = "current update"
+            c.update.properties["text"] = "current update"
+            if phase != "old-revision":
+                c.panel.properties["revision"] += 1
+            c.body.properties["implicitHeight"] += 40
+            c.flick.properties["contentHeight"] += 40
+            c.scroll.properties["contentHeight"] += 40
+        assert predicate(), message
+
+    c.namespace.update(observe_admin_layout=display, wait_until=wait)
+    if phase == "current":
+        publish(c.pane, c.workspace, c.controller)
+        assert ledger == ["initial-display", "released-once", "published-display"]
+    else:
+        with pytest.raises(AssertionError):
+            publish(c.pane, c.workspace, c.controller)
+        if phase == "initial-held":
+            assert not gate.is_set()

@@ -16,9 +16,6 @@ DENSITY_SETUP = r"""
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Asc2Action
 from pytrain.db.comp_data import AccessoryData
-# This valid longer mode must wrap even with the larger standard touch target.
-sensor_state.update(IrdaReq(50, PdiCommand.IRDA_RX, IrdaAction.SEQUENCE,
-                           sequence=IrdaSequence.SLOW_SPEED_NORMAL_SPEED))
 for address in range(60, 76):
     state = store.get_state(CommandScope.ACC, address)
     state.initialize(CommandScope.ACC, address)
@@ -208,6 +205,8 @@ DENSITY_CHECKS = r"""
 """
 
 
+# The injected setup uses the hardware protocol's exact API names.
+# noinspection SpellCheckingInspection
 def density_child():
     start = '            panes = [named("layoutPane" + str(index)) for index in range(int(sys.argv[1]))]'
     end = "        except Exception as error:"
@@ -220,7 +219,13 @@ def density_child():
     warning_anchor = 'if (".qml" in message or "TypeError" in message or "ReferenceError" in message'
     assert child.count(warning_anchor) == 1
     child = child.replace(warning_anchor, warning_anchor + ' or "NaN" in message')
-    return child.replace(setup, DENSITY_SETUP + setup)
+    # Only this mixed-density scenario requires the longer Sensor summary.
+    sensor_setup = r"""
+# This valid longer mode must wrap even with the larger standard touch target.
+sensor_state.update(IrdaReq(50, PdiCommand.IRDA_RX, IrdaAction.SEQUENCE,
+                           sequence=IrdaSequence.SLOW_SPEED_NORMAL_SPEED))
+"""
+    return child.replace(setup, DENSITY_SETUP + sensor_setup + setup)
 
 
 @pytest.mark.qt_gui
