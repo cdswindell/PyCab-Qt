@@ -59,8 +59,7 @@ to prepare your Pi, install the software, and set it up for your railroad.
 | [Make Pycab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md) | How to configure PyCab or PyControls to launch automatically when you turn on your Raspberry Pi. |
 
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
-use demonstration names and addresses. The [older user documents](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/deprecated/README.md)
-are retained for reference; use the guides above for current instructions.
+use demonstration names and addresses.
 
 ## For contributors
 
@@ -69,11 +68,10 @@ Start with [Qt and PySide explained](https://github.com/cdswindell/PyCab-Qt/blob
 The architecture describes the Python controllers, QML screens, PyTrain boundary,
 event loop, and testing. [Linux soak testing](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/ci/LINUX_SOAK.md),
 [controller input](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/pycab-qt/WORKSPACE_INPUT.md), and the
-[selection API](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/SELECTION_API.md) remain active technical references.
+[selection API](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/SELECTION_API.md) provide additional technical detail.
 
 The installed commands are `pycab-qt`, `pycontrols`, `pylcs-qt`, `pyroutes-qt`, and
-`make_pycab`. The older `pycab`, `pylcs`, `lcs`, and `pyroutes` commands belong to
-the separate legacy Tk interfaces. Use the Qt command names when following these guides.
+`make_pycab`. Use these command names when following the guides.
 
 ## Glossary
 

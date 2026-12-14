@@ -6,7 +6,7 @@ without opening PyCab. The route information and controls are shared with
 [PyCab](PYCAB.md#routes), through PyTrain and the **Lionel Base 3**.
 
 Start with the [installation guide](INSTALLATION.md). The executable is
-`pyroutes-qt`; the older `pyroutes` command is a different, legacy interface.
+`pyroutes-qt`.
 
 ## Contents
 
