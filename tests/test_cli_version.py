@@ -13,6 +13,16 @@ from pytrain_ui import version as gui_version
 from pytrain_ui.qt.pycab import QtCabCli
 
 
+def checkout_version_file(root: Path) -> Path:
+    source_file = root / "src/pytrain_ui/version.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.touch()
+    # Worktrees have a .git file, rather than a directory.
+    (root / ".git").touch()
+    (root / "pyproject.toml").touch()
+    return source_file
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -41,13 +51,7 @@ def test_version_parser_exits_before_starting_a_runtime(monkeypatch, capsys, fla
 
 
 def test_live_checkout_version_takes_priority_over_stale_build_metadata(monkeypatch, tmp_path):
-    source_file = tmp_path / "src/pytrain_ui/version.py"
-    source_file.parent.mkdir(parents=True)
-    source_file.touch()
-    # Worktrees have a .git file, rather than a directory.
-    (tmp_path / ".git").touch()
-    (tmp_path / "pyproject.toml").touch()
-    monkeypatch.setattr(gui_version, "__file__", str(source_file))
+    monkeypatch.setattr("pytrain_ui.version.__file__", str(checkout_version_file(tmp_path)))
     calls = []
 
     def live_version(**options):
@@ -70,12 +74,7 @@ def test_checkout_version_is_resolved_once_per_root_until_process_restart(monkey
     monkeypatch.setattr("setuptools_scm.get_version", live_version)
     for name in ("first", "second"):
         root = tmp_path / name
-        source_file = root / "src/pytrain_ui/version.py"
-        source_file.parent.mkdir(parents=True)
-        source_file.touch()
-        (root / ".git").touch()
-        (root / "pyproject.toml").touch()
-        monkeypatch.setattr(gui_version, "__file__", str(source_file))
+        monkeypatch.setattr("pytrain_ui.version.__file__", str(checkout_version_file(root)))
         for _ in range(5):
             assert gui_version.get_version() == "2.17.8+g1234567"
             assert gui_version.get_display_version() == "2.17.8+"
@@ -83,12 +82,21 @@ def test_checkout_version_is_resolved_once_per_root_until_process_restart(monkey
 
 
 def test_installed_version_uses_imported_build_without_git_or_distribution_lookup(monkeypatch, tmp_path):
-    monkeypatch.setattr(gui_version, "__file__", str(tmp_path / "pytrain_ui/version.py"))
+    monkeypatch.setattr("pytrain_ui.version.__file__", str(tmp_path / "pytrain_ui/version.py"))
     monkeypatch.setitem(sys.modules, "pytrain_ui._version", SimpleNamespace(version="2.17.6"))
     assert gui_version.get_version() == "2.17.6"
 
 
-@pytest.mark.parametrize("command,module", [("pycab-qt", "pycab"), ("pycontrols", "pycontrols")])
+@pytest.mark.parametrize(
+    "command,module",
+    [
+        ("pycab-qt", "pycab"),
+        ("pycontrols", "pycontrols"),
+        ("pyroutes-qt", "routes"),
+        ("pylcs-qt", "lcs"),
+        ("make_pycab", "configure"),
+    ],
+)
 @pytest.mark.parametrize("flag", ["-v", "-version"])
 @pytest.mark.parametrize("installation", ["source", "installed"])
 def test_version_command_needs_no_display_or_server(tmp_path, command, module, flag, installation):

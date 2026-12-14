@@ -16,6 +16,7 @@ from ..launch_config import (
     test_launch,
     validate_tmcc_id,
 )
+from ..version import get_display_version
 
 
 def _boolean_argument(
@@ -44,6 +45,13 @@ def argument_parser() -> argparse.ArgumentParser:
         add_help=False,
         argument_default=argparse.SUPPRESS,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "-v",
+        "-version",
+        action="version",
+        version=f"PyCab-Qt {get_display_version()}",
+        help="show PyCab-Qt version and exit",
     )
     parser.add_argument("-h", "-help", action="help", help="show this help message and exit")
     parser.add_argument("-cli", action="store_true", help="use command-line mode (preview by default)")

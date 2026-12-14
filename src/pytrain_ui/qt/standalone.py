@@ -9,6 +9,8 @@ from pytrain.cli import CliBase
 from pytrain.protocol.constants import CommandScope
 from pytrain.utils.argument_parser import PyTrainArgumentParser
 
+from ..version import get_display_version
+
 from .pycab import QtCabCommand, _positive_dimension, _positive_scale
 
 
@@ -37,6 +39,13 @@ class StandalonePanelCli(CliBase):
         parser.add_argument("-echo", action="store_true", help="Echo received TMCC/PDI commands to console")
         parser = PyTrainArgumentParser(
             "Standalone Qt Routes/LCS options", parents=[parser, cls.cli_parser()], conflict_handler="resolve"
+        )
+        parser.add_argument(
+            "-v",
+            "-version",
+            action="version",
+            version=f"PyCab-Qt {get_display_version()}",
+            help="Show PyCab-Qt version and exit",
         )
         parser.add_argument("-help", action="help", help="Show this help message and exit")
         parser.add_argument("-base", nargs="?", const="", help="Base 3 IP address; omit the address for discovery")
