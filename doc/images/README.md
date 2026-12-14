@@ -23,6 +23,18 @@ loading and running-application detection replaced by inert sample values.
 No launcher was installed, program launched, or railroad command sent. The form
 and its scrolling behavior are real; system styling can differ on the Pi.
 
+`pycontrols-screenshot.png`, `pycontrols-switches-screenshot.png`,
+`pycontrols-routes-screenshot.png`, `pycab-accessory-screenshot.png`,
+`pylcs-screenshot.png`, and `pyroutes-screenshot.png` are captures of the real application windows from
+source `403e838`, with isolated example records and preferences. PyControls
+shows its Track Power, Switches, and Routes panels at 800 × 480, with
+50-pixel tiles, four-pixel gaps, and two columns. The PyCab operating-accessory
+capture uses a 720 × 1280 window and a registry-configured milk loader.
+PyLCS and PyRoutes use 960 × 720 windows. The captures use
+the current QML and production controllers with an offscreen software renderer.
+Command delivery is blocked, and no railroad equipment or server is contacted.
+System fonts and window decorations can differ on the Pi, Mac, and Windows.
+
 ## Illustrative mockups
 
 The SVG files are original schematic illustrations of current controls, labels,
@@ -30,8 +42,8 @@ and demonstrated arrangements. They use fictional railroad data and identify
 themselves as **ILLUSTRATIVE MOCKUP**. They are static pictures, not operating
 controls, measured screenshots, or physical-display acceptance results.
 
-PyControls' 800 × 480 Track Power example illustrates the compact six-row,
-two-column target with filters hidden. The Route Builder figure shows the editor
+PyControls' 800 × 480 Track Power mockup illustrates compact tiles in two
+columns with filters hidden. The Route Builder figure shows the editor
 panel alone; the application's emergency header is outside that detail view.
 
 ## Glossary
