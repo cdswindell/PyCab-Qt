@@ -4,8 +4,7 @@ PyCab-Qt puts train operation and layout controls on a Raspberry Pi touchscreen.
 It uses PyTrain to communicate with your **Lionel Base 3** and supported
 **Lionel Layout Control System (LCS) modules**. With Python installed, these
 programs also run on Macs and Windows PCs, including desktops, laptops, and
-Windows tablets, for layout control and monitoring. Your railroad's names,
-numbers, and reported equipment states appear on the screen.
+Windows tablets, for layout control and monitoring.
 
 For Mac and Windows installation, see [Other computers](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md#other-computers).
 
