@@ -619,6 +619,69 @@ def exercise():
         preferences.setPreferredSize(size)
         finish_component_row_size(preferences)
         check_hold_feedback(device)
+    def await_current_preview_expiry(catalog, key, owner, issue):
+        # The production timer scans the current map; it has no per-owner callback epoch.
+        # Observe this release's stored deadline and both real effects, in either Qt slot order.
+        def previews():
+            return json.loads(evaluate(catalog, "JSON.stringify(momentaryPreviews)"))
+        assert key not in previews(), "A prior preview cannot acknowledge this new short release"
+        timers = [child for child in catalog.children()
+                  if child.property("interval") == 100 and child.property("repeat") is True
+                  and child.metaObject().indexOfSignal("triggered()") >= 0]
+        assert len(timers) == 1, "Observe the actual catalog-owned repeating expiry timer"
+        timer = timers[0]
+        issued, released, removed, ticks, replaced = [False], [], [], [], []
+        def changed():
+            if not issued[0]:
+                return
+            entry = previews().get(key)
+            if entry is None:
+                if released:
+                    if evaluate(catalog, "Date.now()") >= released[0]["expiresAt"]:
+                        removed.append(True)
+                    else:
+                        replaced.append(True)  # Feedback cleared this epoch before its expiry deadline.
+            elif entry.get("owner") == owner and entry.get("active") is False:
+                if not released:
+                    released.append(dict(entry))
+                elif any(entry.get(field) != released[0].get(field)
+                         for field in ("owner", "active", "releasedRevision", "expiresAt")):
+                    replaced.append(True)
+            elif released:
+                replaced.append(True)
+        def triggered():
+            if issued[0] and released:
+                now = evaluate(catalog, "Date.now()")
+                if now >= released[0]["expiresAt"]:
+                    ticks.append(now)
+        connections = []
+        def disconnect_all():
+            errors = []
+            for connection in connections:
+                try:
+                    assert QObject.disconnect(connection) is not False
+                except BaseException as error:
+                    errors.append(error)
+            if errors:
+                raise errors[0]
+        try:
+            connections.append(catalog.momentaryPreviewsChanged.connect(changed))
+            connections.append(timer.triggered.connect(triggered))
+            issued[0] = True
+            issue()
+            wait_until(lambda: bool(released and removed and ticks) and not replaced,
+                       "The current short release must receive its actual timer expiry and map removal")
+            assert key not in previews(), "The current expired preview must remain removed"
+            print("ACCESSORY_CURRENT_PREVIEW_EXPIRY_OBSERVED", owner, released[0]["expiresAt"], ticks[-1], flush=True)
+        except BaseException as primary:
+            try:
+                disconnect_all()
+            except BaseException as cleanup:
+                primary.add_note("Momentary expiry observer cleanup failed: " + type(cleanup).__name__)
+            raise
+        else:
+            disconnect_all()
+
     # Exercise delayed/coalesced feedback and stale release timers without hardware delivery.
     row_for("ASC2")
     window.setProperty("powerState",0)
@@ -639,8 +702,8 @@ def exercise():
     row_for("ASC2")
     assert evaluate(catalog,"Object.keys(momentaryPreviews).length") == 0
     # A short hold can be coalesced into an unchanged Off report; its preview must expire.
-    evaluate(catalog,'previewMomentary("ASC2", "short", true); previewMomentary("ASC2", "short", false)')
-    QTest.qWait(1650)
+    await_current_preview_expiry(catalog, "ASC2", "short", lambda: evaluate(
+        catalog,'previewMomentary("ASC2", "short", true); previewMomentary("ASC2", "short", false)'))
     assert evaluate(catalog,"Object.keys(momentaryPreviews).length") == 0
     assert_power_preview(row_for("ASC2"),False)
 
@@ -709,6 +772,7 @@ def test_compact_accessory_rows_preserve_touch_targets_gestures_colors_and_mac_l
     assert "Error:" not in result.stderr, result.stderr
     assert "Binding loop" not in result.stderr, result.stderr
     assert "ACCESSORY_ROSTER_CHECKS_COMPLETED" in result.stdout
+    assert "ACCESSORY_CURRENT_PREVIEW_EXPIRY_OBSERVED" in result.stdout
     assert "ACCESSORY_FIXTURE_RETIRED_ON_GUI" in result.stdout
 
 
