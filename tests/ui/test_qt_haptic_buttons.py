@@ -445,20 +445,128 @@ def factory(argv):
 )
 
 
+# Phase reporting is opt-in and never reads an event, receiver, or Qt property.
+# The original profile keys and Qt input APIs are exact source seams.
+# noinspection SpellCheckingInspection
+def haptic_crash_diagnostic_source(source):
+    prefix = """import os as _native_os
+import time as _native_time
+import threading as _native_threading
+_native_started = _native_time.monotonic()
+_native_actions = 0
+def native_phase(value):
+    try:
+        _line = ("HAPTIC_NATIVE_PHASE " + str(_native_time.monotonic() - _native_started)
+                 + " " + str(_native_threading.get_ident()) + " " + value + "\\n")
+        _native_os.write(2, _line.encode())
+    except BaseException:
+        pass
+native_phase("child-bootstrap")
+"""
+    replacements = (
+        (
+            "    app = QGuiApplication(argv)",
+            """    native_phase("application-construction-entry")
+    app = QGuiApplication(argv)
+    native_phase("application-construction-return")
+    _native_exec = QGuiApplication.exec
+    def diagnostic_exec():
+        native_phase("selected-exec-entry")
+        try:
+            return _native_exec()
+        finally:
+            native_phase("selected-exec-return")
+    app.exec = diagnostic_exec""",
+        ),
+        ("    def checks():", '    def checks():\n        native_phase("checks-entry")'),
+        (
+            "            def scope(name):",
+            '            def scope(name):\n                native_phase("scope-entry:" + name)',
+        ),
+        (
+            "                QTest.qWait(150)",
+            '                QTest.qWait(150)\n                native_phase("scope-return:" + name)',
+        ),
+        (
+            "            def tap(item):",
+            """            def tap(item):
+                global _native_actions
+                _native_actions += 1
+                native_phase("tap-entry:" + str(_native_actions))""",
+        ),
+        (
+            "                QTest.qWait(65)",
+            '                QTest.qWait(65)\n                native_phase("tap-return:" + str(_native_actions))',
+        ),
+        (
+            (
+                "            if os.environ['HAPTIC_CASE'].startswith('roster-'):\n"
+                "                for profile, width, height in (('pi',720,1280),('pycab',800,1280),('deck',639,800)):"
+            ),
+            (
+                "            if os.environ['HAPTIC_CASE'].startswith('roster-'):\n"
+                "                for profile, width, height in (('pi',720,1280),('pycab',800,1280),('deck',639,800)):\n"
+                '                    native_phase("profile-entry:" + profile)'
+            ),
+        ),
+        (
+            "            completed.append(True)",
+            '            completed.append(True)\n            native_phase("checks-body-complete")',
+        ),
+        (
+            "            app.quit()",
+            '            native_phase("quit-entry")\n            app.quit()\n            native_phase("quit-return")',
+        ),
+        (
+            "    result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)",
+            (
+                '    native_phase("run-deck-entry")\n'
+                "    result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)\n"
+                '    native_phase("run-deck-return")'
+            ),
+        ),
+    )
+    for original, replacement in replacements:
+        seam = "\n" + original + "\n"
+        if source.count(seam) != 1 or source.count("\n" + original) != 1:
+            raise ValueError("Expected exactly one native crash phase seam: " + original)
+        source = source.replace(seam, "\n" + replacement + "\n", 1)
+    return prefix + source
+
+
+# Diagnostic logging is secondary even to cancellation; the original child outcome remains authoritative.
+# noinspection PyBroadException
+def run_roster_haptic_child(case, *, root, environment):
+    if os.environ.get("PYTRAIN_QT_HAPTIC_NATIVE_CRASH_DIAGNOSTIC") == "1" and case == "roster-touch":
+        from tests.ui.native_crash_diagnostic import run_native_crash_child
+
+        result = run_native_crash_child(
+            haptic_crash_diagnostic_source(ROSTER_HAPTIC_CHILD), env=environment, cwd=root, timeout=30
+        )
+        # Preserve healthy and failing debugger evidence in captured JUnit streams.
+        for value, stream in ((result.stdout, sys.stdout), (result.stderr, sys.stderr)):
+            try:
+                print(value, file=stream, flush=True)
+            except BaseException:
+                pass
+        return result
+    return subprocess.run(
+        [sys.executable, "-c", ROSTER_HAPTIC_CHILD],
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("case", ["roster-mouse", "roster-touch", "route-edit", "availability"])
 def test_roster_feedback_and_route_editor_button_availability(case):
     root = Path(__file__).resolve().parents[2]
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE=case)
     try:
-        result = subprocess.run(
-            [sys.executable, "-c", ROSTER_HAPTIC_CHILD],
-            cwd=root,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        result = run_roster_haptic_child(case, root=root, environment=environment)
     except subprocess.TimeoutExpired as error:
         _fail_roster_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
