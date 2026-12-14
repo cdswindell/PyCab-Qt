@@ -17,7 +17,7 @@ For Mac and Windows installation, see [Other computers](https://github.com/cdswi
 - [Glossary](#glossary)
 - [Index](#index)
 
-The PyCab-Qt suite includes:
+The PyCab-Qt suite includes (click on an image to enlarge):
 
 ### PyCab
 
@@ -26,7 +26,7 @@ Operate engines, trains, switches, accessories, and routes from one screen.
 
 | Engine Controls | Engine Roster | Operating Accessory |
 | --- | --- | --- |
-| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-controls.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-controls.png" alt="PyCab engine controls with locomotive image, horn and bell keys, direction controls, and speed slider" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-roster.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-roster.png" alt="PyCab Engine roster with named locomotives, TMCC IDs, search, and sorting controls" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-accessory-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-accessory-screenshot.png" alt="PyCab milk-loader operating accessory with artwork and Power, Conveyor, and Eject controls" width="240"></a> |
+| <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycab-engine-controls.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-controls.png" alt="PyCab engine controls with locomotive image, horn and bell keys, direction controls, and speed slider" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycab-engine-roster.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-roster.png" alt="PyCab Engine roster with named locomotives, TMCC IDs, search, and sorting controls" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycab-operating-accessory.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycab-accessory-screenshot.png" alt="PyCab milk-loader operating accessory with artwork and Power, Conveyor, and Eject controls" width="240"></a> |
 
 ### PyControls
 
@@ -35,7 +35,7 @@ See real-time layout status and operate track-power, switch, and route controls 
 
 | Track Power | Switches | Routes |
 | --- | --- | --- |
-| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-screenshot.png" alt="PyControls Track Power panel at 800 by 480 with ten power-district tiles" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-switches-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-switches-screenshot.png" alt="PyControls Switches panel with turnout names, state colors, sorting, and filters" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-routes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-routes-screenshot.png" alt="PyControls Routes panel with named route tiles, state colors, sorting, and filters" width="240"></a> |
+| <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycontrols-track-power.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-screenshot.png" alt="PyControls Track Power panel at 800 by 480 with ten power-district tiles" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycontrols-switches.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-switches-screenshot.png" alt="PyControls Switches panel with turnout names, state colors, sorting, and filters" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pycontrols-routes.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pycontrols-routes-screenshot.png" alt="PyControls Routes panel with named route tiles, state colors, sorting, and filters" width="240"></a> |
 
 ### PyLCS
 
@@ -44,7 +44,7 @@ View and configure supported Lionel LCS modules on your layout.
 
 | Lionel LCS SensorTrack | Lionel LCS ASC2 |
 | --- | --- |
-| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-sensor-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-sensor-screenshot.png" alt="Lionel LCS SensorTrack configuration at TMCC ID 50 with Begin Run and End Run selected" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-asc2-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-asc2-screenshot.png" alt="Lionel LCS ASC2 configuration in switch pulse mode with TMCC IDs 21 through 24" width="240"></a> |
+| <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pylcs-sensortrack.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-sensor-screenshot.png" alt="Lionel LCS SensorTrack configuration at TMCC ID 50 with Begin Run and End Run selected" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pylcs-asc2.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pylcs-asc2-screenshot.png" alt="Lionel LCS ASC2 configuration in switch pulse mode with TMCC IDs 21 through 24" width="240"></a> |
 
 ### PyRoutes
 
@@ -56,14 +56,14 @@ The Route Builder example combines three switches and the
 
 | Routes Roster | Route Builder |
 | --- | --- |
-| <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="240"></a> | <a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png" alt="Route Builder with three switches and the Roundhouse to Service Track subroute" width="240"></a> |
+| <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pyroutes-roster.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-screenshot.png" alt="PyRoutes roster with search, sorting, Align buttons, and pencil edit buttons" width="240"></a> | <a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/pyroutes-builder.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/pyroutes-builder-screenshot.png" alt="Route Builder with three switches and the Roundhouse to Service Track subroute" width="240"></a> |
 
 ### Make Pycab
 
 Configure a launcher for PyCab or PyControls, including automatic startup when you turn on your Raspberry Pi.
 [Read the Make Pycab guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/MAKE_PYCAB.md).
 
-<a href="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png" alt="Make Pycab setup window with application and connection choices, Preview, Test launcher, and Install launcher" width="240"></a>
+<a href="https://github.com/cdswindell/PyCab-Qt/blob/master/doc/screenshots/make-pycab.md"><img src="https://raw.githubusercontent.com/cdswindell/PyCab-Qt/master/doc/images/make-pycab-setup.png" alt="Make Pycab setup window with application and connection choices, Preview, Test launcher, and Install launcher" width="240"></a>
 
 ## Choose a program
 

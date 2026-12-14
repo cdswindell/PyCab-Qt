@@ -122,7 +122,7 @@ IDs 21–24. Select a picture to see it at full size.
 
 | Lionel LCS SensorTrack | Lionel LCS ASC2 |
 | --- | --- |
-| <a href="images/pylcs-sensor-screenshot.png"><img src="images/pylcs-sensor-screenshot.png" alt="Lionel LCS SensorTrack configuration at TMCC ID 50 with Begin Run and End Run selected" width="240"></a> | <a href="images/pylcs-asc2-screenshot.png"><img src="images/pylcs-asc2-screenshot.png" alt="Lionel LCS ASC2 configuration in switch pulse mode with TMCC IDs 21 through 24" width="240"></a> |
+| <a href="screenshots/pylcs-sensortrack.md"><img src="images/pylcs-sensor-screenshot.png" alt="Lionel LCS SensorTrack configuration at TMCC ID 50 with Begin Run and End Run selected" width="240"></a> | <a href="screenshots/pylcs-asc2.md"><img src="images/pylcs-asc2-screenshot.png" alt="Lionel LCS ASC2 configuration in switch pulse mode with TMCC IDs 21 through 24" width="240"></a> |
 
 ![Illustrative Review and Configure screen with assignment review and programming instructions](images/pylcs-review.svg)
 

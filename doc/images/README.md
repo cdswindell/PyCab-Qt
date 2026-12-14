@@ -49,6 +49,14 @@ pulse mode at IDs 21–24. Bundled module photographs are resolved directly from
 the installed PyTrain resources. Preferences and layout records are isolated,
 and configuration command delivery is blocked. No physical module is programmed.
 
+The SensorTrack configuration capture waits for settled, painted layout after
+its module image loads. A real wheel event activates the Qt style's auto-hiding
+scrollbar before capture, so its overflow thumb is visible. The scrollbar is
+part of the application rendering; it is not drawn onto the saved image.
+
+The README's thumbnails open [screenshot pages](../screenshots/pycab-engine-controls.md)
+with return links to the README and the relevant operating guide.
+
 ## Illustrative mockups
 
 The SVG files are original schematic illustrations of current controls, labels,
