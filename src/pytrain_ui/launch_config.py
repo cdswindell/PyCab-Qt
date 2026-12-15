@@ -169,20 +169,8 @@ class LaunchConfig:
     def command(self, buttons_path: Path | None = None) -> list[str]:
         self.validate()
         diagnostics = [flag for enabled, flag in ((self.debug, "-debug"), (self.echo, "-echo")) if enabled]
-        if self.buttons or self.custom_buttons:
-            buttons_path = Path(self.custom_buttons) if self.custom_buttons else buttons_path
-            if buttons_path is None:
-                raise ValueError("A buttons-file path is required")
-            return [
-                self.interpreter,
-                "-c",
-                "from pytrain import main; raise SystemExit(main())",
-                "-headless",
-                *self.connection_args(),
-                "-buttons",
-                str(buttons_path),
-                *diagnostics,
-            ]
+        if self.buttons and not self.custom_buttons and buttons_path is None:
+            raise ValueError("A buttons-file path is required")
         args = [
             self.interpreter,
             "-m",
@@ -192,6 +180,10 @@ class LaunchConfig:
             str(self.scale),
             *diagnostics,
         ]
+        if self.custom_buttons:
+            args.extend(["-buttons-file", self.custom_buttons])
+        # Older generated profiles only register a GUI. The Qt command above now
+        # owns that startup directly; executing the wrapper would register it twice.
         if self.mode != "controls":
             args.extend(["-row-height", self.row_height])
         scope = self.initial_scope or ("train" if self.train else "engine")

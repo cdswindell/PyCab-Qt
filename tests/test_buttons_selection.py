@@ -11,6 +11,7 @@ import pytest
 
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui import cab_selection
+from pytrain_ui.launch_config import LaunchConfig
 from pytrain_ui.qt.buttons_loader import CabButtonsFileLoader
 from pytrain_ui.qt.pycab import QtCabCli, QtCabCommand
 
@@ -59,10 +60,12 @@ def test_cab_parser_accepts_explicit_buttons_file(flag):
     assert QtCabCli.command_parser().parse_args([]).buttons_file is None
 
 
-def test_standalone_launch_loads_buttons_after_sync_and_before_gui_then_releases_callbacks(tmp_path):
+@pytest.mark.parametrize("mode", ["cab", "deck", "controls"])
+def test_standalone_launch_loads_buttons_after_sync_and_before_gui_then_releases_callbacks(tmp_path, mode):
     path = tmp_path / "buttons.py"
     path.write_text("from pytrain_ui import cab_selection\nstop = cab_selection.subscribe(lambda selection: None)\n")
-    options = QtCabCli.command_parser().parse_args(["-buttons_file", str(path)])
+    launch_config = LaunchConfig(mode=mode, custom_buttons=str(path))
+    options = QtCabCli.command_parser().parse_args(launch_config.command()[3:])
     command = Mock(spec=QtCabCommand, pytrain=Mock(admin_exit_requested=False))
     # Supply startup configuration without opening network connections.
     # noinspection PyProtectedMember
@@ -81,8 +84,17 @@ def test_standalone_launch_loads_buttons_after_sync_and_before_gui_then_releases
         return 23
 
     with patch("pytrain_ui.qt.buttons_loader.CabButtonsFileLoader", side_effect=load):
-        with patch("pytrain_ui.qt.pycab.run_cab", side_effect=launch):
+        with (
+            patch("pytrain_ui.qt.pycab.run_cab", side_effect=launch) as cab,
+            patch("pytrain_ui.qt.app.run_deck", side_effect=launch) as deck,
+            patch("pytrain_ui.qt.app.run_layout", side_effect=launch) as controls,
+        ):
             assert QtCabCommand.send(command) == 23
+            assert (cab.call_count, deck.call_count, controls.call_count) == (
+                int(mode == "cab"),
+                int(mode == "deck"),
+                int(mode == "controls"),
+            )
     assert order == ["sync", "buttons", "loaded", "gui"]
     command.pytrain.shutdown.assert_called_once_with()
     with pytest.raises(RuntimeError, match="closed"):

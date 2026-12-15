@@ -32,13 +32,75 @@ def test_launch_options_parse_without_starting_runtime(mode, connection, address
 
 
 @pytest.mark.parametrize("mode", ["cab", "deck", "controls"])
-def test_buttons_registers_the_selected_gui(mode):
+def test_buttons_registers_the_selected_gui(mode: str):
     config = LaunchConfig(mode=mode, buttons=True, train=True)
     source = config.buttons_source()
     compile(source, "buttons.py", "exec")
-    assert "QtControlsGui" in source if mode == "controls" else "QtCabGui" in source
-    assert "CommandScope.TRAIN" in source if mode != "controls" else "screen_components" in source
-    assert "-buttons" in config.command(Path("buttons.py"))
+    expected_gui = "QtControlsGui" if mode == "controls" else "QtCabGui"
+    expected_options = "screen_components" if mode == "controls" else "CommandScope.TRAIN"
+    assert expected_gui in source
+    assert expected_options in source
+    from pytrain_ui.qt.pycab import QtCabCli
+
+    command = config.command(Path("buttons.py"))
+    assert command[:3] == [config.interpreter, "-m", f"{config.package}.qt.pycab"]
+    options = QtCabCli.command_parser().parse_args(command[3:])
+    assert options.buttons_file is None, "Generated GUI wrappers must not register a second GUI"
+    assert options.deck == (mode == "deck")
+    assert options.layout == (mode == "controls")
+
+
+@pytest.mark.parametrize("mode", ["cab", "deck", "controls"])
+@pytest.mark.parametrize("installation", ["source", "package"])
+def test_custom_startup_script_keeps_the_qt_launcher_and_all_selected_options(
+    isolated_home: Path, mode: str, installation: str
+):
+    from pytrain_ui.qt.pycab import QtCabCli
+
+    script = isolated_home / "GPIO controls.py"
+    script.write_text("# GPIO setup only; the launcher owns the GUI.\n")
+    if installation == "source":
+        source_entry = isolated_home / "src/pytrain_ui/qt/pycab.py"
+        source_entry.parent.mkdir(parents=True)
+        source_entry.write_text("# Source-checkout marker; this test never starts a runtime.\n")
+    config = LaunchConfig(
+        mode=mode,
+        installation=installation,
+        custom_buttons=str(script),
+        connection="server",
+        address="192.0.2.10",
+        width=800,
+        height=480,
+        windowed=True,
+        scale=0.8,
+        debug=True,
+        echo=True,
+        initial_scope="train",
+        train=True,
+        tmcc_id=37,
+        startup_mode="target",
+        panels=("switches,power",),
+        columns=2,
+        show_tabs=False,
+    )
+    command = config.command()
+    assert command[:3] == [config.interpreter, "-m", f"{config.package}.qt.pycab"]
+    options = QtCabCli.command_parser().parse_args(command[3:])
+    assert options.buttons_file == str(script)
+    assert options.server == "192.0.2.10" and options.debug and options.echo
+    assert (options.width, options.height, options.scale_by, options.windowed) == (800, 480, 0.8, True)
+    assert options.deck == (mode == "deck") and options.layout == (mode == "controls")
+    assert options.tmcc_id == 37
+    if mode == "controls":
+        assert options.panels == [("switches", "power")] and options.columns == 2
+        assert not options.show_tabs
+    elif mode == "cab":
+        assert options.initial_scope == "train" and options.startup_mode == "target"
+    launcher = preview(config, isolated_home)
+    shell_command = launcher.splitlines()[-1].removeprefix("exec ").removesuffix(' "$@"')
+    assert shlex.split(shell_command) == command
+    syntax = subprocess.run(["/bin/sh", "-n"], input=launcher, text=True, capture_output=True, check=False)
+    assert syntax.returncode == 0, syntax.stderr
 
 
 def test_launcher_preserves_literal_arguments(isolated_home):
