@@ -185,21 +185,133 @@ DENSITY_CHECKS = r"""
             assert named("layoutScaleDecrease", options_body).isEnabled()
             close_options()
             assert grid.isEnabled()
+            def visible_uniform_indexes(count, columns, content_y, origin_y, view_height, cell_height, gap):
+                import math
+                assert type(count) is int and count >= 0
+                assert type(columns) is int and columns > 0
+                assert all(math.isfinite(value) for value in (content_y, origin_y, view_height, cell_height, gap))
+                assert view_height > 0 and cell_height > gap >= 0
+                # Expected indexes come from the complete model and measured cells,
+                # independently of which delegates currently happen to exist.
+                return [index for index in range(count)
+                        if origin_y + (index // columns) * cell_height < content_y + view_height - .5
+                        and origin_y + (index // columns) * cell_height + cell_height - gap > content_y + .5]
+
+            def verify_tile_projection(published, model, delegates, compact):
+                expected_keys = [row["key"] for row in published]
+                assert len(expected_keys) == len(set(expected_keys))
+                assert [row["tileKey"] for row in model] == expected_keys
+                assert [row["rowData"] for row in model] == published
+                keys = [item["key"] for item in delegates]
+                assert keys and len(keys) == len(set(keys))
+                for item in delegates:
+                    index = item["index"]
+                    assert type(index) is int and 0 <= index < len(model)
+                    assert item["key"] == expected_keys[index]
+                    assert item["rowData"] == published[index]
+                    assert item["owned"] is True
+                ordered = sorted(delegates, key=lambda item: (item["y"], item["x"]))
+                assert [item["index"] for item in ordered] == sorted(item["index"] for item in delegates)
+                if compact:
+                    assert sorted(keys) == sorted(expected_keys)
+                    assert [item["key"] for item in ordered] == expected_keys
+                else:
+                    assert [item["key"] for item in ordered] == [expected_keys[item["index"]] for item in ordered]
+
+            def required_indexes_present(indexes, by_index):
+                return all(index in by_index for index in indexes)
+
+            def published_rows_current(controller_rows, published):
+                eligible = [row for row in controller_rows if row.get("name") and not row.get("inactive")]
+                expected = {row["key"]: row for row in eligible}
+                current = {row["key"]: row for row in published}
+                return len(expected) == len(eligible) and len(current) == len(published) and current == expected
+
+            def observe_tile_view(panel, compact, requested_index=None):
+                admitted = {}
+                def capture():
+                    if (pane.property("controller") is not controller
+                            or controller.panel != panel or named("layoutTileGrid", pane) is not grid
+                            or evaluate("root.controller", grid) is not controller):
+                        return None
+                    state = json.loads(evaluate("JSON.stringify({panel:root.panel,compact:root.compactAccessories,"
+                        "rows:root.rows,typeFilter:root.typeFilter,"
+                        "stateFilter:root.stateFilter,model:Array.from({length:tileModel.count},(_,i)=>"
+                        "({tileKey:tileModel.get(i).tileKey,rowData:tileModel.get(i).rowData})),"
+                        "bound:root.compactAccessories || root.activeView.model===tileModel, "
+                        "viewCount:root.compactAccessories ? tileModel.count : root.activeView.count})", grid))
+                    # Read the same complete Python property once. Serializing the
+                    # QVariantList through QML repeatedly invokes its Python getter.
+                    state["controllerRows"] = controller.rows
+                    if (state["panel"] != panel or state["compact"] != compact or not state["bound"]
+                            or state["typeFilter"] != "ALL" or state["stateFilter"] != -2
+                            or state["viewCount"] != len(state["rows"])):
+                        return None
+                    # These fixtures have named, active rows and All filters. Check the
+                    # complete controller publication as well as the actual ListModel.
+                    if (not published_rows_current(state["controllerRows"], state["rows"])
+                            or [row["rowData"] for row in state["model"]] != state["rows"]):
+                        return None
+                    active = evaluate("root.activeView", grid)
+                    content = active.property("contentItem")
+                    measured = {key: active.property(key) for key in ("contentY", "originY", "height")}
+                    indexes = list(range(len(state["rows"]))) if compact else visible_uniform_indexes(
+                        len(state["rows"]), grid.property("columns"), measured["contentY"], measured["originY"],
+                        measured["height"], active.property("cellHeight"), evaluate("root.rowGap", grid))
+                    if requested_index is not None and requested_index not in indexes:
+                        indexes.append(requested_index)
+                    # Admission needs current direct delegates, not a recursive walk
+                    # through every offscreen tile's buttons, labels, and artwork.
+                    live_tiles = [item for item in content.childItems()
+                                  if item.objectName().startswith("layoutTile:")]
+                    by_index = {item.property("index"): item for item in live_tiles if item.parentItem() is content}
+                    if not compact:
+                        by_index = {index: evaluate("itemAtIndex(" + str(index) + ")", active) for index in indexes}
+                        by_index = {index: item for index, item in by_index.items() if item is not None}
+                    if not required_indexes_present(indexes, by_index):
+                        return None
+                    graph = dict(state=state,active=active,content=content,indexes=indexes,live=live_tiles,
+                                 required=[by_index[index] for index in indexes],measured=measured)
+                    admitted["graph"] = graph  # Retain the borrowed current parent graph through layout.
+                    return graph
+                def current_items():
+                    graph = capture()
+                    return None if graph is None else [grid, graph["active"], graph["content"], *graph["required"]]
+                wait_for_native_layout(window, current_items, timeout=2)
+                before = admitted["graph"]
+                graph = capture()
+                assert graph is not None and graph["active"] is before["active"]
+                assert graph["state"] == before["state"] and graph["indexes"] == before["indexes"]
+                # Inspect the complete instantiated pool once after the frame boundary,
+                # including any misplaced delegate, for the unchanged ownership checks.
+                graph["live"] = [item for item in descendants(grid)
+                                 if item.objectName().startswith("layoutTile:")]
+                return graph
+
             for panel, compact in (("power", False), ("accessories", True)):
                 controller.selectPanel(panel)
-                settle_geometry("layoutTileGrid", current_options)
+                graph = observe_tile_view(panel, compact)
                 assert evaluate("root.compactAccessories", grid) == compact
-                live_tiles = [item for item in descendants(grid)
-                              if item.objectName().startswith("layoutTile:")]
-                live_keys = [evaluate("modelData.key", item) for item in live_tiles]
-                current_keys = json.loads(evaluate("JSON.stringify(root.rows.map(row => row.key))", grid))
-                assert live_keys and len(live_keys) == len(set(live_keys)), (panel, live_keys)
-                assert sorted(live_keys) == sorted(current_keys), (panel, live_keys, current_keys)
-                current_order = [evaluate("modelData.key", item)
-                                 for item in sorted(live_tiles, key=lambda item: (item.y(), item.x()))]
-                assert current_order == current_keys, (panel, current_order, current_keys)
+                live_tiles = graph["live"]
+                records = [json.loads(evaluate("JSON.stringify({key:modelData.key,index:index,rowData:modelData,"
+                           "owned:parent===root.activeView.contentItem,x:x,y:y})", item)) for item in live_tiles]
+                verify_tile_projection(graph["state"]["rows"], graph["state"]["model"], records, compact)
                 assert all(evaluate("parent === root.activeView.contentItem", item) for item in live_tiles)
                 assert sum(item.objectName() == "layoutTileScrollBar" for item in descendants(grid)) == 1
+                if not compact:
+                    for item in graph["required"]:
+                        top = item.mapToItem(graph["active"], QPointF(0, 0)).y()
+                        assert top < graph["active"].height() + .5 and top + item.height() > -.5
+                    last_index = len(graph["state"]["rows"]) - 1
+                    last_key = graph["state"]["rows"][last_index]["key"]
+                    # One deliberate reachability action; never retarget until a wanted bound appears.
+                    evaluate("positionViewAtIndex(" + str(last_index) + ", GridView.Contain)", grid)
+                    graph = observe_tile_view(panel, compact, last_index)
+                    last = next(item for item in graph["required"] if evaluate("index", item) == last_index)
+                    assert evaluate("modelData.key", last) == last_key
+                    assert last.parentItem() is graph["content"]
+                    top = last.mapToItem(graph["active"], QPointF(0, 0)).y()
+                    assert top >= -.5 and top + last.height() <= graph["active"].height() + .5
             assert not qml_warnings, "\n".join(qml_warnings)
             print("COMPACT_ACCESSORY_DENSITY_OK", large_count, small_count, flush=True)
 """
