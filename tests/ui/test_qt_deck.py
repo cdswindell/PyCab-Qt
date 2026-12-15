@@ -3742,6 +3742,7 @@ with patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=M
         close_tcp_fixture(tuple(owned[name] for name in (
             "bridge", "engine", "info", "selection", "cab", "sender", "server shutdown", "server close")
             if name in owned))
+print("TCP_FOCUSED_CLEANUP_COMPLETE", flush=True)
 sys.exit(1 if failures else 0)
 '''
 
@@ -3811,6 +3812,7 @@ def test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation():
     assert "TCP_RESET_PUBLICATION deck pane_speed 7" in result.stdout
     assert "Published Reset feedback must reach the selected cab" in result.stderr
     assert "TCP_RESET_PRESENTATION_OK" not in result.stdout
+    assert "TCP_FOCUSED_CLEANUP_COMPLETE" in result.stdout
 
 
 @pytest.mark.qt_gui

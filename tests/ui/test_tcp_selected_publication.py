@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import inspect
 from types import SimpleNamespace
+from subprocess import CompletedProcess
 from unittest.mock import Mock
 
 from PySide6.QtCore import QObject, Signal
@@ -163,6 +165,8 @@ def test_focused_body_keeps_all_original_assertions_and_native_gestures():
     def assertions(tree):
         return [ast.dump(node) for node in ast.walk(checks(tree)) if isinstance(node, ast.Assert)]
 
+    # Preserve the actual Qt input API name in this source-bound scan.
+    # noinspection SpellCheckingInspection
     def inputs(tree):
         return [
             ast.dump(node)
@@ -281,3 +285,61 @@ def test_partial_construction_retires_every_previously_created_owner(failed):
     created = list(constructors.values())[: list(constructors.values()).index(failed)]
     expected = [name for name in ("bridge", "engine", "info", "selection", "cab", "sender") if name in created]
     assert closes == expected + ["server shutdown", "server close"]
+
+
+@pytest.mark.parametrize("cleanup_complete", [False, True])
+def test_actual_negative_parent_requires_successful_cleanup_receipt(cleanup_complete):
+    from tests.ui import test_qt_deck
+
+    tree = ast.parse(inspect.getsource(test_qt_deck.test_tcp_receipt_cannot_acknowledge_a_held_selected_presentation))
+    parent = next(node for node in tree.body if isinstance(node, ast.FunctionDef))
+    parent.decorator_list = []
+    output = "TCP_RESET_PUBLICATION deck pane_speed 7\n"
+    if cleanup_complete:
+        output += "TCP_FOCUSED_CLEANUP_COMPLETE\n"
+    result = CompletedProcess([], 1, output, "AssertionError: Published Reset feedback must reach the selected cab")
+    runner = Mock(return_value=result)
+    namespace = {"run_native_program": runner, "focused_tcp_source": lambda: "original focused source"}
+    exec(
+        compile(
+            ast.fix_missing_locations(ast.Module(body=[parent], type_ignores=[])), "<actual negative parent>", "exec"
+        ),
+        namespace,
+    )
+    invoke = namespace[parent.name]
+    if cleanup_complete:
+        invoke()
+    else:
+        # The old four assertions all pass on this exact CP; the new oracle must reject it.
+        with pytest.raises(AssertionError):
+            invoke()
+    runner.assert_called_once_with("original focused source", arguments=("deck", "hold-publication"), timeout=20)
+
+
+@pytest.mark.parametrize("failure", [ValueError("close"), KeyboardInterrupt()])
+def test_actual_cleanup_failure_cannot_emit_completion_marker(failure):
+    tree = ast.parse(FOCUSED_TCP_RUN)
+    guarded = next(
+        node
+        for node in next(node for node in tree.body if isinstance(node, ast.With)).body
+        if isinstance(node, ast.Try)
+    )
+    marker = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "print"
+    )
+    source = ast.fix_missing_locations(ast.Module(body=[*guarded.finalbody, marker], type_ignores=[]))
+    report = Mock()
+    namespace = {
+        "owned": {"sender": Mock(side_effect=failure)},
+        "close_tcp_fixture": close_tcp_fixture,
+        "print": report,
+    }
+    with pytest.raises(type(failure)) as caught:
+        exec(compile(source, "<actual cleanup and following marker>", "exec"), namespace)
+    assert caught.value is failure
+    report.assert_not_called()
