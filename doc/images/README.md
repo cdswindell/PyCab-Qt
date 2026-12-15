@@ -9,12 +9,22 @@
 
 ## Captures
 
-`pycab-controls.png` and `pycab-roster.png` are unchanged copies of the project's
-sample-data Qt captures, originally named `engine-controls-pi.png` and
-`engine-roster.png`. Their source/provenance is documented in the active
-[screenshot reference](../pycab-qt/SCREENSHOTS.md). The Engine roster has no
-Options tab; the guide describes row-height Options only for the applicable
-Switch, Route, Accessory, and My LCS Modules screens.
+`pycab-controls.png` and `pycab-roster.png` are real 720 × 1280 Qt captures
+from source `1db2c8d`, showing the same example railroad. Canadian National
+ET44AC (ID 1) is moving forward at speed 45, Acela (ID 5) is in reverse at 32,
+and the Strasburg switcher (ID 31) is moving forward at 18. Those three roster
+rows have the application's active green background and speed/direction text.
+The operating screen selects ID 1 and shows IDs 31 and 5 in Active Engines,
+with matching speeds and directions. Other roster engines are stopped.
+
+The operating screen uses the bundled generic diesel illustration, rather than
+a verified photograph of the example locomotive. Capture verifies actual
+controller state, image readiness, and stable painted geometry. Railroad sends
+and saved-selection writes are intercepted; preferences and sample records are
+isolated. No locomotive command is delivered.
+
+The Engine roster has no Options tab; the guide describes row-height Options
+only for the applicable Switch, Route, Accessory, and My LCS Modules screens.
 
 `make-pycab-setup.png` and `make-pycab-panels.png` were captured from the current
 setup widgets at 800 × 480 with sample defaults and touch mode selected. The
@@ -56,6 +66,12 @@ part of the application rendering; it is not drawn onto the saved image.
 
 The README's thumbnails open [screenshot pages](../screenshots/pycab-engine-controls.md)
 with return links to the README and the relevant operating guide.
+
+The portrait PyCab engine and operating-accessory captures use the Pi
+presentation. A temporary copy of production QML selects its Linux platform
+predicates, following the [screenshot reference](../pycab-qt/SCREENSHOTS.md).
+The Mac-only developer preview footer is absent. Production QML and image
+pixels are not edited, and no image is cropped to hide interface controls.
 
 ## Illustrative mockups
 
