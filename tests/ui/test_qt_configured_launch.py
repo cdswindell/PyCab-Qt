@@ -15,6 +15,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum as Engine
 from pytrain_ui.qt import accessory_controller as module
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
+from tests.ui.native_view_timing import VIEW_SETUP
 
 
 def configure_launch_contract(monkeypatch):
@@ -130,7 +131,9 @@ def test_configured_launch_retires_removed_controller_and_continues_cleanup(cata
 
 # QML identifiers retain their framework spelling.
 # noinspection SpellCheckingInspection
-LAUNCH_PAGE_CHILD = r"""
+LAUNCH_PAGE_CHILD = (
+    VIEW_SETUP
+    + r"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path("src").resolve()))
@@ -167,7 +170,7 @@ ApplicationWindow {
 ''', QUrl.fromLocalFile(str(Path("src/pytrain_ui/qt/qml/LaunchAccessoryProbe.qml").resolve())))
 window = component.create()
 assert window is not None, component.errors()
-QTest.qWait(120)
+observe_scene(window)
 def descendants(parent):
     yield parent
     for child in parent.childItems():
@@ -183,7 +186,7 @@ def click(name):
     point = key.mapToScene(QPointF(key.width() / 2, key.height() / 2)).toPoint()
     QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
     assert 0 <= point.y() < window.height(), (name, point, window.height())
-    QTest.qWait(450)
+    observe_scene(window)
 for name in ("operatingControlsTab", "operatingAccTab", "operatingInfoTab"):
     assert item(name).isVisible(), name
 click("layoutLaunchPower")
@@ -214,6 +217,7 @@ app.sendPostedEvents(None, QEvent.DeferredDelete)
 controller.close()
 patch.undo()
 """
+)
 
 
 @pytest.mark.qt_gui

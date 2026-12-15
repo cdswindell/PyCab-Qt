@@ -16,7 +16,7 @@ from PySide6.QtQml import QQmlEngine
 from PySide6.QtTest import QTest
 from pytrain_ui.controls.control_labels import button_label
 from pytrain_ui.controls.steam_deck_input import DeckAction
-from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until
+from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until, wait_for_native_layout
 from tests.ui.native_row_size_steps import row_size_step
 
 populate_deck_store()
@@ -57,7 +57,7 @@ def checks(app, window, deck):
                 assert pane.workspace.property("stateInfoScope") == "ACC"
                 assert pane.workspace.property("stateInfoFromTab")
                 assert pane.workspace.property("activeAccessoryKey") == selected["key"]
-                QTest.qWait(50)
+                wait_for_native_layout(window, lambda: (pane.workspace,))
                 assert pane.workspace.property("stateInfoVisible"), "Keep the user on Info after opening it"
                 assert other.workspace.property("activeScope") == other_scope
                 assert other.workspace.property("stateInfoVisible") == other_editor

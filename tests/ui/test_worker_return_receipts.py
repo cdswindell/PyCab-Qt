@@ -1,0 +1,176 @@
+"""Whole-thread retirement and cleanup exception ordering are source-bound."""
+
+from threading import Event
+from unittest.mock import Mock
+
+import pytest
+
+from tests.ui.worker_return_receipts import WorkerReturns, release_and_return
+
+
+def test_inner_completion_does_not_acknowledge_whole_worker_return():
+    inner, release = Event(), Event()
+    workers = WorkerReturns()
+
+    def work():
+        inner.set()
+        assert release.wait(1), "The test must release its owned worker"
+
+    workers.submit(work)
+    try:
+        assert inner.wait(1)
+        with pytest.raises(AssertionError, match="whole worker has not returned"):
+            workers.returned(timeout=0)
+    finally:
+        release_and_return(release, workers)
+    workers.returned(timeout=0)
+
+
+@pytest.mark.parametrize("primary", [ValueError("body"), KeyboardInterrupt(), SystemExit(2)])
+@pytest.mark.parametrize("cleanup", [ValueError("cleanup"), KeyboardInterrupt(), SystemExit(3)])
+def test_cleanup_keeps_active_cancellation_or_prefers_cleanup_cancellation(primary, cleanup):
+    release = Mock()
+    workers = Mock(returned=Mock(side_effect=cleanup))
+    expected = (
+        primary
+        if isinstance(primary, (KeyboardInterrupt, SystemExit))
+        or not isinstance(cleanup, (KeyboardInterrupt, SystemExit))
+        else cleanup
+    )
+    with pytest.raises(type(expected)) as caught:
+        try:
+            Mock(side_effect=primary)()
+        finally:
+            release_and_return(release, workers)
+    assert caught.value is expected
+    release.set.assert_called_once_with()
+    workers.returned.assert_called_once_with()
+
+
+def test_release_failure_still_attempts_worker_return():
+    failure = ValueError("release")
+    release = Mock(set=Mock(side_effect=failure))
+    workers = Mock()
+    with pytest.raises(ValueError) as caught:
+        release_and_return(release, workers)
+    assert caught.value is failure
+    workers.returned.assert_called_once_with()
+
+
+def test_causal_guard_rejects_owner_wait_without_using_a_latency_threshold():
+    from tests.ui.worker_return_receipts import owner_waits_forbidden
+
+    held = Event()
+    with owner_waits_forbidden(events=(held,)), pytest.raises(AssertionError, match="must not wait"):
+        held.wait(1)
+
+
+def test_transaction_receipt_requires_actual_post_return_release_and_owner_retirement():
+    from time import monotonic, sleep
+
+    from PySide6.QtCore import QCoreApplication
+
+    from pytrain_ui.qt.background_tasks import BackgroundTasks
+    from tests.ui.worker_return_receipts import TaskResultReceipt
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    entered, release = Event(), Event()
+    tasks = BackgroundTasks()
+    completed = Mock()
+
+    def work():
+        entered.set()
+        assert release.wait(2)
+        return "selected"
+
+    tasks.submit(work, completed)
+    assert entered.wait(1)
+    receipt = TaskResultReceipt(tasks)
+    try:
+        assert not receipt.retired()
+        # Removing a token alone is not proof that the selected work returned.
+        token = receipt.tokens[0]
+        job = tasks._jobs.pop(token)
+        assert not receipt.retired()
+        tasks._jobs[token] = job
+        release.set()
+        deadline = monotonic() + 2
+        while not receipt.retired() and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.002)
+        assert receipt.retired()
+        completed.assert_called_once_with("selected", None)
+    finally:
+        release.set()
+        tasks.close()
+        receipt.restore()
+        tasks._worker.join(1)
+        assert not tasks._worker.is_alive()
+
+
+@pytest.mark.parametrize("cancellation", [KeyboardInterrupt(), SystemExit(8)])
+def test_haptic_retirement_attempts_reader_after_writer_cancellation(cancellation):
+    from types import SimpleNamespace
+
+    from tests.ui.worker_return_receipts import retire_haptic_output
+
+    writer = Mock(join=Mock(side_effect=cancellation))
+    reader = Mock(is_alive=Mock(return_value=False))
+    output = SimpleNamespace(close=Mock(), _thread=writer, _reader=reader)
+    with pytest.raises(type(cancellation)) as caught:
+        try:
+            Mock(side_effect=ValueError("body"))()
+        finally:
+            retire_haptic_output(output)
+    assert caught.value is cancellation
+    output.close.assert_called_once_with()
+    reader.join.assert_called_once_with(1)
+
+
+def test_transaction_retirement_rejects_other_tokens_and_unreleased_results_and_preserves_foreign_queue():
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from tests.ui.worker_return_receipts import TaskResultReceipt
+
+    tasks = SimpleNamespace(_jobs={7: object()}, _state=SimpleNamespace(results=Queue()))
+    receipt = TaskResultReceipt(tasks)
+    other, current = Event(), Event()
+    other.set()
+    tasks._state.results.put((8, None, None, other))
+    tasks._jobs.clear()
+    assert not receipt.retired(), "A foreign result cannot retire the selected token"
+    tasks._state.results.put((7, None, None, current))
+    assert not receipt.retired(), "Queue insertion precedes the actual worker reference-release fence"
+    current.set()
+    assert receipt.retired()
+    foreign = Queue()
+    tasks._state.results = foreign
+    receipt.restore()
+    assert tasks._state.results is foreign
+
+
+def test_selected_nonblocking_probes_and_unrelated_thread_start_are_not_forbidden():
+    from threading import Thread
+
+    from tests.ui.worker_return_receipts import owner_waits_forbidden
+
+    held, release, unrelated_done = Event(), Event(), Event()
+    selected = Thread(target=lambda: release.wait(1))
+    selected.start()
+    try:
+        with owner_waits_forbidden(events=(held,), workers=(selected,)):
+            assert not held.wait(0)
+            held.set()
+            assert held.wait(1)
+            selected.join(0)
+            unrelated = Thread(target=unrelated_done.set)
+            unrelated.start()
+            unrelated.join(1)
+            assert not unrelated.is_alive() and unrelated_done.is_set()
+            with pytest.raises(AssertionError, match="must not join"):
+                selected.join(1)
+    finally:
+        release.set()
+        selected.join(1)
+        assert not selected.is_alive()

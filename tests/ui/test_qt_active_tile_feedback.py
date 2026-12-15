@@ -9,11 +9,14 @@ from tests.ui.native_deck_support import run_native_program
 # noinspection SpellCheckingInspection
 ACTIVE_TILE_CHILD = r'''
 from pathlib import Path
-from PySide6.QtCore import QObject, QPoint, Qt, QUrl, Slot
-from PySide6.QtGui import QGuiApplication
+import json
+from shiboken6 import isValid
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt, QTimer, QUrl, Slot
+from PySide6.QtGui import QGuiApplication, QMouseEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
 
 QQuickStyle.setStyle("Basic")
 app=QGuiApplication([])
@@ -21,8 +24,11 @@ class Feedback(QObject):
     def __init__(self):
         super().__init__()
         self.calls=0
+        self.before_actions=[]
     @Slot()
-    def press(self): self.calls+=1
+    def press(self):
+        self.before_actions.append((window.property("selections"),window.property("dismissals")))
+        self.calls+=1
 feedback=Feedback()
 engine=QQmlEngine()
 engine.rootContext().setContextProperty("hapticFeedback",feedback)
@@ -93,10 +99,10 @@ ApplicationWindow {
 assert component.isReady(),component.errors()
 window=component.create()
 assert window is not None
-QTest.qWait(60)
 device=QTest.createTouchDevice()
-def value(source):
-    query=QQmlExpression(QQmlEngine.contextForObject(window),window,source)
+def value(source, target=None):
+    target = window if target is None else target
+    query=QQmlExpression(QQmlEngine.contextForObject(target),target,source)
     result=query.evaluate()
     assert not query.hasError(),query.error().toString()
     return result[0] if isinstance(result,tuple) else result
@@ -107,18 +113,87 @@ def named(name):
         if item.isVisible() and item.objectName()==name: return item
         pending.extend(item.childItems())
     raise AssertionError(name)
+def models_current():
+    if not value("sidebar.selection === selection && sidebar.links === (window.train ? cars : null)"
+                 " && trainBar.selection === selection && trainBar.links === cars"
+                 " && engineBar.selection === selection"):
+        return False
+    for source, view_name in (("sidebar.targets", "deckTargetList"),
+                              ("trainBar.targetRows", "trainLinkedCarList"),
+                              ("engineBar.engineRows", "activeEngineTrainList")):
+        view = window.findChild(QObject, view_name)
+        if (view is None or json.loads(value("JSON.stringify(" + source + ")"))
+                != json.loads(value("JSON.stringify(model || [])", view))):
+            return False
+    return True
+input_name = None
+def current_scene():
+    if not models_current():
+        return None
+    items = [window.contentItem()]
+    if input_name is not None:
+        try:
+            items.append(named(input_name))
+        except AssertionError:
+            return None
+    return items
+def observe_scene():
+    wait_for_native_layout(window, current_scene)
+def admit(name):
+    global input_name, input_target
+    input_name = name
+    observe_scene()
+    input_target, _point = wait_for_native_target(window, lambda: named(name) if models_current() else None)
+    return input_target
+dragging = False
+input_pointer = None
+queued = []
 def event(action,position,touch):
-    if touch: getattr(QTest.touchEvent(window,device),action)(0,position,window).commit()
-    elif action=="move": QTest.mouseMove(window,position)
-    else: getattr(QTest,"mouse"+action.title())(window,Qt.LeftButton,pos=position)
-    QTest.qWait(20)
+    global input_name, input_pointer, queued
+    if action == "press":
+        handlers = [child for child in input_target.children()
+                    if child.metaObject().indexOfProperty("pressed") >= 0
+                    and child.metaObject().indexOfProperty("gesturePolicy") >= 0]
+        input_pointer = input_target if input_target.metaObject().indexOfProperty("pressed") >= 0 else handlers[0]
+        if input_pointer is not input_target:
+            assert len(handlers) == 1
+        queued = []
+        if not dragging:
+            QTimer.singleShot(0, lambda selected=queued: selected.append(True))
+    if dragging:
+        if touch:
+            getattr(QTest.touchEvent(window,device),action)(0,position,window).commit()
+        elif action == "move":
+            QTest.mouseMove(window,position)
+        else:
+            getattr(QTest,"mouse"+action.title())(window,Qt.LeftButton,pos=position)
+    elif touch:
+        sequence = QTest.touchEvent(window,device,False)
+        getattr(sequence,action)(0,position,window)
+        sequence.commit(False)
+    else:
+        kind = QEvent.Type.MouseButtonPress if action == "press" else QEvent.Type.MouseButtonRelease
+        buttons = Qt.MouseButton.LeftButton if action == "press" else Qt.MouseButton.NoButton
+        pointer_event = QMouseEvent(kind,QPointF(position),QPointF(window.mapToGlobal(position)),
+                                   Qt.MouseButton.LeftButton,buttons,Qt.KeyboardModifier.NoModifier)
+        QCoreApplication.sendEvent(window,pointer_event)
+    if not dragging:
+        assert queued == [], "A single tap must not process unrelated queued work between its edges"
+    if action == "press":
+        assert input_pointer.property("pressed"), "The selected current tile must receive the physical press"
+    elif action == "release":
+        if isValid(input_pointer):
+            assert not input_pointer.property("pressed")
+        input_name = None
+        observe_scene()
+observe_scene()
 for touch in (False,True):
     for scope in ("ENGINE","TRAIN"):
         for dismiss in (False,True):
             value("window.reset('"+scope+"')")
-            QTest.qWait(40)
-            row=named("deckTarget-"+scope+"-1")
-            item=named("deckDismiss-"+scope+"-1") if dismiss else row
+            observe_scene()
+            row=admit("deckTarget-"+scope+"-1")
+            item=admit("deckDismiss-"+scope+"-1") if dismiss else row
             position=item.mapToScene(item.boundingRect().center()).toPoint()
             if not dismiss: position+=QPoint(0,25)
             before,selected,removed=feedback.calls,window.property("selections"),window.property("dismissals")
@@ -126,23 +201,26 @@ for touch in (False,True):
             assert feedback.calls==before
             event("release",position,touch)
             assert feedback.calls==before+1, (scope,touch,dismiss,"one pulse before the delegate disappears")
+            assert feedback.before_actions[-1] == (selected, removed), "Feedback must precede target replacement"
             assert window.property("selections")==selected+(not dismiss)
             assert window.property("dismissals")==removed+dismiss
     value("window.reset('ENGINE')")
-    QTest.qWait(40)
-    row=named("deckTarget-ENGINE-1")
+    observe_scene()
+    row=admit("deckTarget-ENGINE-1")
     position=row.mapToScene(row.boundingRect().center()).toPoint()+QPoint(0,25)
     before,selected=feedback.calls,window.property("selections")
+    dragging = True
     event("press",position,touch)
     end=position-QPoint(0,100)
     event("move",end,touch)
     event("release",end,touch)
+    dragging = False
     assert feedback.calls==before and window.property("selections")==selected, (
         "Scrolling must not acknowledge a selection")
     value("window.reset('ENGINE');cars.rows=[{tmccId:12,roadName:'Diner',engineType:'Passenger'}];window.train=true")
-    QTest.qWait(40)
+    observe_scene()
     assert value("sidebar.targets.length")==1 and value("sidebar.targets[0].linkedCar")
-    row=named("deckTarget-CAR-12")
+    row=admit("deckTarget-CAR-12")
     before,selected=feedback.calls,window.property("selections")
     position=row.mapToScene(row.boundingRect().center()).toPoint()+QPoint(0,20)
     event("press",position,touch)
@@ -153,13 +231,13 @@ for touch in (False,True):
 for width in (720,800):
     window.setWidth(width)
     value("window.bars=true;window.rememberedTrains=[];window.chooseTrain(20)")
-    QTest.qWait(40)
+    observe_scene()
     assert value("trainBar.targetRows.length")==1
     value("window.chooseTrain(53)")
-    QTest.qWait(40)
+    observe_scene()
     assert value("trainBar.targetRows[0].tmccId")==153
     assert value("trainBar.targetRows[1].scope")=="TRAIN"
-    train=named("activeTile-TRAIN-20")
+    train=admit("activeTile-TRAIN-20")
     assert train.property("color").name()=="#37334e"
     before=feedback.calls
     position=train.mapToScene(train.boundingRect().center()).toPoint()
@@ -172,7 +250,7 @@ for width in (720,800):
     value("selection.selectedEngines=[{scope:'TRAIN',tmccId:20},"
           "{scope:'ENGINE',tmccId:99,roadName:'Engine',roadNumber:'0099',direction:'F',speed:0,"
           "smoke:'-',momentum:'-',brake:'-',current:false}]")
-    QTest.qWait(40)
+    observe_scene()
     assert value("engineBar.engineRows.length")==1
     assert value("engineBar.engineRows[0].scope")=="ENGINE"
 window.close()

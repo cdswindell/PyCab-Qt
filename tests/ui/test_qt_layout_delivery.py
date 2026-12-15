@@ -1,10 +1,8 @@
 """Real layout controls remain interactive during blocked power/launch delivery."""
 
-import os
-import subprocess
-import sys
-
 import pytest
+
+from tests.ui.native_deck_support import run_native_program
 
 from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 
@@ -13,13 +11,30 @@ from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 DELIVERY_CHILD = (
     LAYOUT_CHILD[: LAYOUT_CHILD.index("def app_factory(argv):")]
     + r"""
-from threading import Event, get_ident
+from threading import Event, get_ident, current_thread
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate, finish_normal_queue
+from tests.ui.test_qt_command_sender import sender_thread_returned
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.native_deck_support import wait_for_native_target
 from time import monotonic, sleep
 applications = []
+delivery_workers=[]
+delivery_gates=[]
+delivery_senders=[]
+def retire_delivery_test():
+    def returned():
+        cleanup_owned(*(lambda worker=worker: sender_thread_returned(worker) for worker in delivery_workers))
+    def closed():
+        assert delivery_workers, "The current blocked transport must actually be admitted"
+        assert all(sender._closed for sender in delivery_senders)
+        assert all(not gate.expired for gate in delivery_gates)
+    cleanup_owned(returned,closed)
+    print("LAYOUT_DELIVERY_WORKERS_RETURNED",flush=True)
 def app_factory(argv):
     app = QGuiApplication(argv)
     applications.append(app)
-    entered, release, finished, halted = Event(), Event(), Event(), Event()
+    entered, release, finished, halted = Event(), ExplicitReleaseGate(), Event(), Event()
+    delivery_gates.append(release)
     def wait_for(predicate):
         deadline = monotonic()+3
         while not predicate() and monotonic()<deadline:
@@ -39,11 +54,14 @@ def app_factory(argv):
         try:
             panes = [named("layoutPane"+str(i),window.contentItem()) for i in (0,1)]
             controller = panes[0].property("controller")
+            normal_sender=controller._request_sender.__self__
+            delivery_senders.append(normal_sender)
             controller.selectPanel("launch")
-            pump_events(60)
-            wait_for(lambda: named("layoutLaunchPower",panes[0]).isVisible())
+            wait_for_native_target(window, lambda: next((item for item in descendants(panes[0])
+                if item.objectName()=="layoutLaunchPower" and item.isVisible()),None))
             def blocked(request, **_kwargs):
                 assert get_ident()!=gui_thread
+                if current_thread() not in delivery_workers: delivery_workers.append(current_thread())
                 if request.is_halt or request.is_system_halt:
                     halted.set()
                     return
@@ -68,20 +86,23 @@ def app_factory(argv):
                 assert not finished.is_set(), "Closing must not join blocked transport"
                 release.set()
                 wait_for(finished.is_set)
+                finish_normal_queue(normal_sender)
+                assert not release.expired
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
-            release.set()
-            window.close()
-            app.quit()
+            cleanup_owned(release.set,window.close,app.quit)
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'layout'),
                       on_failure=failures.append)
     return app
 """
-    + LAYOUT_CHILD[LAYOUT_CHILD.index("panes = [tuple(PANELS)]") :].replace(
-        "full_screen=len(sys.argv) > 2", "full_screen=False"
+    + LAYOUT_CHILD[LAYOUT_CHILD.index("panes = [tuple(PANELS)]") :]
+    .replace("full_screen=len(sys.argv) > 2", "full_screen=False")
+    .replace(
+        "assert not failures, failures",
+        "try:\n    assert not failures, failures\nfinally:\n    retire_delivery_test()",
     )
 )
 
@@ -89,14 +110,28 @@ def app_factory(argv):
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("entry", ["launch", "power"])
 def test_layout_controls_repaint_and_close_while_delivery_is_blocked(entry):
-    result = subprocess.run(
-        [sys.executable, "-c", DELIVERY_CHILD, "2", entry],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
+    result = run_native_program(
+        DELIVERY_CHILD,
         timeout=25,
-        check=False,
+        arguments=(
+            "2",
+            entry,
+        ),
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("LAYOUT_DELIVERY_WORKERS_RETURNED") == 1, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("marker", [False, True])
+def test_actual_layout_delivery_parent_rejects_success_without_worker_retirement(monkeypatch, marker):
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(returncode=0, stdout="LAYOUT_DELIVERY_WORKERS_RETURNED\n" if marker else "", stderr="")
+    monkeypatch.setitem(globals(), "run_native_program", lambda *_args, **_kwargs: result)
+    if marker:
+        test_layout_controls_repaint_and_close_while_delivery_is_blocked("launch")
+    else:
+        with pytest.raises(AssertionError):
+            test_layout_controls_repaint_and_close_while_delivery_is_blocked("launch")

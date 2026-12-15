@@ -1,13 +1,15 @@
 """Exercise pointer scrolling and persistent overflow cues in Deck LCS editors."""
 
-import os
-import subprocess
 import sys
 
 import pytest
+from typing import Any
+
+from tests.ui.native_deck_support import run_native_program
 
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP
 from tests.ui.test_qt_relative_throttles import RECORDED_SENDERS_SETUP
+from tests.ui.test_qt_command_sender import held_gate as held_gate
 from tests.ui.test_qt_lcs_readback import lcs_readback as lcs_readback
 from tests.ui.test_qt_lcs_readback import queued_lcs_readback as queued_lcs_readback
 
@@ -31,11 +33,13 @@ LCS_CHOOSER_SETUP = (
     DECK_SETUP
     + RECORDED_SENDERS_SETUP
     + r"""
+import os
 from time import monotonic, sleep
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QPoint
 from PySide6.QtTest import QSignalSpy
 from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.native_accessory_timing import observed_signal, press_guard, timer_at
 from tests.ui.test_qt_lcs_scrolling import apply_configuration_delivery
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 from pytrain.pdi.pdi_req import PdiReq
@@ -73,13 +77,27 @@ def tap(window, device, item):
     item, point = wait_for_native_target(window, lambda: item)
     clicked = QSignalSpy(item.clicked)
     assert clicked.isValid() and clicked.count() == 0
+    # Normal QtTest commits provide real window-system ordering; no guessed frame spacing.
+    # FunctionButton's pressed binding can lag a synchronously accepted activation.
     QTest.touchEvent(window, device).press(0, point, window).commit()
-    # Retain the real native touch-frame spacing; it does not acknowledge workers.
-    QTest.qWait(16)
     QTest.touchEvent(window, device).release(0, point, window).commit()
     wait_until(lambda: clicked.count() > 0, "The current touched control did not accept its tap")
+    assert clicked.count()==1, "The accepted physical tap must activate only once"
     wait_for_native_layout(window, lambda: (window.contentItem(),))
 
+
+def idle_scrollbar(window, scroll, bar, *, diagnostic=False):
+    if diagnostic:
+        QTest.qWait(800)
+    else:
+        # Exercise the actual idle source; AlwaysOn must keep the Basic style active.
+        assert bar.setProperty("active", False)
+        assert not bar.property("active")
+        wait_for_native_layout(window, lambda: (scroll, bar, bar.property("contentItem")))
+        assert bar.property("contentItem").property("state") == "active"
+    assert bar.isVisible() and bar.property("contentItem").opacity() >= .7, (
+        "The scrollbar must remain visible while idle")
+    assert evaluate(scroll, "ScrollBar.vertical.policy === ScrollBar.AlwaysOn")
 
 def observe_addresses(controller):
     loader = controller._address_loader
@@ -91,33 +109,28 @@ def observe_addresses(controller):
 
 def finish_addresses(observation, checkpoint):
     _loader, reads = observation
-    wait_until(lambda: any(reads.worker_complete(request) and reads.delivered(request)
-                           for request in reads.requests[checkpoint:]),
+    wait_until(lambda: any(reads.worker_complete(request) and reads.worker_returned(request)
+                           and reads.delivered(request) for request in reads.requests[checkpoint:]),
                "The current LCS address read did not return and publish")
 
 
 def retire_addresses(observation):
+    from tests.ui.worker_return_receipts import cleanup_owned
     loader, reads = observation
-    failure = None
-    try:
+    def returned():
         loader.close()
-        wait_until(lambda: all(request.worker_finished.is_set() for request in reads.requests),
+        wait_until(lambda: all(reads.worker_returned(request) for request in reads.requests),
                    "The observed LCS address workers did not retire")
         QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
-    except BaseException as error:
-        failure = error
-    try:
+    def disconnect():
         assert loader.ready.disconnect(reads.published) is not False
-    except BaseException as error:
-        if failure is None:
-            failure = error
-        else:
-            failure.add_note("Address observer disconnect also failed: " + type(error).__name__ + ": " + str(error))
-    finally:
+    def restore():
         loader._read, loader._submit = reads._read, reads._submit
-    if failure is not None:
-        raise failure
+    cleanup_owned(returned,disconnect,restore)
     assert all(request.error is None and request.read_finished.is_set() for request in reads.requests)
+    for request in reads.requests:
+        reads.assert_discarded(request)
+
 
 
 """
@@ -170,10 +183,7 @@ def factory(argv):
                 bar = evaluate(scroll, "ScrollBar.vertical")
                 top(flick)
                 assert hint.isVisible() and hint.property("text") == "More below ▼"
-                QTest.qWait(800)
-                assert bar.isVisible() and bar.property("contentItem").opacity() >= .7, (
-                    "The scrollbar must remain visible while idle")
-                assert evaluate(scroll, "ScrollBar.vertical.policy === ScrollBar.AlwaysOn")
+                idle_scrollbar(window, scroll, bar, diagnostic=os.environ.get("LCS_IDLE_DIAGNOSTIC") == "1")
                 evaluate(panel, "controllerMove(1)")
                 highlight = panel.findChild(QObject, "lcsControllerHighlight")
                 selected = panel.property("controllerHighlight")
@@ -200,20 +210,40 @@ def factory(argv):
                     else:
                         point = flick.mapToScene(QPointF(flick.width() - 30, flick.height() * .8)).toPoint()
                     before = controller.options
-                    if use_touch:
-                        QTest.touchEvent(window, device).press(0, point, window).commit()
+                    def press_current():
+                        if use_touch:
+                            QTest.touchEvent(window, device).press(0, point, window).commit()
+                        else:
+                            QTest.mousePress(window, Qt.LeftButton, pos=point)
+                    if start_on_button:
+                        button=buttons[-1]
+                        guard=press_guard(button)
+                        settle=timer_at(guard,180)
+                        if button.property("activateOnRelease"):
+                            assert not settle.property("running")
+                            admissions=QSignalSpy(settle.runningChanged)
+                            assert admissions.isValid() and admissions.count()==0
+                            press_current()
+                            wait_for_native_layout(window, lambda: (flick,button))
+                            assert not settle.property("running") and admissions.count()==0
+                            assert not guard.property("committed"), (
+                                "A release-only choice cannot commit during its press")
+                        else:
+                            with observed_signal(settle.triggered) as delayed:
+                                press_current()
+                                delayed.wait()
                     else:
-                        QTest.mousePress(window, Qt.LeftButton, pos=point)
-                    # A deliberate pause must not commit a choice before a later drag.
-                    # This also models a busy event loop between native pointer frames.
-                    QTest.qWait(250 if start_on_button else 20)
+                        press_current()
+                        wait_for_native_layout(window, lambda: (flick,))
+                    if os.environ.get("LCS_IDLE_DIAGNOSTIC")=="1":
+                        QTest.qWait(250 if start_on_button else 20)
                     for distance in (25, 55, 90, 130):
                         position = point - QPoint(0, distance)
                         if use_touch:
                             QTest.touchEvent(window, device).move(0, position, window).commit()
                         else:
                             QTest.mouseMove(window, position)
-                        QTest.qWait(20)
+                        wait_for_native_layout(window, lambda: (flick,highlight,selected))
                     position = point - QPoint(0, 130)
                     if use_touch:
                         QTest.touchEvent(window, device).release(0, position, window).commit()
@@ -367,16 +397,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_deck_lcs_editor_scrolls_by_touch_mouse_and_joystick_with_visible_overflow_cues() -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", LCS_SCROLL_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        # This multi-pane scenario includes many bounded interactions; allow
-        # slower virtual CPUs while retaining a diagnostic before the hard limit.
-        timeout=60,
-        check=False,
-    )
+    result = run_native_program(LCS_SCROLL_CHILD, timeout=60, environment={"LCS_IDLE_DIAGNOSTIC": "0"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
     assert "TypeError:" not in result.stderr, result.stderr
@@ -514,14 +535,18 @@ sys.exit(0)
 LCS_DELIVERY_CHILD = (
     LCS_CHOOSER_SETUP
     + r"""
-from threading import Event
+from threading import Event, current_thread
+from tests.ui.test_qt_command_sender import sender_thread_returned
+from tests.ui.worker_return_receipts import cleanup_owned
 from shiboken6 import isValid
 from tests.ui.test_qt_lcs_scrolling import focused_lcs_targets
 
 started, unblock, expired, other_command = (Event() for _ in range(4))
+configuration_workers=[]
 
 def send(request, **_kwargs):
     if request.scope == CommandScope.ACC and request.address == 26 and not started.is_set():
+        configuration_workers.append(current_thread())
         started.set()
         if not unblock.wait(3):
             expired.set()
@@ -591,7 +616,7 @@ def factory(argv):
                 QTest.touchEvent(window, device).press(0, point, window).commit()
                 for distance in (25, 55, 90):
                     QTest.touchEvent(window, device).move(0, point - QPoint(0, distance), window).commit()
-                    QTest.qWait(20)
+                    wait_for_native_layout(window, lambda: (flick,))
                 QTest.touchEvent(window, device).release(0, point - QPoint(0, 90), window).commit()
                 wait_until(lambda: moved.count() > 0, "The current review drag did not scroll")
                 wait_for_native_layout(window, lambda: (flick,))
@@ -618,6 +643,8 @@ def factory(argv):
                 unblock.set()
                 finish_deliveries(selected)
                 wait_until(worker_returned.is_set, "The selected closed sender's original queue frame did not return")
+                assert len(configuration_workers)==1
+                sender_thread_returned(configuration_workers[0])
                 assert isValid(controller) and id(controller._command_sender) not in normal_errors
                 wait_until(lambda: any(current == generation for current, _error in queued),
                            "The current whole program reply did not reach its queue")
@@ -638,6 +665,8 @@ def factory(argv):
                 if controller is not None:
                     returned = normal_returns[controller._command_sender]
                     wait_until(returned.is_set, "The selected sender did not retire during test cleanup")
+                cleanup_owned(*(lambda worker=worker: sender_thread_returned(worker)
+                                for worker in configuration_workers))
             except BaseException:
                 traceback.print_exc()
                 failures.append(True)
@@ -668,14 +697,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_lcs_configuration_transport_wait_keeps_scroll_other_pane_and_shutdown_responsive() -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", LCS_DELIVERY_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    result = run_native_program(LCS_DELIVERY_CHILD, timeout=20, environment={"LCS_IDLE_DIAGNOSTIC": "0"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
     assert "TypeError:" not in result.stderr, result.stderr
@@ -774,7 +796,12 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
     from unittest.mock import Mock
 
     operations = Mock()
-    item, point, root, device = SimpleNamespace(clicked=object()), object(), object(), object()
+    item, point, root, device = (
+        SimpleNamespace(clicked=object(), property=lambda _name: False),
+        object(),
+        object(),
+        object(),
+    )
     window = SimpleNamespace(contentItem=lambda: root)
     observed = {"current": 0, "other": 0}
     receipt = SimpleNamespace(isValid=lambda: True, count=lambda: observed["current"])
@@ -813,10 +840,10 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
         operations.wait()
         assert predicate(), message
 
-    input_api = SimpleNamespace(touchEvent=lambda _window, _device: Touch(), qWait=operations.spacing)
+    input_api = SimpleNamespace(touchEvent=lambda _window, _device: Touch())
     # The extracted function resolves the real Qt API identifier through this namespace.
     # noinspection SpellCheckingInspection
-    namespace = {
+    namespace: dict[str, Any] = {
         "wait_for_native_target": target,
         "QSignalSpy": spy,
         "QTest": input_api,  # noinspection SpellCheckingInspection
@@ -835,7 +862,6 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
             "observe",
             "press",
             "commit",
-            "spacing",
             "release",
             "commit",
             "wait",
@@ -843,7 +869,6 @@ def test_actual_lcs_tap_orders_current_input_before_paint_and_rejects_no_op(outc
         ]
         operations.press.assert_called_once_with(0, point, window)
         operations.release.assert_called_once_with(0, point, window)
-        operations.spacing.assert_called_once_with(16)
         assert operations.paint.call_args.args[0] is window
         assert operations.paint.call_args.args[1]() == (root,)
     else:
@@ -877,7 +902,7 @@ def test_actual_address_retirement_restores_hooks_and_preserves_primary_failure(
         loader.ready.disconnect.side_effect = RuntimeError("secondary disconnect")
     else:
         loader.ready.disconnect.return_value = False
-    namespace = {
+    namespace: dict[str, Any] = {
         "wait_until": waiter,
         "QCoreApplication": SimpleNamespace(sendPostedEvents=Mock()),
         "QEvent": SimpleNamespace(Type=SimpleNamespace(MetaCall=object())),
@@ -890,4 +915,168 @@ def test_actual_address_retirement_restores_hooks_and_preserves_primary_failure(
     else:
         assert isinstance(failure.value, AssertionError)
     loader.ready.disconnect.assert_called_once_with(reads.published)
+    assert loader._read is reads._read and loader._submit is reads._submit
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_lcs_scrollbar_idle_real_time_visibility_diagnostic():
+    from tests.ui.native_deck_support import run_native_program
+
+    result = run_native_program(LCS_SCROLL_CHILD, timeout=60, environment={"LCS_IDLE_DIAGNOSTIC": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("outcome", ["current", "idle-no-op", "hidden", "bad-opacity", "wrong-policy"])
+def test_actual_idle_scrollbar_receipt_never_waits_for_the_expected_visibility(outcome):
+    import ast
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    active = [True]
+    content = SimpleNamespace(
+        property=lambda _name: "active", opacity=lambda: 0.0 if outcome == "bad-opacity" else 0.75
+    )
+    operations = Mock()
+
+    def idle(_name, value):
+        operations.idle(value)
+        if outcome != "idle-no-op":
+            active[0] = value
+        return True
+
+    bar = SimpleNamespace(
+        setProperty=idle,
+        property=lambda name: content if name == "contentItem" else active[0],
+        isVisible=lambda: outcome != "hidden",
+    )
+    window, scroll = object(), object()
+    namespace: dict[str, Any] = {
+        "wait_for_native_layout": operations.layout,
+        "evaluate": lambda *_args: outcome != "wrong-policy",
+    }
+    function = next(
+        node
+        for node in ast.parse(LCS_CHOOSER_SETUP).body
+        if isinstance(node, ast.FunctionDef) and node.name == "idle_scrollbar"
+    )
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "<actual idle scrollbar receipt>", "exec"), namespace)
+    if outcome == "current":
+        namespace["idle_scrollbar"](window, scroll, bar)
+    else:
+        with pytest.raises(AssertionError):
+            namespace["idle_scrollbar"](window, scroll, bar)
+    operations.idle.assert_called_once_with(False)
+    if outcome != "idle-no-op":
+        operations.layout.assert_called_once()
+        assert operations.layout.call_args.args[1]() == (scroll, bar, content)
+
+
+@pytest.mark.parametrize("returned", [False, True])
+def test_actual_address_retirement_requires_the_whole_selected_thread_before_queued_delivery(returned, held_gate):
+    import ast
+    from threading import Event, Thread
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+
+    closed, body_returned, release = Event(), Event(), held_gate()
+    jobs = []
+    reads = SnapshotReadReceipts(lambda: object(), jobs.append, closed)
+    reads.submit(reads.read)
+    job = jobs.pop()
+
+    def work():
+        job()
+        body_returned.set()
+        assert release.wait(2)
+
+    worker = Thread(target=work, daemon=True)
+    worker.start()
+    assert body_returned.wait(1)
+    selected = reads.requests[0]
+    assert reads.worker_complete(selected)
+    loader = SimpleNamespace(
+        close=closed.set,
+        ready=SimpleNamespace(disconnect=Mock(return_value=True)),
+        _read=reads.read,
+        _submit=reads.submit,
+    )
+    posted = Mock()
+
+    def wait(predicate, message):
+        assert predicate(), message
+
+    namespace: dict[str, Any] = {
+        "wait_until": wait,
+        "QCoreApplication": SimpleNamespace(sendPostedEvents=posted),
+        "QEvent": SimpleNamespace(Type=SimpleNamespace(MetaCall=object())),
+    }
+    function = next(
+        node
+        for node in ast.parse(LCS_CHOOSER_SETUP).body
+        if isinstance(node, ast.FunctionDef) and node.name == "retire_addresses"
+    )
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "<actual address whole-thread retirement>", "exec"),
+        namespace,
+    )
+    try:
+        if returned:
+            release.set()
+            worker.join(1)
+            assert not worker.is_alive()
+            namespace["retire_addresses"]((loader, reads))
+            posted.assert_called_once()
+        else:
+            with pytest.raises(AssertionError, match="workers did not retire"):
+                namespace["retire_addresses"]((loader, reads))
+            posted.assert_not_called()
+        assert loader._read == reads._read and loader._submit == reads._submit
+    finally:
+        release.set()
+        worker.join(1)
+        assert not worker.is_alive()
+
+
+@pytest.mark.parametrize(
+    "primary_kind,cleanup_kind",
+    [
+        (AssertionError, KeyboardInterrupt),
+        (AssertionError, SystemExit),
+        (KeyboardInterrupt, SystemExit),
+        (SystemExit, KeyboardInterrupt),
+    ],
+)
+def test_actual_address_cleanup_preserves_selected_cancellation(primary_kind, cleanup_kind):
+    import ast
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    primary, cleanup = primary_kind("body failure"), cleanup_kind("disconnect cancellation")
+    loader = SimpleNamespace(
+        close=Mock(), ready=SimpleNamespace(disconnect=Mock(side_effect=cleanup)), _read=object(), _submit=object()
+    )
+    reads = SimpleNamespace(requests=[], published=object(), _read=object(), _submit=object())
+    namespace: dict[str, Any] = {
+        "wait_until": Mock(),
+        "QCoreApplication": SimpleNamespace(sendPostedEvents=Mock()),
+        "QEvent": SimpleNamespace(Type=SimpleNamespace(MetaCall=object())),
+    }
+    function = next(
+        node
+        for node in ast.parse(LCS_CHOOSER_SETUP).body
+        if isinstance(node, ast.FunctionDef) and node.name == "retire_addresses"
+    )
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "<actual address cancellation cleanup>", "exec"),
+        namespace,
+    )
+    selected = primary if primary_kind in (KeyboardInterrupt, SystemExit) else cleanup
+    with pytest.raises(type(selected)) as caught:
+        try:
+            Mock(side_effect=primary)()
+        finally:
+            namespace["retire_addresses"]((loader, reads))
+    assert caught.value is selected
     assert loader._read is reads._read and loader._submit is reads._submit

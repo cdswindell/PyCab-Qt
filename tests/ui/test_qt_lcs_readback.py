@@ -146,6 +146,7 @@ from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain_ui.qt import lcs_controller as module
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
 from tests.ui.native_row_size_steps import finish_component_row_size
+from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -233,13 +234,18 @@ ApplicationWindow {
             yield child
             yield from descendants(child)
 
+    def current_layout():
+        return window.contentItem(), panel.property("contentItem")
+
     def click(item):
-        QTest.mouseClick(window, Qt.LeftButton, pos=item.mapToScene(item.boundingRect().center()).toPoint())
-        QTest.qWait(40)
+        current, point = wait_for_native_target(window, lambda: item)
+        QTest.mouseClick(window, Qt.LeftButton, pos=point)
+        assert current is item
+        wait_for_native_layout(window, current_layout)
 
     panel.setProperty("page", 0)
     panel.setProperty("showingModules", True)
-    QTest.qWait(60)
+    wait_for_native_layout(window, current_layout)
     inventory = window.findChild(QQuickItem, "lcsModuleRoster")
     picker = window.findChild(QQuickItem, "lcsModulesRowHeightPicker")
     header = window.findChild(QQuickItem, "lcsModulesHeader")
@@ -249,7 +255,7 @@ ApplicationWindow {
     assert not any(item.property("text") == "Sort:" for item in descendants(sort_row))
     for width, height in ((720, 1280), (639, 800), (480, 800)):
         window.resize(width, height)
-        QTest.qWait(60)
+        wait_for_native_layout(window, current_layout)
         for size, row_height in (("Small", 76), ("Large", 132)):
             click(picker)
             choice = next(item for item in descendants(window.contentItem())
@@ -287,7 +293,7 @@ ApplicationWindow {
         panel.setProperty("page", 1)
         for width, height in ((720, 1280), (639, 800)):
             window.resize(width, height)
-            QTest.qWait(60)
+            wait_for_native_layout(window, current_layout)
             content = panel.property("contentItem")
             heading = window.findChild(QQuickItem, "lcsCurrentConfigurationHeading")
             assert evaluate("font.pixelSize", heading) == 18
@@ -311,7 +317,7 @@ ApplicationWindow {
         controller._set_configure_status("success", "Success - the module reported the requested configuration.")
         for width, height, body_size, button_height in ((720, 1280, 24, 72), (639, 800, 20, 72)):
             window.resize(width, height)
-            QTest.qWait(60)
+            wait_for_native_layout(window, current_layout)
             content = panel.property("contentItem")
             footer = window.findChild(QQuickItem, "lcsConfigurationFooter")
             assert footer is not None

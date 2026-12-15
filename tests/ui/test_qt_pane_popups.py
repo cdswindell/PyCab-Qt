@@ -12,12 +12,15 @@ import pytest
 # noinspection SpellCheckingInspection
 PANE_POPUP_CHILD = r'''
 from pathlib import Path
+from contextlib import ExitStack
 import sys
-from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot
-from PySide6.QtGui import QGuiApplication, QInputDevice
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QUrl, Slot
+from PySide6.QtGui import QGuiApplication, QInputDevice, QMouseEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtTest import QTest
 from PySide6.QtQuickControls2 import QQuickStyle
+from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.native_accessory_timing import observed_signal
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 engine = QQmlEngine()
@@ -117,7 +120,16 @@ ApplicationWindow {
 assert not component.isError(), component.errors()
 window = component.create()
 assert window is not None, component.errors()
-QTest.qWait(100)
+def scene_items():
+    def descendants(item):
+        yield item
+        for child in item.childItems():
+            yield from descendants(child)
+    return [item for item in descendants(window.contentItem())
+            if item.isVisible() and item.width() > 0 and item.height() > 0]
+def settle():
+    wait_for_native_layout(window, scene_items)
+settle()
 def control(name):
     found = window.findChild(QObject, name)
     assert found is not None, name
@@ -125,16 +137,28 @@ def control(name):
 def click_item(item, touch=False):
     assert item.isVisible() and item.width() > 0 and item.height() > 0
     position = item.mapToScene(item.boundingRect().center()).toPoint()
-    if touch:
-        QTest.touchEvent(window, device).press(0, position, window).commit()
-        QTest.qWait(20)
-        QTest.touchEvent(window, device).release(0, position, window).commit()
-    else:
-        QTest.mouseClick(window, Qt.LeftButton, pos=position)
-    QTest.qWait(40)
+    with ExitStack() as observers:
+        closing = [(popup, observers.enter_context(observed_signal(popup.closed)))
+                   for popup in window.findChildren(QObject)
+                   if popup.metaObject().indexOfSignal("closed()") >= 0 and popup.property("opened")]
+        if touch:
+            QTest.touchEvent(window, device).press(0, position, window).commit(False)
+            QTest.touchEvent(window, device).release(0, position, window).commit(False)
+        else:
+            for event_type, buttons in ((QEvent.Type.MouseButtonPress, Qt.LeftButton),
+                                        (QEvent.Type.MouseButtonRelease, Qt.NoButton)):
+                event = QMouseEvent(event_type, QPointF(position), QPointF(window.mapToGlobal(position)),
+                                    Qt.LeftButton, buttons, Qt.NoModifier)
+                QCoreApplication.sendEvent(window, event)
+        for popup, phase in closing:
+            if not popup.property("opened"):
+                phase.wait()
+        settle()
 def show(popup):
-    popup.setProperty('visible', True)
-    QTest.qWait(100)
+    with observed_signal(popup.opened) as opened:
+        popup.setProperty('visible', True)
+        opened.wait()
+    settle()
 def inside(popup, pane, centered=True):
     first = pane.mapToScene(QPointF(0,0))
     last = pane.mapToScene(QPointF(pane.width(),pane.height()))
@@ -209,8 +233,10 @@ click_item(control('leftButton'), touch)
 assert window.property('leftCalls') == 1
 show(editor)
 click_item(control('editorInput'), touch)
-QTest.keyClick(window,Qt.Key_Escape)
-QTest.qWait(70)
+with observed_signal(editor.closed) as closed:
+    QTest.keyClick(window,Qt.Key_Escape)
+    closed.wait()
+settle()
 assert not editor.property('visible')
 # Original property bindings and the anchor must survive closing and profile changes.
 assert editor.property('modal') and editor.property('z') == 17
@@ -218,7 +244,7 @@ growing = control('growingEditor')
 show(growing)
 initial_height = growing.property('height')
 window.setProperty('validationMessage','Validation problem. ' * 12)
-QTest.qWait(100)
+settle()
 assert growing.property('height') > initial_height + 40
 inside(growing,control('leftBounds'))
 close = control('growingClose')
@@ -244,8 +270,10 @@ origin = editor.property('contentItem').mapToScene(
 anchor_check = QQmlExpression(QQmlEngine.contextForObject(editor), editor, 'anchors.centerIn === parent')
 assert abs(origin.x()+325-window.width()/2) < 1, (
     origin, editor.property('width'), editor.property('parent').width(), anchor_check.evaluate())
-editor.setProperty('visible',False)
-QTest.qWait(40)
+with observed_signal(editor.closed) as closed:
+    editor.setProperty('visible',False)
+    closed.wait()
+settle()
 window.close()
 '''
 

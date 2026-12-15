@@ -7,6 +7,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QCoreApplication, QEvent
+
 from pytrain.db.component_state import ComponentStateDict
 from pytrain.db.components import ConsistComponent
 from pytrain.db.state_changes import StateChange
@@ -14,6 +16,9 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import train_link_controller as module
 from pytrain_ui.qt.train_link_controller import TrainLinkController
 from tests.ui.test_qt_info_snapshot import wait_for
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
+from tests.ui.worker_return_receipts import cleanup_owned
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.test_qt_train_links import TrainCab
 
@@ -32,14 +37,62 @@ def membership(records):
     controller.close()
 
 
+# Observe the actual selected loader; desired roster content is asserted afterward.
+# noinspection PyProtectedMember
+@pytest.fixture
+def membership_reads(membership, monkeypatch):
+    app, _states, _cab, controller = membership
+    loader = controller._loader
+    assert loader is not None
+    reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    monkeypatch.setattr(loader, "_read", reads.read)
+    monkeypatch.setattr(loader, "_submit", reads.submit)
+    loader.ready.connect(reads.published)
+    try:
+        yield reads
+    finally:
+
+        def returned():
+            wait_for(app, lambda: all(reads.worker_returned(request) for request in reads.requests))
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
+
+        def disconnect():
+            assert loader.ready.disconnect(reads.published) is not False
+
+        cleanup_owned(controller.close, returned, disconnect)
+
+
+# The captured current target/result is independent of expected tile text or counts.
+# noinspection PyProtectedMember
+def settled_membership(app, controller, reads, checkpoint):
+    loader = controller._loader
+
+    # Inspect the actual source ownership fields, independently of expected tile values.
+    # noinspection PyProtectedMember
+    def applied():
+        if loader._pending or loader._dirty or loader._timer.isActive():
+            return False
+        return any(
+            reads.worker_returned(request)
+            and reads.worker_complete(request)
+            and reads.delivered(request)
+            and request.result[0] == controller._membership_target
+            and request.result[2] == controller._member_ids
+            and request.result[3] == controller._rows
+            for request in reads.requests[checkpoint:]
+        )
+
+    wait_for(app, applied)
+
+
 @pytest.mark.parametrize("locked_scope", [CommandScope.TRAIN, CommandScope.ENGINE])
 @pytest.mark.parametrize("close_pending", [False, True])
 def test_membership_refresh_keeps_input_and_close_free_during_state_lock(
-    membership, monkeypatch, locked_scope, close_pending
+    membership, membership_reads, monkeypatch, locked_scope, close_pending
 ):
     app, states, cab, controller = membership
     state = states[locked_scope][41 if locked_scope == CommandScope.TRAIN else 8]
-    entered, held, release, finished = Event(), Event(), Event(), Event()
+    entered, held, release, finished = Event(), Event(), ExplicitReleaseGate(), Event()
     capture = module.detached_state
     threads = []
     owner = get_ident()
@@ -75,33 +128,47 @@ def test_membership_refresh_keeps_input_and_close_free_during_state_lock(
             controller.changed.connect(changed)
             release.set()
             wait_for(app, finished.is_set)
+            assert membership_reads.requests
+            request = membership_reads.requests[0]
+            wait_for(app, lambda: membership_reads.worker_returned(request))
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
             app.processEvents()
+            membership_reads.assert_discarded(request)
             changed.assert_not_called()
         else:
             cab.select("TRAIN", 42)
             assert controller.property("rows") == []
             release.set()
-            wait_for(app, lambda: [row["tmccId"] for row in controller.property("rows")] == [9])
+            settled_membership(app, controller, membership_reads, 0)
+            assert [row["tmccId"] for row in controller.property("rows")] == [9]
         assert threads and all(thread != owner for thread in threads)
         assert len(threads) <= 2
     finally:
-        release.set()
-        holder.join(1)
+
+        def retire_holder():
+            holder.join(1)
+            assert not holder.is_alive()
+
+        def verify_gate():
+            assert not release.expired, "The controlled state lock expired before explicit release"
+
+        cleanup_owned(release.set, retire_holder, verify_gate)
 
 
-def test_missing_train_notification_cannot_apply_rows_to_a_reentrant_new_target(membership):
+def test_missing_train_notification_cannot_apply_rows_to_a_reentrant_new_target(membership, membership_reads):
     app, states, cab, controller = membership
     unavailable = Mock()
     controller.trainUnavailable.connect(unavailable)
     controller.trainUnavailable.connect(lambda _address: cab.select("TRAIN", 42))
     states[CommandScope.TRAIN].pop(41)
     controller.applyStateChanges(frozenset({StateChange(CommandScope.TRAIN, 41)}))
-    wait_for(app, lambda: [row["tmccId"] for row in controller.property("rows")] == [9])
+    settled_membership(app, controller, membership_reads, 0)
+    assert [row["tmccId"] for row in controller.property("rows")] == [9]
     unavailable.assert_called_once_with(41)
     assert cab.tmccId == 42
 
 
-def test_car_identity_and_deletion_are_applied_only_after_completed_worker_reads(membership):
+def test_car_identity_and_deletion_are_applied_only_after_completed_worker_reads(membership, membership_reads):
     app, states, _cab, controller = membership
     state = states[CommandScope.ENGINE][8]
     # Model a completed Base identity update, including the reported fields.
@@ -109,17 +176,21 @@ def test_car_identity_and_deletion_are_applied_only_after_completed_worker_reads
         vars(state)["_road_name"] = state.comp_data.road_name = "Changed diner"
         vars(state)["_road_number"] = state.comp_data.road_number = "0088"
     controller.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: controller.property("rows")[0]["roadName"] == "Changed diner")
+    settled_membership(app, controller, membership_reads, 0)
+    assert controller.property("rows")[0]["roadName"] == "Changed diner"
     assert controller.property("rows")[0]["roadNumber"] == "0088"
+    checkpoint = len(membership_reads.requests)
     states[CommandScope.ENGINE].pop(8)
     controller.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: controller.property("rows") == [])
+    settled_membership(app, controller, membership_reads, checkpoint)
+    assert controller.property("rows") == []
 
 
-def test_validated_car_deletion_removes_the_cached_tile_immediately(membership):
+def test_validated_car_deletion_removes_the_cached_tile_immediately(membership, membership_reads):
     app, states, _cab, controller = membership
     states[CommandScope.ENGINE].pop(8)
     controller.forgetClearedTarget("ENGINE", 8)
     assert controller.property("rows") == []
+    settled_membership(app, controller, membership_reads, 0)
     app.processEvents()
     assert controller.property("rows") == []

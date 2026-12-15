@@ -7,10 +7,14 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # This isolated native scene deliberately uses Qt's exact API identifiers.
 # noinspection SpellCheckingInspection
-KEYBOARD_CHILD = r'''
+KEYBOARD_CHILD = (
+    VIEW_SETUP
+    + r'''
 from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QUrl, QCoreApplication, QEvent
@@ -33,6 +37,7 @@ ApplicationWindow {
     width: 480; height: 450; visible: true
     property string calls: ""
     property bool loaded: true
+    function currentHold() { return loader.item }
     QtObject {
         id: backend
         function holdQuickAction(address, active) { win.calls += active ? "+" : "-" }
@@ -70,12 +75,14 @@ window=component.create()
 assert window is not None,component.errors()
 assert QTest.qWaitForWindowExposed(window)
 def button(name):
-    return window.findChild(QQuickItem,name)
+    return window.currentHold() if name == "hold" else window.findChild(QQuickItem,name)
 def reset():
     window.setProperty("calls","")
 for key in (Qt.Key_Space,Qt.Key_Return,Qt.Key_Enter):
     hold=button("hold")
+    assert hold is window.currentHold() and hold.isVisible() and hold.isEnabled()
     hold.forceActiveFocus()
+    assert hold.property("activeFocus")
     reset()
     QTest.keyPress(window,key)
     assert window.property("calls")=="+" and hold.property("heldAddress")==12
@@ -88,7 +95,9 @@ for key in (Qt.Key_Space,Qt.Key_Return,Qt.Key_Enter):
     assert not hold.property("visualPressed")
 for cancel in ("focus","disabled","hidden","destroy","halt"):
     hold=button("hold")
+    assert hold is window.currentHold() and hold.isVisible() and hold.isEnabled()
     hold.forceActiveFocus()
+    assert hold.property("activeFocus")
     reset()
     QTest.keyPress(window,Qt.Key_Space)
     if cancel=="focus": button("plain").forceActiveFocus()
@@ -96,7 +105,7 @@ for cancel in ("focus","disabled","hidden","destroy","halt"):
     elif cancel=="hidden": hold.setVisible(False)
     elif cancel=="destroy": window.setProperty("loaded",False)
     else: stop.stopped.emit()
-    QTest.qWait(20)
+    observe_scene(window)
     assert window.property("calls")=="+-", cancel
     QTest.keyRelease(window,Qt.Key_Space)
     assert window.property("calls")=="+-", "A canceled key must release exactly once"
@@ -104,7 +113,7 @@ for cancel in ("focus","disabled","hidden","destroy","halt"):
     else:
         hold.setEnabled(True)
         hold.setVisible(True)
-    QTest.qWait(20)
+    observe_scene(window)
 plain=button("plain")
 plain.forceActiveFocus(); reset()
 QTest.keyPress(window,Qt.Key_Return)
@@ -119,15 +128,18 @@ QTest.keyRelease(window,Qt.Key_Space)
 assert window.property("calls")=="CR"
 repeat=button("repeat")
 repeat.forceActiveFocus(); reset()
-QTest.keyPress(window,Qt.Key_Space); QTest.qWait(140)
+with observed_signal(timer_at(repeat, 40, repeat=True).triggered) as ticks:
+    QTest.keyPress(window,Qt.Key_Space)
+    wait_count(ticks, 2)
 assert len(window.property("calls"))>=3, "Only explicitly repeatable keys repeat"
 stop.stopped.emit(); count=window.property("calls")
-QTest.qWait(120)
+retire_button(repeat)
 assert window.property("calls")==count
 QTest.keyRelease(window,Qt.Key_Space)
 assert window.property("calls")==count
 window.close()
 '''
+)
 
 
 @pytest.mark.qt_gui

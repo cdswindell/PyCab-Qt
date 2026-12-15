@@ -3,7 +3,7 @@
 import os
 import subprocess
 import sys
-from threading import Event, get_ident
+from threading import Event, current_thread, get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -26,6 +26,7 @@ from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
 from pytrain_ui.qt import ops_controller as module
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
 from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.worker_return_receipts import cleanup_owned
 from tests.ui.test_qt_info_snapshot import require_release
 from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries
 
@@ -61,7 +62,7 @@ def route_publication_current(controller, reads, after=None):
 def retire_route_reads(controller, reads, waiter):
     from PySide6.QtCore import QEvent
 
-    loader, problems = controller._loader, []
+    loader = controller._loader
     original_read, original_submit = reads._read, reads._submit
 
     def disconnected():
@@ -73,33 +74,30 @@ def retire_route_reads(controller, reads, waiter):
     def restore_submit():
         loader._submit = original_submit
 
-    for action in (
+    def verified_discard():
+        for request in reads.requests:
+            assert reads.worker_returned(request), "The selected whole Route worker must return before discard"
+            reads.assert_discarded(request)
+
+    def clear_observer():
+        if all(reads.worker_returned(request) for request in reads.requests):
+            reads.requests.clear()
+            reads.publications.clear()
+            reads._read = reads._submit = None
+
+    cleanup_owned(
         loader.close,
         lambda: waiter(
-            lambda: all(receipt.worker_finished.is_set() for receipt in reads.requests),
-            "The observed Route readers did not retire",
+            lambda: all(reads.worker_returned(receipt) for receipt in reads.requests),
+            "The observed Route workers did not return",
         ),
         lambda: QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall),
+        verified_discard,
         disconnected,
         restore_read,
         restore_submit,
-    ):
-        try:
-            action()
-        except BaseException as error:
-            problems.append(error)
-    for request in reads.requests:
-        if request.error is not None or not request.read_finished.is_set():
-            problems.append(AssertionError("Observed Route read failed: " + str(request.error)))
-    if all(request.worker_finished.is_set() for request in reads.requests):
-        reads.requests.clear()
-        reads.publications.clear()
-        reads._read = reads._submit = None
-    if problems:
-        primary = problems[0]
-        for secondary in problems[1:]:
-            primary.add_note("Route observation cleanup also failed: " + type(secondary).__name__)
-        raise primary
+        clear_observer,
+    )
 
 
 def admit_route_row(controller, reads, window, workspace, profile, resolve, *, after=None, waiter=None, layout=None):
@@ -240,12 +238,13 @@ def test_standalone_route_controller_never_waits_for_its_owned_sender_on_close(r
 
     _injected, _requests, _store, _app = routes
     started, release, expired = Event(), Event(), Event()
-    threads, returned, errors = [], {}, {}
+    threads, returned, errors, workers = [], {}, {}, {}
     original_run = QueuedCommandSender._run
 
     def worker(sender, requests=None, emergency=False):
         identity = id(sender)
         terminal = returned.setdefault(identity, Event())
+        workers[identity] = current_thread()
         try:
             original_run(sender, requests, emergency)
         except BaseException as worker_failure:
@@ -293,31 +292,27 @@ def test_standalone_route_controller_never_waits_for_its_owned_sender_on_close(r
             "Closing must return while the selected route send is still explicitly held"
         )
     finally:
-        primary, cleanup_errors = sys.exception(), []
         release.set()
 
         def completed_now(predicate, message):
             assert predicate(), message
 
-        for cleanup in (
+        def worker_returned():
+            identity = id(controller._owned_sender)
+            assert returned[identity].wait(1), "The selected queue frame did not return"
+            workers[identity].join(1)
+            assert not workers[identity].is_alive(), "The selected owned sender Thread must return"
+
+        def restored():
+            controller._request_sender = original_send
+            recorder.admitted.clear()
+
+        cleanup_owned(
             controller.close,
-            lambda: (
-                returned[id(controller._owned_sender)].wait(1) or pytest.fail("The selected queue frame did not return")
-            ),
+            worker_returned,
             lambda: finish_deliveries(tuple(recorder.admitted), completed_now),
-        ):
-            try:
-                cleanup()
-            except BaseException as error:
-                cleanup_errors.append(error)
-        controller._request_sender = original_send
-        recorder.admitted.clear()
-        if cleanup_errors:
-            if primary is not None:
-                for error in cleanup_errors:
-                    primary.add_note("Owned route cleanup failed: " + type(error).__name__)
-            else:
-                raise cleanup_errors[0]
+            restored,
+        )
     assert not expired.is_set() and not errors
 
 
@@ -326,7 +321,7 @@ def test_standalone_route_controller_never_waits_for_its_owned_sender_on_close(r
 ROUTE_FEEDBACK_CHILD = (
     FILTER_CHILD[: FILTER_CHILD.index("def app_factory(argv):")]
     + r"""
-from threading import Event, get_ident
+from threading import Event, current_thread, get_ident
 from time import monotonic
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
 from tests.ui.native_row_size_steps import row_size_step
@@ -335,6 +330,9 @@ from tests.ui.test_qt_info_snapshot import require_release
 from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries
 from tests.ui.test_qt_route_feedback import observe_route_reads, retire_route_reads, admit_route_row
 from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
+from tests.ui.animation_steps import animation_steps
+from tests.ui.worker_return_receipts import cleanup_owned
+from PySide6.QtCore import QMetaObject
 
 applications = []
 def app_factory(argv):
@@ -436,14 +434,9 @@ def app_factory(argv):
                                  "The pending row must visibly pulse")
                     finally:
                         observing[0] = False
-                        pulse_primary = sys.exception()
-                        try:
+                        def disconnected_pulse():
                             assert glow.opacityChanged.disconnect(record_opacity) is not False
-                        except BaseException as disconnect_error:
-                            if pulse_primary is None:
-                                raise
-                            pulse_primary.add_note("Route pulse disconnect also failed: " +
-                                                   type(disconnect_error).__name__)
+                        cleanup_owned(disconnected_pulse)
                     assert not window.grabWindow().isNull()
                     engine_key = named("scopeButton-ENGINE")
                     QTest.mouseClick(window,Qt.LeftButton,
@@ -469,8 +462,12 @@ def app_factory(argv):
                         controller.select(2)
                         controller.operate("SET")
                         assert controller.pendingRouteIds == [2]
+                        timer = controller._route_timer
+                        assert timer.isActive() and timer.interval() == 100
                         clock.return_value = 111.0
-                        wait_for(lambda: not controller.pendingRouteIds)
+                        assert QMetaObject.invokeMethod(timer,"timeout",Qt.ConnectionType.DirectConnection)
+                        assert not controller.pendingRouteIds
+                        assert not timer.isActive()
                     timeout_send = current_deliveries(recorder.admitted, checkpoint,
                         lambda request: request.command == TMCC2RouteCommandEnum.FIRE and request.address == 2)
                     finish_deliveries(timeout_send, wait_for)
@@ -504,6 +501,26 @@ def app_factory(argv):
 """
     + FILTER_CHILD[FILTER_CHILD.index('with (\n    patch("PySide6.QtGui.QGuiApplication"') :]
 )
+
+
+REAL_TIME_ROUTE_FEEDBACK_CHILD = ROUTE_FEEDBACK_CHILD
+_ROUTE_PULSE_OBSERVATION = r"""
+                        wait_for(lambda: max(opacity_samples)-min(opacity_samples) > 0.02,
+                                 "The pending row must visibly pulse")
+"""
+_ROUTE_ORDERED_PULSE = r"""
+                        animations = [child for child in glow.children()
+                                      if child.metaObject().className() == "QQuickSequentialAnimation"]
+                        assert len(animations) == 1
+                        with animation_steps(animations[0], message="The pending row must visibly pulse") as advance:
+                            advance(0)
+                            opacity_samples[:] = [glow.opacity()]
+                            advance(150)
+                            assert max(opacity_samples)-min(opacity_samples) > 0.02, (
+                                "The pending row must visibly pulse")
+"""
+assert ROUTE_FEEDBACK_CHILD.count(_ROUTE_PULSE_OBSERVATION) == 1
+ROUTE_FEEDBACK_CHILD = ROUTE_FEEDBACK_CHILD.replace(_ROUTE_PULSE_OBSERVATION, _ROUTE_ORDERED_PULSE)
 
 
 def run_route_feedback_child(source):
@@ -542,3 +559,12 @@ def test_route_pending_feedback_rejects_a_visible_but_stopped_animation():
     assert result.returncode == 1, result.stdout + result.stderr
     assert "AssertionError: The pending row must visibly pulse" in result.stderr, result.stderr
     assert "ROUTE_FEEDBACK_FAILURE_COUNT 1" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_route_pending_pulse_retain_real_time_animation():
+    result = run_route_feedback_child(REAL_TIME_ROUTE_FEEDBACK_CHILD)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
+        assert error not in result.stderr, result.stderr

@@ -1,12 +1,10 @@
 """Verify network readings and background refresh without network hardware."""
 
 from collections.abc import Callable
-import os
 from pathlib import Path
 from socket import AF_INET
 import subprocess
-import sys
-from threading import Event, get_ident
+from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 import weakref
@@ -23,6 +21,9 @@ from pytrain_ui.qt import network_monitor as module
 from pytrain_ui.qt import admin_controller as admin_module
 from pytrain_ui.qt.admin_controller import AdminController
 from pytrain_ui.qt.network_monitor import NetworkMonitor, NetworkReading
+from tests.ui.native_deck_support import run_native_program
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
+from tests.ui.worker_return_receipts import cleanup_owned
 
 
 @pytest.fixture
@@ -30,8 +31,26 @@ def app():
     return QCoreApplication.instance() or QCoreApplication([])
 
 
+def query_worker_returned(worker):
+    worker.join(2)
+    assert not worker.is_alive(), "The entire selected network query worker must return"
+
+
 @pytest.fixture
-def create_monitor(app):
+def query_workers(monkeypatch):
+    workers = []
+
+    def create(*args, **kwargs):
+        worker = Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(module, "Thread", create)
+    return workers
+
+
+@pytest.fixture
+def create_monitor(app, query_workers):
     references, destroyed_threads = [], []
     gui_thread = get_ident()
 
@@ -44,15 +63,18 @@ def create_monitor(app):
     try:
         yield create
     finally:
-        for reference in references:
-            retiring_monitor = reference()
-            if retiring_monitor is not None and isValid(retiring_monitor):
-                try:
-                    retiring_monitor.close()
-                finally:
-                    retiring_monitor.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert destroyed_threads == [gui_thread] * len(references)
+        owners = [owner for reference in references if (owner := reference()) is not None and isValid(owner)]
+
+        def verify_retired():
+            assert destroyed_threads == [gui_thread] * len(references)
+
+        cleanup_owned(
+            *(owner.close for owner in owners),
+            *(lambda worker=worker: query_worker_returned(worker) for worker in query_workers),
+            *(owner.deleteLater for owner in owners),
+            lambda: QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete),
+            verify_retired,
+        )
 
 
 class PendingQueries:
@@ -275,8 +297,8 @@ def test_background_results_are_applied_only_on_the_qt_owner_thread(app, create_
         monitor.close()
 
 
-def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app, create_monitor):
-    started, release, finished = Event(), Event(), Event()
+def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app, create_monitor, query_workers):
+    started, release, finished = Event(), ExplicitReleaseGate(), Event()
 
     def query() -> NetworkReading:
         started.set()
@@ -296,13 +318,25 @@ def test_closing_does_not_wait_for_blocked_query_or_publish_its_late_result(app,
         assert not finished.is_set(), "Shutdown must not wait for a blocked query"
         release.set()
         assert finished.wait(2)
+        assert len(query_workers) == 1
+        query_worker_returned(query_workers[0])
+        assert not release.expired
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
         app.processEvents()
         assert not changes.called
         monitor.refresh()
         assert monitor.reading["quality"] == -1
     finally:
-        release.set()
-        monitor.close()
+
+        def verify_gate():
+            assert not release.expired, "The controlled query gate expired before explicit release"
+
+        cleanup_owned(
+            release.set,
+            monitor.close,
+            *(lambda worker=worker: query_worker_returned(worker) for worker in query_workers),
+            verify_gate,
+        )
 
 
 def test_admin_panels_share_network_monitor_and_release_visibility_on_close(app, create_monitor, monkeypatch):
@@ -362,6 +396,7 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from pytrain_ui.qt.network_monitor import NetworkReading
 from pytrain.utils.wifi_info import WiFiSnapshot
+from tests.ui.native_deck_support import wait_for_native_layout
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -378,7 +413,8 @@ for width in (360, 639, 720):
     window.resize(width, 200)
     card.setWidth(width)
     card.setHeight(card.implicitHeight())
-    app.processEvents()
+    wait_for_native_layout(window, lambda: (card, *(card.findChild(QObject, name)
+                           for name in ("networkSsid", "networkSignal", "networkAddress"))))
     assert card.height() < 130
     for name in ("networkSsid", "networkSignal", "networkAddress"):
         label = card.findChild(QObject, name)
@@ -405,14 +441,7 @@ assert card.height() == original_height
 window.close()
 print("NETWORK_CARD_OK")
 """
-    result = subprocess.run(
-        [sys.executable, "-c", source, str(qml)],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    result = run_native_program(source, arguments=(str(qml),), timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "NETWORK_CARD_OK" in result.stdout
     assert "Error:" not in result.stderr, result.stderr

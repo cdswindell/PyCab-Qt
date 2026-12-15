@@ -25,6 +25,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from src.pytrain_ui.qt.configure import ConfigurationDialog
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 width, height = map(int, sys.argv[1:])
 compact = height < 600
@@ -38,7 +39,7 @@ with patch("src.pytrain_ui.qt.configure.QApplication.primaryScreen", return_valu
     dialog.full_screen_radio.setChecked(True)  # Pi fullscreen default, independent of the test host.
 assert screen.size.call_count > 0, "Pi fullscreen defaults must use the real QScreen.size contract"
 dialog.show()
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert dialog.size().width() == width
 assert dialog.size().height() == height
 assert dialog.compact_screen == compact
@@ -57,28 +58,28 @@ for first, second in zip(dialog.action_buttons, dialog.action_buttons[1:]):
 for index, names in ((0, ("mode", "address")), (1, ("row_height",)),
                      (2, ("interpreter", "scale", "echo", "environment"))):
     dialog.tabs.setCurrentIndex(index)
-    app.processEvents()
+    wait_for_widget_layout(dialog)
     scroll = dialog.tabs.widget(index)
     assert scroll.horizontalScrollBar().maximum() == 0
     for name in names:
         field = dialog.fields[name]
         scroll.ensureWidgetVisible(field)
-        app.processEvents()
+        wait_for_widget_layout(dialog)
         center = field.mapTo(scroll.viewport(), field.rect().center())
         assert field.isVisible() and scroll.viewport().rect().contains(center), name
 if compact:
     original_height = dialog.tabs.height()
     QTest.mouseClick(dialog.preview_toggle, Qt.MouseButton.LeftButton)
-    app.processEvents()
+    wait_for_widget_layout(dialog)
     assert dialog.output.isVisible() and dialog.preview_toggle.isChecked()
     assert dialog.tabs.height() < original_height
     QTest.mouseClick(dialog.preview_toggle, Qt.MouseButton.LeftButton)
-    app.processEvents()
+    wait_for_widget_layout(dialog)
     assert not dialog.output.isVisible()
     assert dialog.tabs.height() == original_height
     preview_button = next(button for button in dialog.action_buttons if button.text() == "Preview")
     QTest.mouseClick(preview_button, Qt.MouseButton.LeftButton)
-    app.processEvents()
+    wait_for_widget_layout(dialog)
     assert dialog.output.isVisible() and dialog.preview_toggle.isChecked()
     assert "#!/bin/sh" in dialog.output.toPlainText()
     assert dialog.output.height() <= 96

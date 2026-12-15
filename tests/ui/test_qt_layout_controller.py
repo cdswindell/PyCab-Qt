@@ -1,11 +1,11 @@
 """Layout panes reuse authoritative state, command routing, and the shared runtime."""
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import threading
 from types import SimpleNamespace
 import weakref
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -21,6 +21,8 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum
 from pytrain_ui.qt.layout_config import PANELS, panel_choices
 from pytrain_ui.qt.layout_controller import LayoutController
 from pytrain_ui.qt import layout_controller as module
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 
 
 @pytest.fixture
@@ -30,8 +32,29 @@ def application():
 
 @contextmanager
 def owned_layouts(application) -> Iterator[Callable[..., LayoutController]]:
-    references, retired = [], []
+    references, retired, workers = [], [], []
     gui_thread = threading.get_ident()
+    from pytrain_ui.qt import command_sender, background_tasks, snapshot_loader
+
+    def observed_thread(*args, **kwargs):
+        worker = threading.Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    def returned_workers():
+        for worker in workers:
+            if worker.ident is not None:
+                worker.join(1)
+                assert not worker.is_alive(), "The actual owned Layout worker did not return"
+
+    def retire_objects():
+        assert all(not worker.is_alive() for worker in workers), "Do not retire Qt owners while their work survives"
+        for reference in references:
+            retiring_controller = reference()
+            if retiring_controller is not None and isValid(retiring_controller):
+                retiring_controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sorted(retired) == sorted([("layout", gui_thread), ("launch", gui_thread)] * len(references))
 
     def create(bundle, panels, **options) -> LayoutController:
         controller = LayoutController(bundle, panels, **options)
@@ -47,18 +70,30 @@ def owned_layouts(application) -> Iterator[Callable[..., LayoutController]]:
         references.append(weakref.ref(controller))
         return controller
 
-    try:
-        yield create
-    finally:
-        for reference in references:
-            retiring_controller = reference()
-            if retiring_controller is not None and isValid(retiring_controller):
-                try:
-                    retiring_controller.close()
-                finally:
-                    retiring_controller.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert sorted(retired) == sorted([("layout", gui_thread), ("launch", gui_thread)] * len(references))
+    with ExitStack() as observers:
+        for producer in (command_sender, background_tasks, snapshot_loader):
+            observers.enter_context(patch.object(producer, "Thread", observed_thread))
+        try:
+            yield create
+        finally:
+            controllers = [reference() for reference in references]
+
+            def close_controller(controller):
+                if controller is not None and isValid(controller):
+                    controller.close()
+
+            def retire_results():
+                pump = getattr(application, "_pycab_completion_pump", None)
+                if pump is not None and pump.timer.isActive():
+                    assert pump.timer.interval() == 5
+                    pump.timer.timeout.emit()
+
+            cleanup_owned(
+                *(lambda owner=owner: close_controller(owner) for owner in controllers),
+                returned_workers,
+                retire_results,
+                retire_objects,
+            )
 
 
 @pytest.fixture
@@ -601,7 +636,7 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
     address = 8
     scope = CommandScope.TRAIN if kind == "train_power" else CommandScope.ACC
     states[scope, address] = power_state(scope, address, False)
-    entered, release, finished = Event(), Event(), Event()
+    entered, release, finished = Event(), ExplicitReleaseGate(), Event()
     packets = []
 
     def send(request, **kwargs):
@@ -638,6 +673,58 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
         background.close()
         assert not finished.is_set()
     finally:
-        release.set()
-        assert finished.wait(1)
-        background.close()
+
+        def body_finished():
+            assert finished.wait(1)
+
+        def verify_gate():
+            assert not release.expired, "The controlled delivery guard expired before explicit release"
+
+        cleanup_owned(release.set, body_finished, background.close, verify_gate)
+
+
+def test_owned_layout_keeps_native_owner_alive_while_actual_delivery_worker_is_held(layout, application, monkeypatch):
+    _controller, bundle, states = layout
+    states[CommandScope.ACC, 8] = power_state(CommandScope.ACC, 8, False)
+    entered, release = threading.Event(), ExplicitReleaseGate()
+    workers, destroyed = [], []
+    background = None
+
+    def send(_request, **_kwargs):
+        workers.append(threading.current_thread())
+        entered.set()
+        assert release.wait(2)
+
+    monkeypatch.setattr(module.CommandReq, "send", send)
+    try:
+        with pytest.raises(AssertionError, match="actual owned Layout worker did not return"):
+            with ExitStack() as controlled_join:
+                with owned_layouts(application) as create:
+                    background = create(bundle, ("power",))
+                    background.destroyed.connect(lambda: destroyed.append(True))
+                    background.activate(background.rows[0]["key"])
+                    assert entered.wait(1)
+                    assert len(workers) == 1 and workers[0].is_alive()
+                    # Skip only this selected join's waiting, preserving its real live-thread oracle.
+                    controlled_join.enter_context(patch.object(workers[0], "join", Mock()))
+        assert background is not None and isValid(background)
+        assert not destroyed, "Failed worker retirement must prevent QObject deletion"
+        assert workers[0].is_alive(), "The counter-control must retain a real held worker"
+    finally:
+
+        def retire_worker():
+            if workers:
+                threading.Thread.join(workers[0], 1)
+                assert not workers[0].is_alive()
+
+        def retire_owner():
+            if background is not None and isValid(background):
+                assert all(not worker.is_alive() for worker in workers)
+                background.close()
+                background.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+        def verify_gate():
+            assert not release.expired
+
+        cleanup_owned(release.set, retire_worker, retire_owner, verify_gate)

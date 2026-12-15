@@ -7,10 +7,14 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Embedded Qt API and component names retain their framework spelling.
 # noinspection SpellCheckingInspection
-DESTRUCTION_CHILD = r"""
+DESTRUCTION_CHILD = (
+    VIEW_SETUP
+    + r"""
 from pathlib import Path
 import sys
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QUrl, qInstallMessageHandler
@@ -40,14 +44,14 @@ component.setData(
 assert not component.isError(), [error.toString() for error in component.errors()]
 window = component.create()
 assert window is not None, [error.toString() for error in component.errors()]
-QTest.qWait(50)
+observe_scene(window)
 def descendants(item):
     yield item
     for child in item.childItems():
         yield from descendants(child)
 for index in range(30):
     window.setProperty('count', 1)
-    QTest.qWait(5)
+    observe_scene(window)
     button = next((item for item in descendants(window.contentItem())
                    if item.objectName() == 'destroyedButton'), None)
     assert button is not None
@@ -64,10 +68,12 @@ for index in range(30):
         button.setVisible(False)
         app.processEvents()
         assert window.property('cancellations') == index + 1
-    window.setProperty('count', 0)
-    QTest.qWait(5)
+    def remove_current():
+        window.setProperty('count', 0)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    retire_owner(button, remove_current)
     QTest.mouseRelease(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
-    QTest.qWait(1)
+    event_fence()
     assert window.property('cancellations') == index + 1, 'Destroying a pressed key must cancel exactly once'
     assert window.property('activations') == index + 1, 'A late release must not activate a removed key'
 window.close()
@@ -76,6 +82,7 @@ QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 app.processEvents()
 assert not warnings, '\n'.join(warnings)
 """
+)
 
 
 @pytest.mark.qt_gui

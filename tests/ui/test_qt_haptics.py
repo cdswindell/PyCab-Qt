@@ -16,6 +16,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QSettings
 
 from pytrain_ui.qt import deck_haptics, haptic_output, haptic_protocol, haptics
+from tests.ui.worker_return_receipts import owner_waits_forbidden, retire_haptic_output
 
 
 @pytest.fixture
@@ -76,7 +77,13 @@ def test_headless_qt_never_starts_a_hardware_helper(settings):
     factory.assert_not_called()
 
 
-def test_busy_output_cannot_block_presses_or_shutdown_and_drops_queued_feedback(monkeypatch):
+# The selected transport threads are the actual test-created output owners.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize(
+    "measure_latency", [False, pytest.param(True, marks=[pytest.mark.qt_gui, pytest.mark.qt_performance])]
+)
+def test_busy_output_cannot_block_presses_or_shutdown_and_drops_queued_feedback(monkeypatch, measure_latency):
+    monkeypatch.setattr(haptics, "time", SimpleNamespace(monotonic=lambda: 10.0))
     writing = threading.Event()
     release = threading.Event()
     stopped = threading.Event()
@@ -98,16 +105,19 @@ def test_busy_output_cannot_block_presses_or_shutdown_and_drops_queued_feedback(
         output.press()
         assert writing.wait(1)
         start = time.monotonic()
-        for _ in range(1000):
-            output.press()
-        output.close()
-        assert time.monotonic() - start < 0.5, "Feedback and close must return while the device is blocked"
+        with owner_waits_forbidden(events=(release,), workers=(output._thread, output._reader)):
+            for _ in range(1000):
+                output.press()
+            output.close()
+        if measure_latency:
+            assert time.monotonic() - start < 0.5, "Feedback and close must return while the device is blocked"
         process.terminate.assert_called()
         assert not stopped.is_set(), "Only the output thread may wait for helper exit"
     finally:
         release.set()
         assert stopped.wait(1)
         output.close()
+        retire_haptic_output(output)
     assert len(calls) == 1, "Queued pulses must not play during shutdown"
 
 
@@ -124,7 +134,7 @@ def test_missing_helper_is_a_noop_for_subsequent_presses(monkeypatch):
     output = haptics.HapticOutput()
     assert attempted.wait(1)
     output.press()
-    output.close()
+    retire_haptic_output(output)
 
 
 def test_helper_eof_discards_pending_feedback():
@@ -207,6 +217,8 @@ def test_controller_disconnect_and_reconnect_restore_output(controller_devices):
 def test_helper_routes_fresh_presses_to_controller_or_mac_and_ignores_stale_feedback(
     monkeypatch, controller_accepts, age
 ):
+    now = 10.0
+    monkeypatch.setattr(haptic_output, "time", SimpleNamespace(monotonic=lambda: now))
     controller = Mock(press=Mock(return_value=controller_accepts))
     mac = Mock()
     monkeypatch.setattr(haptic_output.sys, "platform", "darwin")
@@ -214,7 +226,7 @@ def test_helper_routes_fresh_presses_to_controller_or_mac_and_ignores_stale_feed
     monkeypatch.setattr(haptic_output, "ControllerHaptics", Mock(return_value=controller))
 
     def read(_stream, pending):
-        pending.put((time.monotonic() - age, haptic_protocol.BUTTON_GAIN, haptic_protocol.BOTH_PADS))
+        pending.put((now - age, haptic_protocol.BUTTON_GAIN, haptic_protocol.BOTH_PADS))
         pending.put(None)
 
     monkeypatch.setattr(haptic_output, "read_presses", read)
@@ -389,6 +401,7 @@ def test_output_receives_capability_reports_on_its_background_reader(monkeypatch
     finally:
         output.close()
         assert finished.wait(1)
+        retire_haptic_output(output)
 
 
 def test_failed_feedback_cleanup_retains_ownership_for_retry(settings):
@@ -465,6 +478,8 @@ def test_successful_rumble_does_not_report_stale_device_discovery_errors(monkeyp
 
 @pytest.mark.parametrize("result", [True, False, OSError("Native controller disconnected")])
 def test_deck_helper_prefers_native_output_falls_back_and_closes_on_eof(monkeypatch, result):
+    now = 10.0
+    monkeypatch.setattr(haptic_output, "time", SimpleNamespace(monotonic=lambda: now))
     native = Mock(press=Mock(side_effect=result) if isinstance(result, Exception) else Mock(return_value=result))
     controller = Mock(press=Mock(return_value=True))
     monkeypatch.setenv("PYTRAIN_PLATFORM", "steamdeck")
@@ -473,7 +488,7 @@ def test_deck_helper_prefers_native_output_falls_back_and_closes_on_eof(monkeypa
     monkeypatch.setattr(haptic_output, "ControllerHaptics", Mock(return_value=controller))
 
     def read(_stream, pending):
-        pending.put((time.monotonic(), haptic_protocol.BUTTON_GAIN, haptic_protocol.BOTH_PADS))
+        pending.put((now, haptic_protocol.BUTTON_GAIN, haptic_protocol.BOTH_PADS))
         pending.put(None)
 
     monkeypatch.setattr(haptic_output, "read_presses", read)
@@ -485,6 +500,7 @@ def test_deck_helper_prefers_native_output_falls_back_and_closes_on_eof(monkeypa
 
 @pytest.mark.parametrize("debug", [False, True])
 def test_output_helper_inherits_parent_debug_mode(monkeypatch, caplog, debug):
+    monkeypatch.setattr(haptics, "time", SimpleNamespace(monotonic=lambda: 10.0))
     written, finished = threading.Event(), threading.Event()
     process = Mock(
         stdin=Mock(write=lambda _payload: written.set()),
@@ -504,3 +520,4 @@ def test_output_helper_inherits_parent_debug_mode(monkeypatch, caplog, debug):
     finally:
         output.close()
         assert finished.wait(1)
+        retire_haptic_output(output)

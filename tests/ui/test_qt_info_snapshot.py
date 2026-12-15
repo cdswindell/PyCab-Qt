@@ -1,23 +1,21 @@
 """Readonly Info capture and engine draft discovery never wait on Qt."""
 
 from concurrent.futures import ThreadPoolExecutor
-import os
-import subprocess
-import sys
 from threading import Event, Thread, get_ident
 from time import monotonic, sleep
 from unittest.mock import Mock
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-
+from pytrain.controls.lcs_device_registry import AMC2
+from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain.db.component_state import ComponentStateDict
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.components import ConsistComponent
-from pytrain.controls.lcs_device_registry import AMC2
-from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain.pdi.base_req import BaseReq
 from pytrain.pdi.pdi_req import PdiReq
 from pytrain.protocol.constants import CommandScope
@@ -85,18 +83,23 @@ class PendingSnapshots:
         return self.receipts.requests[checkpoint]
 
     def returned(self, app, request):
-        wait_for(app, lambda: self.receipts.worker_complete(request))
+        wait_for(app, lambda: self.receipts.worker_returned(request))
         assert request.read_finished.is_set() and request.worker_finished.is_set()
+        assert self.receipts.worker_returned(request)
 
     def deliver(self, request):
         assert self.receipts.worker_complete(request)
+        assert self.receipts.worker_returned(request)
         value, error = self.results.pop(0)
         assert value is request.result and error is None
         self.loader._apply(value, error)
 
     def close(self, app):
         self.loader.close()
-        wait_for(app, lambda: all(request.worker_finished.is_set() for request in self.receipts.requests))
+        wait_for(
+            app,
+            lambda: all(self.receipts.worker_returned(request) for request in self.receipts.requests),
+        )
         assert all(self.receipts.worker_complete(request) for request in self.receipts.requests)
         while self.results:
             value, error = self.results.pop(0)
@@ -142,7 +145,7 @@ def test_background_info_publishes_same_model_as_inline_reader(records, scope, k
 @pytest.mark.parametrize("close_pending", [False, True])
 @pytest.mark.parametrize("close_phase", ["read", "delivery"])
 def test_info_open_draft_discovery_and_close_do_not_wait_for_state_lock(
-    records, monkeypatch, close_pending, close_phase
+    records, monkeypatch, close_pending: bool, close_phase: str
 ):
     app, states = records
     controller = StateInfoController(background_refresh=True)
@@ -452,7 +455,7 @@ def factory(argv):
                 assert not expired.is_set(), "Close must not wait for the barrier watchdog"
                 assert not receipts.worker_complete(selected)
                 release.set()
-                wait_until(lambda:receipts.worker_complete(selected))
+                wait_until(lambda:receipts.worker_returned(selected))
                 QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
                 if loader._closed.is_set():
                     receipts.assert_discarded(selected)
@@ -468,7 +471,7 @@ def factory(argv):
             assert not holder.is_alive()
             assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(item.worker_finished.is_set() for item in receipts.requests))
+                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
             window.close()
             app.quit()
     when_native_ready(app, checks,
@@ -482,14 +485,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_real_info_open_close_and_other_pane_work_while_engine_state_is_locked():
-    result = subprocess.run(
-        [sys.executable, "-c", INFO_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(INFO_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

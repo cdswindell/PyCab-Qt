@@ -1,21 +1,89 @@
 """Deck commands share ordered delivery while throttle intent stays coalesced."""
 
-from threading import Event, get_ident
-from time import monotonic, sleep
+from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReqBase
-
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1HaltCommandEnum
+from pytrain_ui.qt import command_sender as sender_module
 from pytrain_ui.qt.command_sender import CommandDeliveryGroup, QueuedCommandSender
+from tests.ui.sender_queue_receipts import finish_normal_queue, ExplicitReleaseGate
+from tests.ui.worker_return_receipts import cleanup_owned
 
 
-def test_halt_discards_pending_commands_while_bypassing_blocked_delivery():
+def assert_held_gate_did_not_expire(gate):
+    assert not gate.expired, "The controlled worker gate expired before its intended release"
+
+
+@pytest.fixture
+def held_gate():
+    gates = []
+
+    def create():
+        gate = ExplicitReleaseGate()
+        gates.append(gate)
+        return gate
+
+    yield create
+    cleanup_owned(*(lambda gate=gate: assert_held_gate_did_not_expire(gate) for gate in gates))
+
+
+@pytest.fixture(autouse=True)
+def sender_threads(monkeypatch, held_gate):
+    """Retain actual production worker identities; inner send flags are not retirement."""
+    # The dependency keeps authoritative expiry checks after actual worker retirement.
+    assert callable(held_gate)
+    workers = []
+
+    def create(*args, **kwargs):
+        worker = Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(sender_module, "Thread", create)
+    yield workers
+
+    cleanup_owned(*(lambda worker=worker: sender_thread_returned(worker) for worker in workers))
+
+
+def sender_thread_returned(worker, timeout=1):
+    worker.join(timeout)
+    assert not worker.is_alive(), "The actual sender worker did not return after its close"
+
+
+def test_return_receipt_rejects_body_finished_but_cleanup_frame_still_owned(held_gate, monkeypatch, sender_threads):
+    original = QueuedCommandSender._run_cleanup
+    body_returned, release = Event(), Event()
+    release = held_gate()
+
+    def observed(selected_sender):
+        original(selected_sender)
+        body_returned.set()
+        assert release.wait(2)
+
+    monkeypatch.setattr(QueuedCommandSender, "_run_cleanup", observed)
+    sender = QueuedCommandSender()
+    try:
+        sender.close(cleanup=[SimpleNamespace(send=lambda: None)])
+        assert body_returned.wait(1)
+        worker = next(worker for worker in sender_threads if worker.name == "PyCab output cleanup")
+        with pytest.raises(AssertionError, match="actual sender worker"):
+            sender_thread_returned(worker, timeout=0)
+        release.set()
+        sender_thread_returned(worker)
+    finally:
+        release.set()
+        sender.close()
+
+
+def test_halt_discards_pending_commands_while_bypassing_blocked_delivery(
+    held_gate,
+):
     sender = QueuedCommandSender()
     started, unblock, halted, ordinary_done = (Event() for _ in range(4))
+    unblock = held_gate()
     delivered = []
 
     def slow_send():
@@ -42,15 +110,19 @@ def test_halt_discards_pending_commands_while_bypassing_blocked_delivery():
         sender.submit(SimpleNamespace(command="FRESH", send=ordinary_done.set))
         unblock.set()
         assert ordinary_done.wait(1)
+        finish_normal_queue(sender)
         assert delivered == ["RESET", "HALT"], "Halt cancels even queued horn/light commands"
     finally:
         unblock.set()
         sender.close()
 
 
-def test_close_returns_while_transport_is_blocked_and_rejects_new_work():
+def test_close_returns_while_transport_is_blocked_and_rejects_new_work(
+    held_gate,
+):
     sender = QueuedCommandSender()
     started, unblock, late = Event(), Event(), Event()
+    unblock = held_gate()
 
     def slow_send():
         started.set()
@@ -81,9 +153,12 @@ def _ramp_request(address, value, send, state=None):
     return request
 
 
-def test_blocked_ramp_coalesces_latest_intent_and_keeps_other_pane_responsive():
+def test_blocked_ramp_coalesces_latest_intent_and_keeps_other_pane_responsive(
+    held_gate,
+):
     sender = QueuedCommandSender()
     started, unblock, other, final = (Event() for _ in range(4))
+    unblock = held_gate()
     delivered = []
 
     def blocked_start():
@@ -114,9 +189,10 @@ def test_blocked_ramp_coalesces_latest_intent_and_keeps_other_pane_responsive():
 
 
 @pytest.mark.parametrize("cancel", ["target", "close"])
-def test_cancellation_retires_late_startup_and_discards_pending_intent(cancel):
+def test_cancellation_retires_late_startup_and_discards_pending_intent(held_gate, cancel):
     sender = QueuedCommandSender()
     started, unblock, retired = (Event() for _ in range(3))
+    unblock = held_gate()
     stale = Event()
     aborts = []
 
@@ -154,7 +230,10 @@ def test_cancellation_retires_late_startup_and_discards_pending_intent(cancel):
 def test_finishing_local_claim_retains_latest_target_without_blocking_commands():
     sender = QueuedCommandSender()
     sent, bell = Event(), Event()
-    state = SimpleNamespace(ramp_claim="local", ramp=SimpleNamespace(claim="local", is_active=False, abort_reason=None))
+    state = SimpleNamespace(
+        ramp_claim="local",
+        ramp=SimpleNamespace(claim="local", is_active=False, abort_reason=None),
+    )
     obsolete = Event()
     try:
         sender.submit(_ramp_request(1, 19, obsolete.set, state))
@@ -169,9 +248,12 @@ def test_finishing_local_claim_retains_latest_target_without_blocking_commands()
         sender.close()
 
 
-def test_single_pane_ramp_delivery_keeps_every_request_in_order():
+def test_single_pane_ramp_delivery_keeps_every_request_in_order(
+    held_gate,
+):
     sender = QueuedCommandSender(coalesce_throttles=False)
     started, unblock, complete = Event(), Event(), Event()
+    unblock = held_gate()
     delivered = []
 
     def first():
@@ -197,9 +279,10 @@ def test_single_pane_ramp_delivery_keeps_every_request_in_order():
 
 
 @pytest.mark.parametrize("failure", [False, True])
-def test_completion_reports_delivery_result_from_the_worker(failure):
+def test_completion_reports_delivery_result_from_the_worker(held_gate, failure):
     sender = QueuedCommandSender()
     entered, release, completed = Event(), Event(), Event()
+    release = held_gate()
     error = OSError("offline") if failure else None
     results = []
 
@@ -225,9 +308,13 @@ def test_completion_reports_delivery_result_from_the_worker(failure):
         sender.close()
 
 
-def test_cleanup_runs_without_waiting_for_normal_transport_and_retains_failed_ownership():
+def test_cleanup_runs_without_waiting_for_normal_transport_and_retains_failed_ownership(
+    held_gate,
+    sender_threads,
+):
     sender = QueuedCommandSender()
     entered, release, failed, cleaned = (Event() for _ in range(4))
+    release = held_gate()
     attempts = []
 
     def ordinary():
@@ -246,11 +333,10 @@ def test_cleanup_runs_without_waiting_for_normal_transport_and_retains_failed_ow
         assert entered.wait(1)
         sender.close(cleanup=[SimpleNamespace(send=cleanup)])
         assert failed.wait(1) and not release.is_set()
-        # Wait for failure bookkeeping before asking for an explicit retry.
-        deadline = monotonic() + 1
-        # noinspection PyProtectedMember
-        while sender._cleanup_running and monotonic() < deadline:
-            sleep(0.001)
+        # Retire the actual first cleanup call, including its failure bookkeeping.
+        first_cleanup = next(worker for worker in sender_threads if worker.name == "PyCab output cleanup")
+        first_cleanup.join(1)
+        assert not first_cleanup.is_alive()
         sender.close()
         assert cleaned.wait(1), "The failed release request must remain owned for retry"
         assert len(attempts) == 2 and all(thread != get_ident() for thread in attempts)
@@ -261,11 +347,12 @@ def test_cleanup_runs_without_waiting_for_normal_transport_and_retains_failed_ow
 
 
 @pytest.mark.parametrize("coalesce", [False, True])
-def test_halt_cancels_all_senders_and_throttle_generations(coalesce):
+def test_halt_cancels_all_senders_and_throttle_generations(held_gate, coalesce):
     group = CommandDeliveryGroup()
     cab = QueuedCommandSender(coalesce_throttles=coalesce, delivery_group=group)
     accessory = QueuedCommandSender(coalesce_throttles=False, delivery_group=group)
     entered, other_entered, release, halted, completed = (Event() for _ in range(5))
+    release = held_gate()
     stale, completions = [], []
 
     def block(event):
@@ -284,7 +371,8 @@ def test_halt_cancels_all_senders_and_throttle_generations(coalesce):
             sender.submit(SimpleNamespace(send=lambda: stale.append("horn/lights")))
         # A ramp in readiness must also be invalidated, not just the ordinary FIFO.
         state = SimpleNamespace(
-            ramp_claim="local", ramp=SimpleNamespace(claim="local", is_active=False, abort_reason=None)
+            ramp_claim="local",
+            ramp=SimpleNamespace(claim="local", is_active=False, abort_reason=None),
         )
         cab.submit(_ramp_request(2, 50, lambda: stale.append("absolute"), state))
         accessory.submit(SimpleNamespace(command=TMCC1HaltCommandEnum.HALT, send=halted.set))
@@ -302,3 +390,11 @@ def test_halt_cancels_all_senders_and_throttle_generations(coalesce):
         release.set()
         cab.close()
         accessory.close()
+
+
+def test_owner_rejects_caught_gate_expiry_even_after_cleanup_release():
+    gate = ExplicitReleaseGate()
+    assert not gate.wait(0.001)
+    gate.set()
+    with pytest.raises(AssertionError, match="gate expired"):
+        assert_held_gate_did_not_expire(gate)

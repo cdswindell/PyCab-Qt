@@ -102,6 +102,12 @@ from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum as Engine1
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum as Engine2
 from pytrain_ui.qt.app import _run
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject
+from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.native_accessory_timing import observed_signal, timer_at
+from tests.ui.native_pointer_timing import pointer_event
+from tests.ui.native_cab_readiness import current_cab_frame
+from tests.ui.sender_queue_receipts import finish_normal_queue
 mode = sys.argv[1]
 train = store.get_state(CommandScope.TRAIN, 42)
 train.initialize(CommandScope.TRAIN, 42)
@@ -128,16 +134,32 @@ def factory(argv):
             from PySide6.QtQml import QQmlEngine
             window = native_window(app, ("deck" if mode == "deck" else "cab"))
             context = QQmlEngine.contextForObject(window)
+            def popup_layout(workspace, popup):
+                def descendants(item):
+                    yield item
+                    for child in item.childItems():
+                        yield from descendants(child)
+                def items():
+                    return [workspace, *(item for item in descendants(popup.property("contentItem"))
+                        if item.isVisible() and item.width() > 0 and item.height() > 0)]
+                wait_for_native_layout(window, items)
+            def open_keypad(pane, operation):
+                popup = pane.workspace.findChild(QObject, "engineTmccKeypad")
+                assert popup is not None and not popup.property("opened")
+                with observed_signal(popup.opened) as opened:
+                    pane.evaluate(operation)
+                    opened.wait()
+                popup_layout(pane.workspace, popup)
+                return popup
             if mode == "deck":
                 deck = context.contextProperty("deckController")
                 deck._timer.stop()
                 # Exercise each physical pane's first popup before any preview
                 # profile change can refresh its overlay coordinate mapping.
                 for first_pane in (deck.left, deck.right):
-                    first_pane.evaluate('window.activeScope="ENGINE"; window.engineCatalogVisible=true; '
-                                        'engineCatalog.openTmccKeypad()')
-                    QTest.qWait(70)
-                    first_keypad = first_pane.workspace.findChild(QObject, "engineTmccKeypad")
+                    first_keypad = open_keypad(first_pane,
+                        'window.activeScope="ENGINE"; window.engineCatalogVisible=true; '
+                        'engineCatalog.openTmccKeypad()')
                     workspace_top = first_pane.workspace.mapToScene(QPointF(0, 0))
                     workspace_bottom = first_pane.workspace.mapToScene(
                         QPointF(first_pane.workspace.width(), first_pane.workspace.height()))
@@ -155,11 +177,12 @@ def factory(argv):
                     assert first_close.width() == first_set.width() >= 145
                     assert_footer_inside(first_keypad)
                     first_keypad.setProperty("errorText", "No engine found. Choose an engine or train from the roster.")
-                    QTest.qWait(40)
+                    popup_layout(first_pane.workspace, first_keypad)
                     assert_footer_inside(first_keypad)
                     first_keypad.setProperty("errorText", "")
-                    first_pane.evaluate('engineCatalog.controllerClosePopup()')
-                    QTest.qWait(40)
+                    with observed_signal(first_keypad.closed) as closed:
+                        first_pane.evaluate('engineCatalog.controllerClosePopup()')
+                        closed.wait()
                 pane = deck.right
             else:
                 from pytrain_ui.qt.deck import QtDeckPane
@@ -184,12 +207,13 @@ def factory(argv):
                             target.comp_data.control_type = 2 if legacy else 1
                             for startup in (True, False):
                                 assert pane.cab.selectAddress(previous_scope, previous_id)
-                                pane.evaluate('window.activeScope="' + scope + '"; '
-                                              'window.engineCatalogVisible=true; engineCatalog.openTmccKeypad()')
-                                QTest.qWait(70)
-                                keypad = pane.workspace.findChild(QObject, "engineTmccKeypad")
+                                wait_until(lambda: current_cab_frame(
+                                    pane, pane.workspace, previous_scope, previous_id) is not None,
+                                    "The previous Cab target must reach its current QML owner")
+                                keypad = open_keypad(pane, 'window.activeScope="' + scope + '"; '
+                                    'window.engineCatalogVisible=true; engineCatalog.openTmccKeypad()')
                                 keypad.setProperty("entryText", str(address))
-                                QTest.qWait(20)
+                                popup_layout(pane.workspace, keypad)
                                 assert keypad.property("showPowerActions")
                                 assert keypad.property("height") <= window.height() - 20, (
                                     profile, keypad.property("availableBounds"), keypad.property("height"),
@@ -217,14 +241,7 @@ def factory(argv):
                                     assert popup_top.x() >= panel_top.x(), (popup_top, panel_top)
                                     assert popup_top.y() >= panel_top.y(), (popup_top, panel_top)
                                     assert popup_top.x() + keypad.property("width") <= panel_bottom.x()
-                                    wait_until(
-                                        lambda: keypad.property("parent").mapToScene(
-                                            QPointF(keypad.property("x"), keypad.property("y"))
-                                        ).y() + keypad.property("height") <= panel.mapToScene(
-                                            QPointF(panel.width(), panel.height())
-                                        ).y(),
-                                        "Keypad layout did not settle inside its pane",
-                                    )
+                                    popup_layout(pane.workspace, keypad)
                                     popup_top = keypad.property("parent").mapToScene(
                                         QPointF(keypad.property("x"), keypad.property("y")))
                                     panel_bottom = panel.mapToScene(QPointF(panel.width(), panel.height()))
@@ -240,22 +257,32 @@ def factory(argv):
                                 held = (int(legacy) + int(scope == "TRAIN") + int(not startup)) % 2 == 0
                                 use_touch = (profile == "deck") or legacy
                                 sent.clear()
-                                if use_touch:
-                                    QTest.touchEvent(window, touch).press(0, position, window).commit()
-                                else:
-                                    QTest.mousePress(window, Qt.LeftButton, pos=position)
-                                QTest.qWait(1100 if held else 70)
-                                assert (pane.cab.scope, pane.cab.tmccId) == (previous_scope, previous_id)
-                                assert keypad.property("visible"), "Held navigation must wait for release"
-                                if held:
-                                    wait_until(lambda: len(sent) == 1)
-                                else:
-                                    assert sent == []
-                                if use_touch:
-                                    QTest.touchEvent(window, touch).release(0, position, window).commit()
-                                else:
-                                    QTest.mouseRelease(window, Qt.LeftButton, pos=position)
-                                wait_until(lambda: len(sent) == 1 and not keypad.property("visible"))
+                                timer = timer_at(key, 1000)
+                                assert not timer.property("running")
+                                sender = pane.cab.request_sender.__self__
+                                with observed_signal(key.held) as held_signal, observed_signal(keypad.closed) as closed:
+                                    pointer_event(window, QPointF(position), "press",
+                                          device=touch if use_touch else None)
+                                    assert key.property("pressed") and timer.property("running")
+                                    if held:
+                                        held_signal.wait()
+                                        assert held_signal.events == ((),)
+                                        finish_normal_queue(sender, timeout=3)
+                                    else:
+                                        QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
+                                        assert not held_signal.events
+                                    assert (pane.cab.scope, pane.cab.tmccId) == (previous_scope, previous_id)
+                                    assert keypad.property("visible"), "Held navigation must wait for release"
+                                    if held:
+                                        assert len(sent) == 1
+                                    else:
+                                        assert sent == []
+                                    pointer_event(window, QPointF(position), "release",
+                                          device=touch if use_touch else None)
+                                    closed.wait()
+                                assert not key.property("pressed") and not timer.property("running")
+                                finish_normal_queue(sender, timeout=3)
+                                assert len(sent) == 1 and not keypad.property("visible")
                                 expected = ("START_UP_" if startup else "SHUTDOWN_") + (
                                     "DELAYED" if held and legacy else "IMMEDIATE"
                                 )
@@ -268,7 +295,12 @@ def factory(argv):
                                 assert not pane.evaluate("window.engineCatalogVisible")
                                 view = pane.workspace.findChild(QObject, "operatingCabView")
                                 assert not view.property("effectsVisible") and not view.property("stateInfoVisible")
-                                QTest.qWait(40)
+                                # The selected hold producer is retired. Exercise its real guarded stale
+                                # callback, then retire the normal FIFO instead of sampling a quiet interval.
+                                assert not timer.property("running") and not key.property("pressed")
+                                assert QMetaObject.invokeMethod(timer, "triggered", Qt.DirectConnection)
+                                QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
+                                finish_normal_queue(sender, timeout=3)
                                 assert len(sent) == 1, "Release must not send a second power command"
             assert window.grabWindow().save(str(Path(sys.argv[2]) / ("keypad-power-" + mode + ".png")))
         except BaseException:

@@ -1,6 +1,7 @@
 """Selected Route delivery, current snapshot publication and measured owner receipts."""
 
 import ast
+from concurrent.futures import Future
 from queue import Queue
 from threading import Condition, Event
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2RouteCommandEnum
 from pytrain_ui.qt.ops_controller import OpsController
 from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.worker_return_receipts import cleanup_owned
 from tests.ui.test_qt_route_feedback import (
     ROUTE_FEEDBACK_CHILD,
     admit_route_row,
@@ -44,7 +47,7 @@ def test_route_publication_requires_selected_whole_read_and_current_gui_apply(ro
         selected = reads.requests[-1]
         assert not route_publication_current(controller, reads, checkpoint)
         if stage != "held":
-            work.pop()()
+            reads.run_inline(work.pop())
             assert reads.worker_complete(selected) and not reads.delivered(selected)
         if stage == "closed":
             controller.close()
@@ -65,7 +68,7 @@ def test_route_publication_requires_selected_whole_read_and_current_gui_apply(ro
     finally:
         # Retire only this accepted controlled work, even in the deliberately held case.
         for accepted in work:
-            accepted()
+            reads.run_inline(accepted)
         work.clear()
         retire_route_reads(controller, reads, lambda predicate, message: predicate() or pytest.fail(message))
         assert loader._read is original_read and loader._submit is original_submit
@@ -295,23 +298,29 @@ def test_route_read_retirement_restores_hooks_and_keeps_primary_failure(monkeypa
     worker_finished.set()
     if fault != "read-error":
         read_finished.set()
+    returned = Future()
+    returned.set_result(None)
     request = SimpleNamespace(
         worker_finished=worker_finished,
         read_finished=read_finished,
+        submission=returned,
+        result=object(),
         error="ValueError" if fault == "read-error" else None,
     )
-    reads = SimpleNamespace(
-        requests=[request], publications=[object()], published=object(), _read=original_read, _submit=original_submit
-    )
+    closed_owner = Event()
+    reads = SnapshotReadReceipts(original_read, original_submit, closed_owner)
+    reads.requests.append(request)
+    reads.publications.append((object(), False))
     order = []
 
     def closed():
         order.append("close")
+        closed_owner.set()
         if fault == "close-cancel":
             raise primary
 
     def disconnected(callback):
-        assert callback is reads.published
+        assert callback.__self__ is reads and callback.__func__ is SnapshotReadReceipts.published
         order.append("disconnect")
         if fault == "close-cancel":
             raise RuntimeError("secondary disconnect failure")
@@ -337,7 +346,7 @@ def test_route_read_retirement_restores_hooks_and_keeps_primary_failure(monkeypa
     assert not reads.requests and not reads.publications and reads._read is None and reads._submit is None
     if fault == "close-cancel":
         assert failed.value is primary
-        assert primary.__notes__ == ["Route observation cleanup also failed: RuntimeError"]
+        assert primary.__notes__ == ["Secondary worker cleanup error: RuntimeError('secondary disconnect failure')"]
     else:
         assert isinstance(failed.value, AssertionError) and "ValueError" in str(failed.value)
 
@@ -361,6 +370,7 @@ def test_actual_pulse_cleanup_preserves_primary_and_retires_observer(fault: str,
         disconnect.side_effect = RuntimeError("secondary disconnect error")
     namespace = {
         "sys": sys,
+        "cleanup_owned": cleanup_owned,
         "observing": observing,
         "record_opacity": callback,
         "glow": SimpleNamespace(opacityChanged=SimpleNamespace(disconnect=disconnect)),
@@ -376,7 +386,8 @@ def test_actual_pulse_cleanup_preserves_primary_and_retires_observer(fault: str,
     assert caught.value is primary and observing == [False]
     disconnect.assert_called_once_with(callback)
     assert primary.__notes__ == [
-        "Route pulse disconnect also failed: " + ("RuntimeError" if fault == "raise" else "AssertionError")
+        "Secondary worker cleanup error: "
+        + ("RuntimeError('secondary disconnect error')" if fault == "raise" else "AssertionError()")
     ]
 
 

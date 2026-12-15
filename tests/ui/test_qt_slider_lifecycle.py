@@ -6,11 +6,14 @@ import os
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
+from tests.ui.native_input_timing import INPUT_SETUP
 
 
 # The isolated native scenario retains exact Qt and existing QML API names.
 # noinspection SpellCheckingInspection
-SLIDER_LIFECYCLE_CHILD = r'''
+SLIDER_LIFECYCLE_CHILD = (
+    INPUT_SETUP
+    + r'''
 import json
 import os
 from pathlib import Path
@@ -133,7 +136,7 @@ assert isinstance(window, QQuickWindow)
 window.setWidth(width)
 window.setHeight(height)
 window.setProperty("deckProfile", profile == "deck")
-QTest.qWait(80)
+observe_scene(window)
 device = QTest.createTouchDevice()
 artifacts = Path(os.environ["SLIDER_ARTIFACTS"]) if os.environ.get("SLIDER_ARTIFACTS") else None
 if artifacts:
@@ -157,7 +160,7 @@ def named(name, parent=None):
 
 def activate(mode):
     window.setProperty("mode", mode)
-    QTest.qWait(40)
+    observe_scene(window)
     backend.deliveries.clear()
     value("window.commits=[];window.moves=[];window.starts=0;window.finishes=0")
 
@@ -174,7 +177,7 @@ def pointer(action, point, touch):
     else:
         getattr(QTest, "mouse" + action.title())(window, Qt.LeftButton, pos=point)
     app.processEvents()
-    QTest.qWait(20)
+    observe_scene(window)
 
 def snapshot(label, control, thumb):
     geometry[label] = {
@@ -220,9 +223,10 @@ for touch in (False, True):
     assert value("absolute.displayValue()") == pending
     absolute.setProperty("value", pending)
     assert not absolute.property("awaitingConfirmation")
-value("absolute.commit(150)")
-absolute.setProperty("value", 20)
-QTest.qWait(950)
+with observed_signal(timer_at(absolute, 900).triggered) as actual_confirmation_timeout:
+    value("absolute.commit(150)")
+    absolute.setProperty("value", 20)
+    actual_confirmation_timeout.wait()
 assert not absolute.property("awaitingConfirmation")
 assert absolute.property("pendingValue") == 20
 assert value("absolute.displayValue()") == 20
@@ -304,12 +308,13 @@ accessory = named("accessory")
 slider = named("tmccAccessoryThrottleSlider", accessory)
 thumb, point = thumb_point(slider, "throttleThumb")
 snapshot("accessory-idle", accessory, thumb)
-value("accessory.controllerMove(3)")
-assert backend.deliveries == [("acc:12", 12, "RELATIVE_SPEED", 3)]
-for _ in range(8):
+with observed_signal(repeat_timer(accessory).triggered) as actual_repeat:
     value("accessory.controllerMove(3)")
-assert len(backend.deliveries) == 1
-QTest.qWait(230)
+    assert backend.deliveries == [("acc:12", 12, "RELATIVE_SPEED", 3)]
+    for _ in range(8):
+        value("accessory.controllerMove(3)")
+    assert len(backend.deliveries) == 1
+    actual_repeat.wait()
 assert len(backend.deliveries) == 2
 value("accessory.controllerMove(-2)")
 assert backend.deliveries[-1] == ("acc:12", 12, "RELATIVE_SPEED", -2)
@@ -322,28 +327,30 @@ for touch, delta in ((False, 1), (True, -1)):
     point = key.mapToScene(key.boundingRect().center()).toPoint()
     center = thumb.y()
     for taps in (0, 1, 2):
-        # A canceled gesture clears the previous streak before this independent sequence.
         key.cancelInteraction()
-        for _ in range(taps):
-            pointer("press", point, touch)
-            pointer("release", point, touch)
-        backend.deliveries.clear()
-        pointer("press", point, touch)
-        QTest.qWait(220)
-        shifted = point + QPoint(18, 0)
-        pointer("move", shifted, touch)
-        QTest.qWait(1400)
-        expected = delta * (taps + 1)
-        assert accessory.property("step") == expected, (
-            touch, delta, taps, accessory.property("step"), key.property("pressed"), backend.deliveries)
-        assert abs(thumb.y() - center) > 5, "Step keys must move the visible slider away from center"
-        assert len(backend.deliveries) >= 7 and backend.deliveries[-1][-1] == expected
-        assert all(delivery[-1] != 0 for delivery in backend.deliveries), "A held key must not send neutral"
-        count = len(backend.deliveries)
-        pointer("release", shifted, touch)
-        assert accessory.property("step") == 0 and abs(thumb.y() - center) < 1
-        QTest.qWait(230)
-        assert len(backend.deliveries) == count, "Release must stop repeats without adding a packet"
+        steps = key.property("relativeInput")
+        with controlled_clock(steps):
+            for _ in range(taps):
+                tap_pair(window, key, point, device=device if touch else None)
+            backend.deliveries.clear()
+            with observed_signal(step_timer(key).triggered) as chosen_rate, \
+                    observed_signal(repeat_timer(accessory).triggered) as actual_repeats:
+                pointer("press", point, touch)
+                chosen_rate.wait()
+                shifted = point + QPoint(18, 0)
+                pointer("move", shifted, touch)
+                wait_count(actual_repeats, 6)
+                expected = delta * (taps + 1)
+                assert accessory.property("step") == expected, (
+                    touch, delta, taps, accessory.property("step"), key.property("pressed"), backend.deliveries)
+                assert abs(thumb.y() - center) > 5, "Step keys must move the visible slider away from center"
+                assert len(backend.deliveries) >= 7 and backend.deliveries[-1][-1] == expected
+                assert all(delivery[-1] != 0 for delivery in backend.deliveries), "A held key must not send neutral"
+                count = len(backend.deliveries)
+                pointer("release", shifted, touch)
+                assert accessory.property("step") == 0 and abs(thumb.y() - center) < 1
+                deliver_retired_callbacks(accessory)
+                assert len(backend.deliveries) == count, "Release must stop repeats without adding a packet"
 
 for touch in (False, True):
     value("accessory.accessory=({key:'acc:12',tmccId:12})")
@@ -369,7 +376,7 @@ for touch in (False, True):
 activate("operating")
 for orientation in ("horizontal", "vertical"):
     value("window.configureAnalog('configured:first','" + orientation + "')")
-    QTest.qWait(40)
+    observe_scene(window)
     slider = named("accessoryAnalogSlider-boom")
     assert slider.property("from") == -5 and slider.property("to") == 5
     assert slider.property("orientation") == (Qt.Horizontal if orientation == "horizontal" else Qt.Vertical)
@@ -377,12 +384,13 @@ for orientation in ("horizontal", "vertical"):
     snapshot("analog-" + orientation + "-idle", slider, thumb)
     value("operating.controllerMoveAnalog(0)")
     backend.deliveries.clear()
-    value("operating.controllerMoveAnalog(3)")
-    assert backend.deliveries == [("configured:first", "boom", 3)]
-    for _ in range(8):
+    with observed_signal(repeat_timer(slider).triggered) as actual_repeat:
         value("operating.controllerMoveAnalog(3)")
-    assert len(backend.deliveries) == 1
-    QTest.qWait(130)
+        assert backend.deliveries == [("configured:first", "boom", 3)]
+        for _ in range(8):
+            value("operating.controllerMoveAnalog(3)")
+        assert len(backend.deliveries) == 1
+        actual_repeat.wait()
     assert len(backend.deliveries) == 2
     value("operating.controllerMoveAnalog(-2)")
     assert backend.deliveries[-1] == ("configured:first", "boom", -2)
@@ -402,24 +410,29 @@ for orientation in ("horizontal", "vertical"):
         backend.stopped.emit()
         arrow = named("accessoryAnalogStep1-configured:first/boom")
         position = arrow.mapToScene(arrow.boundingRect().center()).toPoint()
-        before = len(backend.deliveries)
-        pointer("press", position, False)
-        assert len(backend.deliveries) == before + 1, "A fresh arrow press must rearm after stop"
-        assert backend.deliveries[-1] == ("configured:first", "boom", 1)
-        pointer("release", position, False)
-        assert slider.property("value") == 0
-        before = len(backend.deliveries)
-        pointer("press", position, False)
-        QTest.qWait(250)
-        pointer("move", position + QPoint(15, 0), False)
-        QTest.qWait(1100)
-        assert slider.property("value") == 2, "A tap followed by a hold must repeat the second fluid-loader rate"
-        assert backend.deliveries[-1][-1] == 2
-        count = len(backend.deliveries)
-        pointer("release", position + QPoint(15, 0), False)
-        assert len(backend.deliveries) == count, "Fluid-loader release must not send a neutral command"
-        assert len(backend.deliveries) >= before + 10, "Held arrows must continue repeating until released"
-        assert slider.property("value") == 0
+        steps = arrow.property("relativeInput")
+        with controlled_clock(steps):
+            before = len(backend.deliveries)
+            raw_pointer(window, "press", position)
+            assert len(backend.deliveries) == before + 1, "A fresh arrow press must rearm after stop"
+            assert backend.deliveries[-1] == ("configured:first", "boom", 1)
+            raw_pointer(window, "release", position)
+            assert slider.property("value") == 0
+            before = len(backend.deliveries)
+            with observed_signal(step_timer(arrow).triggered) as selected_rate, \
+                    observed_signal(repeat_timer(slider).triggered) as actual_repeats:
+                pointer("press", position, False)
+                selected_rate.wait()
+                pointer("move", position + QPoint(15, 0), False)
+                wait_count(actual_repeats, 10)
+                assert slider.property("value") == 2, (
+                    "A tap followed by a hold must repeat the second fluid-loader rate")
+                assert backend.deliveries[-1][-1] == 2
+                count = len(backend.deliveries)
+                pointer("release", position + QPoint(15, 0), False)
+                assert len(backend.deliveries) == count, "Fluid-loader release must not send a neutral command"
+                assert len(backend.deliveries) >= before + 10, "Held arrows must continue repeating until released"
+                assert slider.property("value") == 0
     for touch in (False, True):
         backend.deliveries.clear()
         point = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
@@ -460,8 +473,11 @@ if artifacts:
 window.close()
 print("SLIDER_LIFECYCLE_OK", profile)
 '''
+)
 
 
+# The production PyCab profile key intentionally retains its API spelling.
+# noinspection SpellCheckingInspection
 @pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test slider gestures"
 )

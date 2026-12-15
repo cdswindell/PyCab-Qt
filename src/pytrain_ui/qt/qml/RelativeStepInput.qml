@@ -12,6 +12,8 @@ QtObject {
     property double tapDeadline: 0
     property int holdInterval: 150
     property int tapInterval: 750
+    // Keep gesture policy testable without depending on the host scheduler.
+    property var timeSource: Date.now
     readonly property bool active: owner !== null
     signal started()
     signal moved(int value)
@@ -19,7 +21,7 @@ QtObject {
 
     function press(button, delta, held) {
         if (active || !control.enabled || !control.visible) return
-        if (delta !== previousDirection || Date.now() > tapDeadline) tapCount = 0
+        if (delta !== previousDirection || timeSource() > tapDeadline) tapCount = 0
         previousDirection = delta
         direction = delta
         owner = button
@@ -32,7 +34,7 @@ QtObject {
         if (owner !== button) return
         if (holdTimer.running) {
             tapCount = Math.min(4, tapCount + 1)
-            tapDeadline = Date.now() + tapInterval
+            tapDeadline = timeSource() + tapInterval
         }
         holdTimer.stop()
         owner = null

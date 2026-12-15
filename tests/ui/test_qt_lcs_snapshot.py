@@ -19,6 +19,9 @@ from pytrain_ui.qt import lcs_snapshot as module
 from pytrain_ui.qt.lcs_controller import LcsConfigController
 from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.test_qt_record_transactions import records as records
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 
 
 @pytest.fixture
@@ -39,11 +42,65 @@ def configurator(records, monkeypatch):
     app.processEvents()
 
 
+# Observe the actual original address-loader submission and application seams.
+# noinspection PyProtectedMember
+@pytest.fixture
+def address_reads(configurator):
+    app, _states, controller, _sender, _packets = configurator
+    loader = controller._address_loader
+    assert loader is not None and not loader._pending
+    original_read, original_submit = loader._read, loader._submit
+    reads = SnapshotReadReceipts(original_read, original_submit, loader._closed)
+    loader._read, loader._submit = reads.read, reads.submit
+    loader.ready.connect(reads.published)
+    try:
+        yield reads, loader
+    finally:
+
+        def returned():
+            wait_for(app, lambda: all(reads.worker_returned(request) for request in reads.requests))
+
+        def restore():
+            loader._read, loader._submit = original_read, original_submit
+
+        def disconnect():
+            assert loader.ready.disconnect(reads.published) is not False
+
+        cleanup_owned(returned, restore, disconnect)
+
+
+# Verify the actual post-action capture, publication and current owner assignment.
+# noinspection PyProtectedMember
+def address_publication(app, controller, observer, action):
+    reads, loader = observer
+    checkpoint = len(reads.requests)
+    action()
+
+    # Observe the actual selected loader and its current controller assignment.
+    # noinspection PyProtectedMember
+    def current():
+        if loader._pending or loader._dirty or loader._timer.isActive():
+            return False
+        return any(
+            reads.worker_returned(request)
+            and reads.worker_complete(request)
+            and reads.delivered(request)
+            and controller._address_snapshot is request.result
+            for request in reads.requests[checkpoint:]
+        )
+
+    wait_for(app, current)
+    assert current(), "The originating address capture must be applied to its current controller"
+
+
 @pytest.mark.parametrize("close_pending", [False, True])
-def test_lcs_queries_edits_configure_and_close_do_not_wait_on_live_component(configurator, monkeypatch, close_pending):
+def test_lcs_queries_edits_configure_and_close_do_not_wait_on_live_component(
+    configurator, monkeypatch, close_pending, address_reads
+):
     app, states, controller, sender, _packets = configurator
     state = states[CommandScope.ACC][8]
-    held, release, entered, finished = Event(), Event(), Event(), Event()
+    held, entered, finished = Event(), Event(), Event()
+    release = ExplicitReleaseGate()
     capture = module.detached_state
     threads = []
     owner = get_ident()
@@ -94,19 +151,28 @@ def test_lcs_queries_edits_configure_and_close_do_not_wait_on_live_component(con
         assert not finished.is_set()
         release.set()
         wait_for(app, finished.is_set)
+        reads, loader = address_reads
+        selected = reads.requests[-1]
+        wait_for(app, lambda: reads.worker_returned(selected))
         app.processEvents()
         if close_pending:
+            reads.assert_discarded(selected)
             changed.assert_not_called()
         else:
             assert next(option for option in controller.property("options") if option["key"] == "restore")["checked"]
         assert threads and all(thread != owner for thread in threads)
         assert len(threads) <= 2
     finally:
-        release.set()
-        holder.join(1)
+
+        def holder_returned():
+            holder.join(1)
+            assert not holder.is_alive()
+            assert not release.expired, "The fixture's held-state watchdog must not count as an intended release"
+
+        cleanup_owned(release.set, holder_returned)
 
 
-def test_reported_refresh_does_not_replace_a_touched_option(configurator):
+def test_reported_refresh_does_not_replace_a_touched_option(configurator, address_reads):
     app, _states, controller, _sender, packets = configurator
     controller.setOptionChecked("restore", True)
     packet = Bpc2Req(8, PdiCommand.BPC2_RX, Bpc2Action.CONFIG, mode=2, restore=False)
@@ -115,13 +181,13 @@ def test_reported_refresh_does_not_replace_a_touched_option(configurator):
     # Observe the reader boundary even when identical reported data emits no change.
     # noinspection PyProtectedMember
     controller._address_loader.ready.connect(lambda _snapshot: completed.set())
-    controller.refreshModules()
-    wait_for(app, completed.is_set)
+    address_publication(app, controller, address_reads, controller.refreshModules)
+    assert completed.is_set()
     assert controller.property("modeKey") == "acc_8"
     assert next(option for option in controller.property("options") if option["key"] == "restore")["checked"]
 
 
-def test_cached_config_packet_is_detached_from_later_live_packet_mutation(configurator):
+def test_cached_config_packet_is_detached_from_later_live_packet_mutation(configurator, address_reads):
     app, _states, controller, _sender, packets = configurator
     completed = Event()
     # Observe both initial seeding and the later metadata capture explicitly.
@@ -129,16 +195,16 @@ def test_cached_config_packet_is_detached_from_later_live_packet_mutation(config
     loader = controller._address_loader
     assert loader is not None
     loader.ready.connect(lambda _snapshot: completed.set())
-    controller.refreshModules()
-    wait_for(app, completed.is_set)
+    address_publication(app, controller, address_reads, controller.refreshModules)
+    assert completed.is_set()
     completed.clear()
     before = controller.property("currentConfiguration")
     # Mutate the live packet; the shown capture owns its previous mode value.
     vars(packets[0])["_mode"] = 3
     vars(packets[0])["_restore"] = True
     assert controller.property("currentConfiguration") == before
-    controller.refreshModules()
-    wait_for(app, completed.is_set)
+    address_publication(app, controller, address_reads, controller.refreshModules)
+    assert completed.is_set()
     assert controller.property("currentConfiguration") != before
     # Fresh reported metadata does not silently change the displayed draft mode.
     assert controller.property("modeKey") == "acc_8"
@@ -146,7 +212,8 @@ def test_cached_config_packet_is_detached_from_later_live_packet_mutation(config
 
 def test_close_does_not_wait_for_readback_subscription_cleanup(configurator, monkeypatch):
     app, _states, controller, sender, _packets = configurator
-    entered, release, finished = Event(), Event(), Event()
+    entered, finished = Event(), Event()
+    release = ExplicitReleaseGate()
     owner = get_ident()
     threads = []
 
@@ -158,6 +225,19 @@ def test_close_does_not_wait_for_readback_subscription_cleanup(configurator, mon
         finally:
             finished.set()
 
+    from pytrain_ui.qt import retirement as retirement_module
+    from pytrain_ui.qt import lcs_controller as lcs_module
+
+    workers = []
+    original_thread = retirement_module.Thread
+
+    def observed_thread(*args, **kwargs):
+        worker = original_thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(retirement_module, "Thread", observed_thread)
+    monkeypatch.setattr(lcs_module, "retirements", retirement_module.RetirementWorkers())
     dispatcher = Mock()
     dispatcher.unsubscribe.side_effect = unsubscribe
     monkeypatch.setattr(PdiDispatcher, "is_built", lambda: True)
@@ -170,8 +250,16 @@ def test_close_does_not_wait_for_readback_subscription_cleanup(configurator, mon
         assert not finished.is_set()
         assert threads and all(thread != owner for thread in threads)
     finally:
-        release.set()
-        wait_for(app, finished.is_set)
+
+        def returned():
+            wait_for(app, finished.is_set)
+            assert workers
+            for worker in workers:
+                worker.join(1)
+                assert not worker.is_alive(), "The original subscription retirement must fully return"
+            assert not release.expired, "The subscription watchdog is not an intended fixture release"
+
+        cleanup_owned(release.set, returned)
 
 
 def test_close_continues_remaining_resources_after_ordinary_cleanup_failure(configurator, monkeypatch):
@@ -194,9 +282,10 @@ def test_close_continues_remaining_resources_after_ordinary_cleanup_failure(conf
 
 
 @pytest.mark.parametrize("address, port", [(8, 1), (10, 3)])
-def test_lcs_roster_port_resolves_primary_module_from_snapshot(configurator, monkeypatch, address, port):
+def test_lcs_roster_port_resolves_primary_module_from_snapshot(configurator, monkeypatch, address, port, address_reads):
     app, _states, controller, sender, _packets = configurator
-    wait_for(app, lambda: bool(controller.modules))
+    address_publication(app, controller, address_reads, lambda: None)
+    assert controller.modules
     owner = get_ident()
     original = ComponentStateStore.get
 
@@ -215,23 +304,55 @@ def test_lcs_roster_port_resolves_primary_module_from_snapshot(configurator, mon
 
 
 @pytest.mark.parametrize("edit_before_discovery", [False, True])
-def test_late_initial_configuration_populates_only_untouched_options(configurator, edit_before_discovery):
+def test_late_initial_configuration_populates_only_untouched_options(
+    configurator, edit_before_discovery, address_reads
+):
     app, _states, controller, _sender, packets = configurator
     packets.clear()
-    controller.selectConfiguredModule("bpc2", 60, "ACC")
-    wait_for(app, lambda: not controller.modules)
+    address_publication(app, controller, address_reads, lambda: controller.selectConfiguredModule("bpc2", 60, "ACC"))
+    assert not controller.modules
     loaded = Mock()
     controller.initialConfigurationLoaded.connect(loaded)
     if edit_before_discovery:
         controller.setOptionChecked("restore", False)
     packet = Bpc2Req(60, PdiCommand.BPC2_RX, Bpc2Action.CONFIG, mode=2, restore=True)
     packets.append(Bpc2Req(packet.as_bytes))
-    controller.refreshModules()
-    wait_for(app, lambda: "Restore last relay settings on power-up: On" in controller.currentConfiguration)
+    address_publication(app, controller, address_reads, controller.refreshModules)
+    assert "Restore last relay settings on power-up: On" in controller.currentConfiguration
     assert controller.modeKey == "acc_8"
     restore = next(option for option in controller.options if option["key"] == "restore")
     assert restore["checked"] is not edit_before_discovery
     assert loaded.call_count == (0 if edit_before_discovery else 1)
-    controller.refreshModules()
-    app.processEvents()
+    address_publication(app, controller, address_reads, controller.refreshModules)
     assert loaded.call_count == (0 if edit_before_discovery else 1), "Initial values must be accepted only once"
+
+
+@pytest.mark.parametrize("fault", ["old", "held", "unpublished", "wrong_owner", "dirty", "pending", "timer", None])
+def test_address_capture_admission_rejects_unfinished_or_unapplied_source(monkeypatch, fault):
+    result = object()
+    record = SimpleNamespace(result=result)
+    requests = [record] if fault == "old" else []
+    reads = SimpleNamespace(
+        requests=requests,
+        worker_returned=lambda _request: fault != "held",
+        worker_complete=lambda _request: True,
+        delivered=lambda _request: fault != "unpublished",
+    )
+    loader = SimpleNamespace(
+        _dirty=fault == "dirty", _pending=fault == "pending", _timer=SimpleNamespace(isActive=lambda: fault == "timer")
+    )
+    controller = SimpleNamespace(_address_snapshot=object() if fault == "wrong_owner" else result)
+
+    def action():
+        if fault != "old":
+            requests.append(record)
+
+    def require(_app, predicate):
+        assert predicate(), "An unfinished or unapplied capture must not admit the original oracle"
+
+    monkeypatch.setitem(address_publication.__globals__, "wait_for", require)
+    if fault is None:
+        address_publication(None, controller, (reads, loader), action)
+    else:
+        with pytest.raises(AssertionError):
+            address_publication(None, controller, (reads, loader), action)

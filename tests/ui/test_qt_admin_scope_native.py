@@ -6,16 +6,20 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Embedded Qt property and object names retain their public API spelling.
 # noinspection SpellCheckingInspection
-SCOPE_CHILD = r"""
+SCOPE_CHILD = (
+    VIEW_SETUP
+    + r"""
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Slot, QThread
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
@@ -33,6 +37,17 @@ configure_qml_memory()
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
 store = ComponentStateStore.build()
+status_publications = []
+OriginalAdmin = module.AdminController
+
+class ObservedAdmin(OriginalAdmin):
+    @Slot(object)
+    def _apply_status(self, reading):
+        assert QThread.currentThread() == self.thread()
+        super()._apply_status(reading)
+        assert not self._closed and self._reading == reading
+        status_publications.append((id(self), tuple(reading)))
+
 server = sys.argv[1] == "server"
 presentation = sys.argv[2]
 runtime = SimpleNamespace(is_server=server, server_version=(2, 17, 5), echo=False, debug=False,
@@ -43,7 +58,7 @@ with patch.object(module.PyTrain, "current", return_value=runtime), \
      patch.object(module, "get_display_version", return_value="2.17.8+"), \
      patch.object(module, "installed_flatpak_tag", return_value="v9.8.7" if presentation == "deck" else None):
     with patch.object(module, "check_gui_update", return_value="This device: PyCab is current"):
-        admin = module.AdminController()
+        admin = ObservedAdmin()
 
 engine = QQmlEngine()
 path = Path(module.__file__).parent / "qml" / "ManagePanel.qml"
@@ -69,7 +84,10 @@ panel.setHeight(height)
 window.show()
 wait_until(lambda: window.isExposed(), "Management window was not exposed")
 expected_server = "PyTrain Server v2.17.6" if server else "PyTrain Server v2.17.5"
-wait_until(lambda: admin.serverVersion == expected_server, "Server version was not published")
+wait_until(lambda: any(owner == id(admin) for owner, _reading in status_publications),
+           "The current status producer was not applied on its owning GUI thread")
+observe_scene(window)
+assert admin.serverVersion == expected_server, "Server version was not published"
 layout = presentation == "controls"
 version_label = panel.findChild(QQuickItem, "layoutAdminVersion" if layout else "managePyTrainVersion")
 expected = "PyCab-Qt 2.17.8+"
@@ -77,7 +95,8 @@ if not server:
     expected = "PyTrain Client v2.17.6 · " + expected
 expected += "\n" + expected_server
 assert version_label.property("text") == expected
-wait_until(lambda: version_label.property("lineCount") == 2, "Version header did not form two lines")
+observe_scene(window)
+assert version_label.property("lineCount") == 2, "Version header did not form two lines"
 assert version_label.isVisible()
 assert version_label.width() > 0 and version_label.height() > 0
 assert version_label.property("truncated") is False
@@ -97,14 +116,14 @@ assert local_scope.property("selected") is (not server)
 for button, expected in ((all_scope, True), (local_scope, server)):
     point = button.mapToScene(button.boundingRect().center()).toPoint()
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
-    QTest.qWait(30)
+    observe_scene(window)
     assert panel.property("allNodes") is expected
     assert all_scope.property("selected") is expected
     assert local_scope.property("selected") is (not expected)
 
 panel.setVisible(False)
 panel.setVisible(True)
-QTest.qWait(30)
+observe_scene(window)
 assert panel.property("allNodes") is server
 # Retire QML while its controller is still alive, matching application teardown.
 panel.setVisible(False)
@@ -117,6 +136,7 @@ delete(component)
 delete(engine)
 admin.close()
 """
+)
 
 
 @pytest.mark.qt_gui

@@ -8,10 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui.native_input_timing import INPUT_SETUP
+
 
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
-DIALOG_CHILD = r"""
+DIALOG_CHILD = (
+    INPUT_SETUP
+    + r"""
 import json
 import sys
 from pathlib import Path
@@ -50,7 +54,7 @@ ApplicationWindow {
 assert component.status() == QQmlComponent.Ready, [error.toString() for error in component.errors()]
 created = component.create()
 assert isinstance(created, QQuickWindow)
-QTest.qWait(80)
+observe_scene(created)
 
 
 def window():
@@ -91,13 +95,17 @@ def button(label):
 
 
 def click(label):
-    QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label)))
-    QTest.qWait(30)
+    if label in ("Close", "Set", "Clear") and bool(value(button(label) + ".enabled")):
+        popup_transition(window(), named_popup(window(), "speedLimitDialog"),
+                         lambda: QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label))), opening=False)
+    else:
+        QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label)))
+        observe_scene(window())
 
 
 def open_editor():
-    value("editor.openFor(10," + str(maximum) + ",'ENGINE 31')")
-    QTest.qWait(40)
+    popup_transition(window(), named_popup(window(), "speedLimitDialog"),
+                     lambda: value("editor.openFor(10," + str(maximum) + ",'ENGINE 31')"), opening=True)
     assert value("editor.visible")
     assert value("editor.height") <= window().height() - 24
     assert value("editor.entryText") == "10"
@@ -126,16 +134,16 @@ assert window().property("saved") == 10
 open_editor()
 for digit in str(target):
     QTest.keyClick(window(), Qt.Key(ord(digit)))
-QTest.qWait(30)
+observe_scene(window())
 assert value("editor.entryText") == str(target)
 assert value(named("speedLimitSlider") + ".value") == target
 position = point(button("Set"))
 QTest.mousePress(window(), Qt.LeftButton, pos=position)
-QTest.qWait(30)
+observe_scene(window())
 assert value("editor.visible"), "The dialog must not close before pointer release"
 assert window().property("commits") == 0
-QTest.mouseRelease(window(), Qt.LeftButton, pos=position)
-QTest.qWait(30)
+popup_transition(window(), named_popup(window(), "speedLimitDialog"),
+                 lambda: QTest.mouseRelease(window(), Qt.LeftButton, pos=position), opening=False)
 assert not value("editor.visible")
 assert window().property("saved") == target
 assert window().property("commits") == 1
@@ -163,7 +171,7 @@ encoded = value(
 )
 coordinates = json.loads(encoded)
 QTest.mouseClick(window(), Qt.LeftButton, pos=QPoint(round(coordinates["x"]), round(coordinates["y"])))
-QTest.qWait(30)
+observe_scene(window())
 assert int(value("editor.entryText")) == round(value(slider + ".value"))
 assert int(value("editor.entryText")) > 10
 assert window().property("commits") == 1
@@ -174,11 +182,11 @@ value("editor.entryText='" + str(maximum + 1) + "'")
 assert not value("editor.acceptableInput")
 position = point(button("Clear"))
 QTest.mousePress(window(), Qt.LeftButton, pos=position)
-QTest.qWait(30)
+observe_scene(window())
 assert value("editor.visible"), "Clear must wait for pointer release"
 assert window().property("clears") == 0
-QTest.mouseRelease(window(), Qt.LeftButton, pos=position)
-QTest.qWait(30)
+popup_transition(window(), named_popup(window(), "speedLimitDialog"),
+                 lambda: QTest.mouseRelease(window(), Qt.LeftButton, pos=position), opening=False)
 assert not value("editor.visible"), "Clear must close the dialog"
 assert window().property("clears") == 1
 assert window().property("saved") == 255
@@ -186,8 +194,9 @@ assert window().property("commits") == 1
 assert window().property("underlyingClicks") == 0
 
 for no_limit in (0, 255):
-    value("editor.openFor(" + str(no_limit) + "," + str(maximum) + ",'ENGINE 31')")
-    QTest.qWait(40)
+    popup_transition(window(), named_popup(window(), "speedLimitDialog"),
+                     lambda: value("editor.openFor(" + str(no_limit) + "," + str(maximum) + ",'ENGINE 31')"),
+                     opening=True)
     assert value("editor.entryText") == ""
     assert not value(button("Clear") + ".enabled")
     assert not value(button("Set") + ".enabled")
@@ -225,6 +234,7 @@ assert window().property("underlyingClicks") == 0
 window().close()
 print("SPEED_LIMIT_DIALOG_OK")
 """
+)
 
 
 @pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test the dialog")

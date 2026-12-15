@@ -233,10 +233,11 @@ def test_two_catalog_workers_bootstrap_the_accessory_registry_once(monkeypatch):
 ADMIN_SYNC_CHILD = (
     DECK_SETUP
     + r"""
-from threading import Event, Lock, get_ident
+from threading import Event, Lock, get_ident, current_thread
 from types import SimpleNamespace
 from PySide6.QtQml import QQmlEngine
 from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
+from tests.ui.worker_return_receipts import cleanup_owned
 from pytrain_ui.qt.admin_controller import AdminController
 from pytrain_ui.qt.catalog_controller import EngineCatalogController
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
@@ -251,6 +252,7 @@ applications = []
 completion_lock = Lock()
 active_reads = set()
 completed_reads = set()
+selected_workers = {}
 delivery_completed = Event()
 real_engine_read = EngineCatalogController._read_catalog
 real_accessory_read = AccessoryCatalogController._read_catalog
@@ -263,6 +265,7 @@ def barrier(name):
             threads.add(get_ident())
             entered.add(name)
             active_reads.add((name,get_ident()))
+            selected_workers[get_ident()] = current_thread()
         assert release.wait(10), "Snapshot test barrier timed out"
         return True
     return False
@@ -301,6 +304,8 @@ def status_read(controller):
 def send(request, **_kwargs):
     if request.command == Sync.RESYNC:
         threads.add(get_ident())
+        with completion_lock:
+            selected_workers[get_ident()] = current_thread()
         sent.set()
         assert release.wait(10), "Sync delivery barrier timed out"
 
@@ -328,7 +333,8 @@ def factory(argv):
                     "switchOpsController", "routeOpsController"
                 ):
                     side.controllers[key].reload()
-            wait_until(lambda: sent.is_set() and readers_blocked(), "All four snapshot readers and RESYNC delivery must enter the barrier")
+            wait_until(lambda: sent.is_set() and readers_blocked(),
+                       "All four snapshot readers and RESYNC delivery must enter the barrier")
             for profile in ("deck", "pi", "pycab"):
                 pane.workspace.setProperty("deckPane", False)
                 pane.workspace.setProperty("previewProfile", profile)
@@ -370,17 +376,22 @@ def factory(argv):
             traceback.print_exc()
             failures.append(True)
         finally:
-            blocked.clear()
-            release.set()
-            try:
+            def release_owned():
+                blocked.clear()
+                release.set()
+            def completed_owned():
                 wait_until(lambda:readers_completed() and delivery_completed.is_set(),
                            "All admitted reads and delivery must leave their barrier before Qt teardown")
-            except BaseException:
-                traceback.print_exc()
-                failures.append(True)
-            finally:
-                window.close()
-                app.quit()
+            def returned_owned():
+                with completion_lock:
+                    workers = tuple(selected_workers.values())
+                assert workers, "No selected background work was observed"
+                deadline = monotonic() + 1
+                for worker in workers:
+                    worker.join(max(0, deadline - monotonic()))
+                    assert not worker.is_alive(), "The whole selected snapshot/dispatch thread must return"
+            cleanup_owned(release_owned, completed_owned, returned_owned, window.close, app.quit)
+
     when_native_ready(app,checks,window_query=lambda:next((w for w in app.allWindows() if w.isVisible()),None),
                       on_failure=failures.append)
     return app
@@ -419,3 +430,23 @@ def test_admin_close_and_opposite_pane_remain_usable_during_blocked_sync_reads()
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to refresh GUI snapshot"):
         assert error not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("alive", [False, True])
+def test_actual_native_snapshot_return_receipt_rejects_a_still_live_selected_thread(alive):
+    import ast
+    from threading import Lock
+
+    tree = ast.parse(ADMIN_SYNC_CHILD)
+    returned = next(
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "returned_owned"
+    )
+    worker = Mock(is_alive=Mock(return_value=alive))
+    namespace = {"completion_lock": Lock(), "selected_workers": {1: worker}, "monotonic": lambda: 0}
+    exec(compile(ast.Module(body=[returned], type_ignores=[]), "<actual selected-worker return>", "exec"), namespace)
+    if alive:
+        with pytest.raises(AssertionError, match="whole selected"):
+            namespace["returned_owned"]()
+    else:
+        namespace["returned_owned"]()
+    worker.join.assert_called_once_with(1)

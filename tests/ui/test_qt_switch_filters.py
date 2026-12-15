@@ -1,14 +1,21 @@
 """Exercise roster filters, row sizes, and live feedback in the real cab."""
 
-import os
-import subprocess
+import json
+from pathlib import Path
 import sys
 from unittest.mock import Mock
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 
 # Embedded Qt API identifiers must retain their exact spelling.
+# noinspection SpellCheckingInspection
+REALTIME_FILTER_CHILD = json.loads(Path(__file__).with_name("switch_realtime_policy.json").read_text())["source"]
+
+
+# The isolated program retains exact framework/protocol/QML API spellings.
 # noinspection SpellCheckingInspection
 FILTER_CHILD = r"""
 import faulthandler
@@ -37,6 +44,37 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum, TMCC1
 from pytrain_ui.qt.app import run_cab
 from tests.ui.native_deck_support import native_window, when_native_ready
 from tests.ui.native_row_size_steps import row_size_ui_step
+from tests.ui.native_accessory_timing import observe_scene
+from tests.ui.native_input_timing import tick_running
+from tests.ui.native_deck_timing import fire_single_shot
+from tests.ui.native_accessory_timing import classifier, objects
+from tests.ui.test_qt_deck import SEQUENTIAL_DOUBLE_TAP
+from tests.ui.native_catalog_timing import NativeCatalogReads
+exec(SEQUENTIAL_DOUBLE_TAP, globals())
+catalog_reads = None
+
+from PySide6.QtCore import Slot
+from pytrain_ui.qt.catalog_controller import EngineCatalogController as OriginalCatalog
+from pytrain_ui.qt.ops_controller import OpsController as OriginalOps
+
+class ObservedCatalog(OriginalCatalog):
+    @Slot(object)
+    def applyStateChanges(self, changes):
+        super().applyStateChanges(changes)
+        if catalog_reads is not None:
+            catalog_reads.invalidated(self, changes)
+
+class ObservedOps(OriginalOps):
+    @Slot(object)
+    def applyStateChanges(self, changes):
+        super().applyStateChanges(changes)
+        if catalog_reads is not None:
+            catalog_reads.invalidated(self, changes)
+
+def mark_state(state):
+    if catalog_reads is not None:
+        catalog_reads.arm(state.scope, state.tmcc_id)
+
 
 store = ComponentStateStore.build()
 engine = store.get_state(CommandScope.ENGINE, 1)
@@ -69,12 +107,14 @@ for address in range(1, 42):
         state.comp_data.road_number = f"{address:04d}"
     if address != 40:
         command = TMCC1SwitchCommandEnum.THRU if address % 2 else TMCC1SwitchCommandEnum.OUT
+        mark_state(state)
         state.update(CommandReq.build(command, address))
 for address, source in ((1, 1), (2, 2), (3, 40)):
     data = RouteData(None, address)
     data.road_name = f"Test route {address}"
     data.components = [RouteComponent(source, 0)]
     request = BaseReq(address, PdiCommand.BASE_MEMORY, scope=CommandScope.ROUTE, data_bytes=data.as_bytes())
+    mark_state(store.get_state(CommandScope.ROUTE, address))
     store.get_state(CommandScope.ROUTE, address).update(BaseReq(request.as_bytes))
 failures = []
 settings_directory = TemporaryDirectory(prefix="pycab-row-height-")
@@ -83,6 +123,7 @@ settings_directory = TemporaryDirectory(prefix="pycab-row-height-")
 def publish_roster_identity(state):
     request = BaseReq(state.tmcc_id, PdiCommand.BASE_MEMORY, scope=state.scope,
                       data_bytes=state.comp_data.as_bytes())
+    mark_state(state)
     state.update(BaseReq(request.as_bytes))
 
 
@@ -93,6 +134,14 @@ def pump_events(milliseconds):
         QGuiApplication.processEvents()
         sleep(0.002)
     QGuiApplication.processEvents()
+
+
+
+def observe_current_scene():
+    if catalog_reads is not None:
+        catalog_reads.settle()
+    window = native_window(QGuiApplication.instance(), "cab")
+    observe_scene(window)
 
 
 def wait_until(predicate):
@@ -108,6 +157,10 @@ def app_factory(argv):
         try:
             window = native_window(app, "cab")
             window.resize(720, 1280)
+            global catalog_reads
+            context = QQmlEngine.contextForObject(window).engine().rootContext()
+            catalog_reads = NativeCatalogReads(*(context.contextProperty(name) for name in (
+                "engineCatalogController", "switchOpsController", "routeOpsController")))
 
             def evaluate(source, target=window):
                 if target is window:
@@ -137,7 +190,7 @@ def app_factory(argv):
             def click(item, fraction=0.5):
                 point = item.mapToScene(QPointF(item.width() * fraction, item.height() / 2)).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
-                pump_events(60)
+                observe_current_scene()
 
             def ids():
                 return json.loads(evaluate("JSON.stringify(switchOpsView.rosterRows.map(row => row.tmccId))"))
@@ -252,14 +305,14 @@ def app_factory(argv):
                            and item.property("symbol") in ("thru", "out")]
                 for action in actions:
                     evaluate("font.letterSpacing = 2", action)
-                pump_events(40)
+                observe_current_scene()
                 check_row_size(height, 64 if height==156 else None)
                 for action in actions:
                     evaluate("font.letterSpacing = 0", action)
-                pump_events(40)
+                observe_current_scene()
 
             evaluate('window.changeScope("SWITCH", false)')
-            pump_events(120)
+            observe_current_scene()
             assert ids() == list(range(1, 41))
             switch_add_width = visible("rosterAddButton").width()
             header_font_size = evaluate("font.pixelSize", visible("rosterAddButton"))
@@ -267,7 +320,7 @@ def app_factory(argv):
             click(visible("rosterAddButton"))
             for width, height in ((720, 1280), (480, 800)):
                 window.resize(width, height)
-                pump_events(80)
+                observe_current_scene()
                 title = visible("addSwitchTitle")
                 assert evaluate("font.pixelSize", title) == 26
                 for name in ("addSwitchAddress", "addSwitchRoadName", "addSwitchRoadNumber"):
@@ -289,7 +342,7 @@ def app_factory(argv):
                        if item.isVisible() and item.property("text") == "Cancel"
                        and item.metaObject().indexOfSignal("clicked()") >= 0))
             window.resize(720, 1280)
-            pump_events(80)
+            observe_current_scene()
             check_display_controls("operations", True)
             open_options()
             assert not visible("operationsRoster").isEnabled()
@@ -315,12 +368,13 @@ def app_factory(argv):
                               > name.width() else 1)
             assert flowing.property("lineCount")>=required_lines and not flowing.property("truncated")
             before_scroll = flowing.x()
-            pump_events(1100)
+            assert not name.property("overflowing")
+            observe_scene(window)
             assert flowing.x()==before_scroll, "Wrapped titles must stay still"
             assert command_sender.call_count == sent_before_resize, "Changing row height must not send train commands"
             check_turnout_font_width(156)
             window.resize(480, 800)
-            pump_events(80)
+            observe_current_scene()
             check_display_controls("operations", True)
             check_row_size(156, 64)
             check_turnout_font_width(156)
@@ -339,14 +393,14 @@ def app_factory(argv):
             narrow_controls.setParentItem(narrow_host)
             narrow_controls.setWidth(360)
             narrow_controls.setHeight(narrow_controls.implicitHeight())
-            pump_events(60)
+            observe_current_scene()
             check_display_controls("narrow", True)
             narrow_host.setVisible(False)
             narrow_controls.deleteLater()
             narrow_host.deleteLater()
             window.resize(720, 1280)
             evaluate('window.changeScope("ACCESSORY", false)')
-            pump_events(100)
+            observe_current_scene()
             check_display_controls("accessory", True)
             assert visible("accessoryLcsButton").property("beveled")
             accessory_add = next(item for item in descendants(window.contentItem())
@@ -372,7 +426,7 @@ def app_factory(argv):
             assert not visible("accessoryRoster").isEnabled()
             close_options("accessory")
             evaluate('window.changeScope("ROUTE", false)')
-            pump_events(100)
+            observe_current_scene()
             open_options()
             assert visible("operationsRowHeightPicker").property("currentText") == "Large"
             close_options()
@@ -380,26 +434,28 @@ def app_factory(argv):
             assert evaluate("font.pixelSize", visible("rosterAddButton")) == header_font_size
             check_display_controls("operations", False)
             window.resize(480, 800)
-            pump_events(80)
+            observe_current_scene()
             check_display_controls("operations", False)
             window.resize(720, 1280)
-            pump_events(80)
+            observe_current_scene()
             check_row_size(156, 64)
             resized_source = store.get_state(CommandScope.SWITCH, 2)
+            mark_state(resized_source)
             resized_source.update(CommandReq.build(TMCC1SwitchCommandEnum.THRU, 2))
-            pump_events(120)
+            observe_current_scene()
             assert row_colors()[2] == "#264c40"
             check_row_size(156, 64)
+            mark_state(resized_source)
             resized_source.update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
             yield from choose_row_size("Small")
             evaluate('window.changeScope("SWITCH", false)')
-            pump_events(100)
+            observe_current_scene()
             open_options()
             assert visible("operationsRowHeightPicker").property("currentText") == "Small"
             close_options()
             check_row_size(76)
             evaluate('switchOpsView.sortKey = "roadName"')
-            pump_events(60)
+            observe_current_scene()
             colors = badge_colors()
             assert colors[40] == "#18232e"
             assert row_colors()[40] == "#27343f"
@@ -427,13 +483,15 @@ def app_factory(argv):
             click(tab("Out"))
             # Reproduce packet notification reaching Qt before the store update.
             evaluate('switchOpsController.commandReceived(2, "SWITCH")')
-            pump_events(60)
+            observe_current_scene()
             assert 2 in ids()
             assert row_colors()[2] == "#51442f"
             state = store.get_state(CommandScope.SWITCH, 2)
+            mark_state(state)
             state.update(CommandReq.build(TMCC1SwitchCommandEnum.THRU, 2))
             # Base state feedback need not produce a TMCC dispatcher notification.
             # Background snapshots may complete after a queued state-change wakeup.
+            catalog_reads.settle()
             for _ in range(100):
                 if 2 not in ids():
                     break
@@ -445,34 +503,48 @@ def app_factory(argv):
 
             roster = visible("operationsRoster")
             for gesture in ("double", "hold"):
+                previous = classifier(tab("Out"))
+                if previous.property("running"):
+                    fire_single_shot(previous)
                 evaluate('positionViewAtEnd()', roster)
-                pump_events(100)
+                observe_current_scene()
                 assert not roster.property("atYBeginning")
                 control = tab("Out")
                 if gesture == "double":
-                    click(control, 0.15)
-                    click(control, 0.85)
+                    timer = classifier(control)
+                    points = tuple(control.mapToScene(QPointF(control.width() * fraction, control.height()/2))
+                                   for fraction in (.15, .85))
+                    pointer = next(item for item in objects(control)
+                                   if item.metaObject().indexOfProperty("tapWindow") >= 0)
+                    sequential_double_tap(window, control, pointer, timer, pointer.tappedTwice,
+                                          points, current=lambda: tab("Out"))
                 else:
                     point = control.mapToScene(control.boundingRect().center()).toPoint()
                     QTest.mousePress(window, Qt.LeftButton, pos=point)
-                    pump_events(1100)
+                    producer = next(item for item in objects(control)
+                                    if item.metaObject().indexOfSignal("longPressed()") >= 0
+                                    and item.property("pressed"))
+                    from PySide6.QtCore import QMetaObject
+                    assert control.property("pressed")
+                    assert QMetaObject.invokeMethod(producer, "longPressed", Qt.DirectConnection)
                     QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-                pump_events(100)
+                observe_current_scene()
                 assert roster.property("atYBeginning"), gesture
                 assert evaluate('switchOpsView.switchStateFilter') == "OUT"
 
             evaluate('window.changeScope("ENGINE", false)')
             evaluate('window.changeScope("SWITCH", false)')
-            pump_events(100)
+            observe_current_scene()
             assert tab("Out").property("checked")
             tabs = visible("switchFilterTabs")
             control = tab("Out")
             left = control.mapToItem(tabs, QPointF(0, 0)).x()
             assert left >= 0 and left + control.width() <= tabs.width() + 1
 
+            mark_state(store.get_state(CommandScope.SWITCH, 2))
             store.get_state(CommandScope.SWITCH, 2).update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
             evaluate('window.changeScope("ROUTE", false)')
-            pump_events(100)
+            observe_current_scene()
             assert badge_colors() == {1: "#23694c", 2: "#4b3920", 3: "#18232e"}, badge_colors()
             assert row_colors() == {
                 1: "#264c40",
@@ -480,10 +552,12 @@ def app_factory(argv):
                 3: "#27343f",
             }, row_colors()
             source = store.get_state(CommandScope.SWITCH, 2)
+            mark_state(source)
             source.update(CommandReq.build(TMCC1SwitchCommandEnum.THRU, 2))
             wait_until(lambda: badge_colors().get(2) == "#23694c")
             assert badge_colors()[2] == "#23694c"
             assert row_colors()[2] == "#264c40"
+            mark_state(source)
             source.update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
             wait_until(lambda: row_colors().get(2) == "#51442f")
             assert row_colors()[2] == "#51442f"
@@ -493,6 +567,7 @@ def app_factory(argv):
             created.initialize(CommandScope.SWITCH, 42)
             created.comp_data.road_name = "New turnout"
             created.comp_data.road_number = "0042"
+            mark_state(created)
             created.update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 42))
             wait_until(lambda: 42 in ids())
             assert 42 in ids(), "New states must enter the roster without a command broadcast"
@@ -505,10 +580,10 @@ def app_factory(argv):
                 ("ROUTE", "routeFilterTabs", ("All", "Aligned", "Unset")),
             ):
                 evaluate('window.changeScope("' + scope_name + '", false)')
-                pump_events(60)
+                observe_current_scene()
                 empty_roster = visible("operationsRoster")
                 evaluate('searchField.text = "No matching record"', empty_roster)
-                pump_events(40)
+                observe_current_scene()
                 state_tabs = visible(filter_name)
                 for label_text in labels:
                     state_tab = next(item for item in descendants(state_tabs)
@@ -521,7 +596,7 @@ def app_factory(argv):
 
             for scope_name in ("ENGINE", "TRAIN"):
                 evaluate('window.changeScope("' + scope_name + '", false); window.engineCatalogVisible = true')
-                pump_events(80)
+                observe_current_scene()
                 catalog_view = visible("engineRoster").parentItem().parentItem()
                 assert visible("rosterCabButton").property("beveled")
                 state = store.get_state(CommandScope[scope_name], 2)
@@ -538,16 +613,19 @@ def app_factory(argv):
                                 if item.objectName() == "engineRosterSubtitle")
 
                 assert engine_row_color() == "#23303d"
+                mark_state(state)
                 state.update(CommandReq.build(
                     TMCC1EngineCommandEnum.START_UP_IMMEDIATE, 2, scope=CommandScope[scope_name]))
                 wait_until(lambda: engine_row_color() == "#264c40")
                 assert engine_row_color() == "#264c40", "Startup must highlight the roster without reopening it"
+                mark_state(state)
                 state.update(CommandReq.build(
                     TMCC1EngineCommandEnum.SHUTDOWN_IMMEDIATE, 2, scope=CommandScope[scope_name]))
                 wait_until(lambda: engine_row_color() == "#23303d")
                 assert engine_row_color() == "#23303d"
                 for speed, expected in ((20, "#264c40"), (0, "#23303d")):
                     # Completed PDI updates use this same public state-notification path.
+                    mark_state(state)
                     with state.synchronizer:
                         state.comp_data.speed = encode_tmcc_speed(speed, state.is_legacy)
                         state.synchronizer.notify_all()
@@ -557,15 +635,18 @@ def app_factory(argv):
                         original_row = engine_row()
                         for direction, label in ((TMCC1EngineCommandEnum.FORWARD_DIRECTION, "Fwd"),
                                                  (TMCC1EngineCommandEnum.REVERSE_DIRECTION, "Rev")):
+                            mark_state(state)
                             state.update(CommandReq.build(direction, 2, scope=CommandScope[scope_name]))
                             # Model readback in the engine's native speed encoding after each direction update.
+                            mark_state(state)
                             with state.synchronizer:
                                 state.comp_data.speed = encode_tmcc_speed(20, state.is_legacy)
                                 state.synchronizer.notify_all()
-                            pump_events(100)
+                            observe_current_scene()
                             assert subtitle().property("text").startswith("Speed 20 · " + label + " · "), (
                                 scope_name, label, subtitle().property("text"), state.speed, state.direction_label)
                             assert engine_row() is original_row, "Direction updates must preserve roster delegates"
+                        mark_state(state)
                         with state.synchronizer:
                             state.comp_data.speed = encode_tmcc_speed(21, state.is_legacy)
                             state.synchronizer.notify_all()
@@ -580,7 +661,7 @@ def app_factory(argv):
                 assert set(keys) == {"ALL", "DIESEL", "STEAM"}, (scope_name, keys)
                 selected_property = "trainTypeFilter" if scope_name == "TRAIN" else "engineTypeFilter"
                 evaluate(selected_property + ' = "STEAM"; searchText = "DIESEL"', catalog_view)
-                pump_events(40)
+                observe_current_scene()
                 keys = json.loads(evaluate("JSON.stringify(typeFilters.map(filter => filter.key))", catalog_view))
                 assert keys == ["ALL", "DIESEL"], (
                     "Empty engine and train type tabs must be hidden", scope_name, keys,
@@ -588,14 +669,14 @@ def app_factory(argv):
                     evaluate("JSON.stringify(eligibleTargets())", catalog_view))
                 assert evaluate(selected_property, catalog_view) == "ALL"
                 evaluate('searchText = "No matching record"', catalog_view)
-                pump_events(40)
+                observe_current_scene()
                 assert not category_tabs.isVisible()
                 evaluate('searchText = ""', catalog_view)
-                pump_events(40)
+                observe_current_scene()
                 assert category_tabs.isVisible()
                 roster = visible("engineRoster")
                 evaluate("positionViewAtIndex(19, ListView.Beginning); contentY += 19; forceLayout()", roster)
-                pump_events(40)
+                observe_current_scene()
                 anchor = evaluate("itemAtIndex(indexAt(width / 2, contentY))", roster)
                 anchor_id = evaluate("rowData.tmccId", anchor)
                 anchor_position = anchor.mapToItem(roster, QPointF(0, 0)).y()
@@ -603,8 +684,9 @@ def app_factory(argv):
                 state = store.get_state(CommandScope[scope_name], anchor_id)
                 for command in (TMCC1EngineCommandEnum.START_UP_IMMEDIATE,
                                 TMCC1EngineCommandEnum.SHUTDOWN_IMMEDIATE):
+                    mark_state(state)
                     state.update(CommandReq.build(command, anchor_id, scope=CommandScope[scope_name]))
-                    pump_events(120)
+                    observe_current_scene()
                     assert abs(roster.property("contentY") - scroll_position) <= 1, (
                         "Live startup and shutdown updates must preserve roster scrolling", scope_name)
                     current = evaluate("itemAtIndex(indexAt(width / 2, contentY))", roster)
@@ -613,10 +695,11 @@ def app_factory(argv):
                     expected = "#264c40" if command == TMCC1EngineCommandEnum.START_UP_IMMEDIATE else "#23303d"
                     assert current.property("color").name() == expected
                 for speed in (20, 21, 0):
+                    mark_state(state)
                     with state.synchronizer:
                         state.comp_data.speed = encode_tmcc_speed(speed, state.is_legacy)
                         state.synchronizer.notify_all()
-                    pump_events(120)
+                    observe_current_scene()
                     assert abs(roster.property("contentY") - scroll_position) <= 1, (
                         "Starting, changing speed, and stopping must preserve roster scrolling", scope_name, speed)
                     current = evaluate("itemAtIndex(indexAt(width / 2, contentY))", roster)
@@ -624,7 +707,7 @@ def app_factory(argv):
                 renamed = f"Renamed {scope_name.title()} {anchor_id}"
                 state.comp_data.road_name = renamed
                 publish_roster_identity(state)
-                pump_events(120)
+                observe_current_scene()
                 assert evaluate("rowData.roadName", anchor) == renamed, "Renames must update the existing row"
                 assert abs(anchor.mapToItem(roster, QPointF(0, 0)).y() - anchor_position) <= 1
                 count_before = roster.property("count")
@@ -639,14 +722,14 @@ def app_factory(argv):
                 assert abs(anchor.mapToItem(roster, QPointF(0, 0)).y() - anchor_position) <= 1
                 for query, expected_id in ((renamed, anchor_id), ("New Roster Diesel", 43)):
                     evaluate("searchText = " + json.dumps(query), catalog_view)
-                    pump_events(40)
+                    observe_current_scene()
                     assert roster.property("count") == 1
                     assert evaluate("rosterRows[0].tmccId", catalog_view) == expected_id
                 evaluate(
                     'searchText = "Roster diesel"; sortMode = "name"; ' + selected_property + ' = "DIESEL"',
                     catalog_view,
                 )
-                pump_events(40)
+                observe_current_scene()
                 count_before = roster.property("count")
                 filtered_created = store.get_state(CommandScope[scope_name], 44)
                 filtered_created.initialize(CommandScope[scope_name], 44)
@@ -654,13 +737,13 @@ def app_factory(argv):
                 filtered_created.comp_data.control_type = 1
                 filtered_created.comp_data.engine_type = 0
                 publish_roster_identity(filtered_created)
-                pump_events(120)
+                observe_current_scene()
                 assert roster.property("count") == count_before + 1
                 assert evaluate("rosterRows.some(row => row.tmccId === 44)", catalog_view)
                 assert evaluate("sortMode", catalog_view) == "name"
                 assert evaluate(selected_property, catalog_view) == "DIESEL"
                 evaluate('searchText = ""; sortMode = "tmcc"; ' + selected_property + ' = "ALL"', catalog_view)
-                pump_events(40)
+                observe_current_scene()
             from threading import enumerate as threads
             assert len([thread for thread in threads() if thread.name == "PyCab state changes"]) == 1
             assert not any("State Watcher Switch" in thread.name or "State Watcher Route" in thread.name
@@ -670,6 +753,9 @@ def app_factory(argv):
             traceback.print_exc()
             failures.append(error)
         finally:
+            if catalog_reads is not None:
+                catalog_reads.close()
+                catalog_reads = None
             app.exit(1 if failures else 0)
 
     when_native_ready(app, checks,
@@ -678,8 +764,14 @@ def app_factory(argv):
     return app
 
 
+app_factory._catalog_observer = True
+
 with (
     patch("PySide6.QtGui.QGuiApplication", side_effect=app_factory),
+    patch("pytrain_ui.qt.catalog_controller.EngineCatalogController",
+          ObservedCatalog if getattr(app_factory, "_catalog_observer", False) else OriginalCatalog),
+    patch("pytrain_ui.qt.ops_controller.OpsController",
+          ObservedOps if getattr(app_factory, "_catalog_observer", False) else OriginalOps),
     patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=Mock()),
     patch("pytrain_ui.qt.session.restore_engine", return_value=None),
     patch("pytrain_ui.qt.session.save_engine"),
@@ -696,19 +788,10 @@ sys.exit(result)
 """
 
 
-# Isolate this QML scenario in its own process and retain per-test diagnostics.
-# noinspection DuplicatedCode
 @pytest.mark.qt_gui
 def test_switch_filters_preserve_search_gestures_row_sizes_and_live_state_colors() -> None:
     pytest.importorskip("PySide6")
-    result = subprocess.run(
-        [sys.executable, "-c", FILTER_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    result = run_native_program(FILTER_CHILD, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STATE_FILTERS_OK" in result.stdout
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Must construct a QGuiApplication"):
@@ -725,14 +808,7 @@ def test_native_row_size_choice_cannot_pass_when_the_real_ui_request_is_a_no_op(
         anchor,
         "            row_preferences._guard.request = lambda *_args, **_kwargs: None\n" + anchor,
     )
-    result = subprocess.run(
-        [sys.executable, "-c", source],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    result = run_native_program(source, timeout=60)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "The native row-size action did not issue exactly one intent" in result.stderr
     assert "STATE_FILTERS_OK" not in result.stdout
@@ -787,3 +863,10 @@ def test_scope_invalidations_handle_replacement_creation_deleted_flags_and_close
     controller.reload()
     # noinspection SpellCheckingInspection
     assert [row["tmccId"] for row in controller.rows] == [1]
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_original_elapsed_switch_filter_policy(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "FILTER_CHILD", REALTIME_FILTER_CHILD)
+    test_switch_filters_preserve_search_gestures_row_sizes_and_live_state_colors()

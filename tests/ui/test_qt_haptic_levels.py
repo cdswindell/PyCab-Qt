@@ -16,6 +16,7 @@ from pytrain_ui.controls.steam_deck_input import ControlProfile, DeckAction, Ste
 from pytrain_ui.qt import deck_haptics, haptic_output, haptic_protocol, haptics
 from pytrain_ui.qt.deck import QtDeckInputRouter
 from tests.ui.native_deck_support import run_native_program
+from tests.ui.worker_return_receipts import retire_haptic_output
 
 
 def test_level_gain_is_monotonic_bounded_and_reaches_the_existing_button_peak():
@@ -93,6 +94,8 @@ def test_native_level_click_changes_only_signed_gain_and_pad_selection(tmp_path,
 
 @pytest.mark.parametrize("native_accepts", [True, False])
 def test_output_helper_preserves_the_gain_and_pad_or_scales_fallback_without_repeating(monkeypatch, native_accepts):
+    now = 10.0
+    monkeypatch.setattr(haptic_output, "time", SimpleNamespace(monotonic=lambda: now))
     native = Mock(press=Mock(return_value=native_accepts))
     controller = Mock(press=Mock(return_value=True))
     monkeypatch.setattr(haptic_output.sys, "platform", "linux")
@@ -101,7 +104,7 @@ def test_output_helper_preserves_the_gain_and_pad_or_scales_fallback_without_rep
     monkeypatch.setattr(haptic_output, "ControllerHaptics", Mock(return_value=controller))
 
     def read(_stream, pending):
-        pending.put((time.monotonic(), -7, 1))
+        pending.put((now, -7, 1))
         pending.put(None)
 
     monkeypatch.setattr(haptic_output, "read_presses", read)
@@ -113,9 +116,15 @@ def test_output_helper_preserves_the_gain_and_pad_or_scales_fallback_without_rep
         controller.press.assert_called_once_with(-7)
 
 
-def test_background_output_forwards_both_pad_messages_without_waiting_on_the_gui(monkeypatch):
+@pytest.mark.parametrize(
+    "measure_latency", [False, pytest.param(True, marks=[pytest.mark.qt_gui, pytest.mark.qt_performance])]
+)
+def test_background_output_forwards_both_pad_messages_without_waiting_on_the_gui(monkeypatch, measure_latency):
     received, stopped = Event(), Event()
     messages = []
+    now = 10.0
+    if not measure_latency:
+        monkeypatch.setattr(haptics, "time", SimpleNamespace(monotonic=lambda: now))
 
     def write(payload):
         messages.append(haptic_protocol.REQUEST.unpack(payload))
@@ -134,10 +143,14 @@ def test_background_output_forwards_both_pad_messages_without_waiting_on_the_gui
         output.press_gain(5, 1)
         assert received.wait(1)
         assert [message[1:] for message in messages] == [(-11, 0), (5, 1)]
-        assert all(0 <= time.monotonic() - message[0] < 1 for message in messages)
+        if measure_latency:
+            assert all(0 <= time.monotonic() - message[0] < 1 for message in messages)
+        else:
+            assert [message[0] for message in messages] == [now, now]
     finally:
         output.close()
         assert stopped.wait(1)
+        retire_haptic_output(output)
 
 
 @pytest.mark.parametrize("side", [0, 1])
@@ -199,11 +212,13 @@ def test_trackpad_levels_acknowledge_only_distinct_accepted_physical_changes_on_
 SLIDER_LEVELS = r'''
 import json
 from pathlib import Path
+from time import monotonic
 from PySide6.QtCore import QObject, QPoint, Qt, QUrl, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import wait_for_native_layout
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -258,14 +273,14 @@ ApplicationWindow {
         anchors.fill: parent
         controlsOnly: true; controller: backend; infoController: null
     }
-    StateValueDialog { id: editor }
-    SpeedLimitDialog { id: limiter }
+    StateValueDialog { id: editor; objectName: "stateValueDialog" }
+    SpeedLimitDialog { id: limiter; objectName: "speedLimitDialog" }
 }
 """, QUrl.fromLocalFile(str(Path("src/pytrain_ui/qt/qml/SliderLevels.qml").resolve())))
 assert component.isReady(), [error.toString() for error in component.errors()]
 window = component.create()
 assert window is not None
-QTest.qWait(60)
+wait_for_native_layout(window, lambda: (window.contentItem(),))
 device = QTest.createTouchDevice()
 def value(expression, target=None):
     scope = window if target is None else target
@@ -280,11 +295,25 @@ def named(name):
         if item.isVisible() and item.objectName() == name: return item
         pending.extend(item.childItems())
     raise AssertionError(name)
+active_items = ()
+def observe_input_layout():
+    wait_for_native_layout(window, lambda: (window.contentItem(), *active_items))
+def wait_popup_receipt(predicate):
+    deadline = monotonic() + 3
+    while not predicate() and monotonic() < deadline:
+        QTest.qWait(1)
+    assert predicate(), "The originating popup lifecycle signal was not delivered"
+opened, closed = [], []
+for popup_name in ("stateValueDialog", "speedLimitDialog"):
+    popup = window.findChild(QObject, popup_name)
+    assert popup is not None
+    popup.opened.connect(lambda name=popup_name: opened.append(name))
+    popup.closed.connect(lambda name=popup_name: closed.append(name))
 def event(action, position, touch):
     if touch: getattr(QTest.touchEvent(window, device),action)(0,position,window).commit()
     elif action == "move": QTest.mouseMove(window,position)
     else: getattr(QTest,"mouse"+action.title())(window,Qt.LeftButton,pos=position)
-    QTest.qWait(20)
+    observe_input_layout()
 def destination(control, thumb, target):
     coordinates = json.loads(value(
         "(function(){var p=mapToItem(null," + str(thumb.x()+thumb.width()/2)
@@ -295,13 +324,16 @@ def destination(control, thumb, target):
 for width,height in ((720,1280),(639,800),(800,1280)):
     window.setWidth(width); window.setHeight(height)
     window.setProperty("mode","discrete")
+    active_items = ()
+    observe_input_layout()
     control = named("discrete")
     thumb = named("variableControlThumb")
+    active_items = (control, thumb)
     for maximum in (15,7):
         control.setProperty("maximumValue",maximum)
         for touch in (False,True):
             control.setProperty("value",0)
-            QTest.qWait(20)
+            observe_input_layout()
             before = feedback.calls
             position = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
             event("press",position,touch)
@@ -315,18 +347,22 @@ for width,height in ((720,1280),(639,800),(800,1280)):
             event("move",end,touch)
             assert feedback.calls == before + 2
             control.setProperty("value",3)
+            observe_input_layout()
             assert feedback.calls == before + 2, "Incoming state is not user movement"
             control.setEnabled(False)
             event("release",end,touch)
             assert feedback.calls == before + 2, "Cancellation and release must not tick"
             control.setEnabled(True)
     window.setProperty("mode","relative")
+    active_items = ()
+    observe_input_layout()
     control = named("relative")
     thumb = named("throttleThumb")
+    active_items = (control, thumb)
     for touch in (False,True):
         for direction in (-1,1):
             control.setProperty("value",0)
-            QTest.qWait(20)
+            observe_input_layout()
             before = len(feedback.levels)
             position = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
             event("press",position,touch)
@@ -345,9 +381,12 @@ for width,height in ((720,1280),(639,800),(800,1280)):
     window.setProperty("mode","operating")
     for direction in ("horizontal","vertical"):
         value("window.configureAnalog('"+direction+"')")
-        QTest.qWait(30)
+        active_items = ()
+        observe_input_layout()
         slider = named("accessoryAnalogSlider-boom")
         handle = slider.property("handle")
+        active_items = (slider, handle)
+        observe_input_layout()
         for touch in (False,True):
             before = len(feedback.levels)
             position = handle.mapToScene(handle.boundingRect().center()).toPoint()
@@ -370,13 +409,19 @@ for width,height in ((720,1280),(639,800),(800,1280)):
                                ("Effort",12,(16,24)),("RPM",2,(4,6)),("Speed Lim",10,(15,25))):
         for touch in (False,True):
             before = feedback.calls
+            popup_name = "speedLimitDialog" if kind == "Speed Lim" else "stateValueDialog"
+            popup = window.findChild(QObject, popup_name)
+            assert not popup.property("visible"), "The previous popup must finish closing before reopening"
+            opening = opened.count(popup_name)
             if kind == "Speed Lim":
                 value("limiter.openFor(10,31,'ENGINE 10',31)")
             else:
                 value("editor.openFor('"+kind+"',true,"+str(initial)+",'ENGINE 10',3)")
-            QTest.qWait(40)
+            wait_popup_receipt(lambda: opened.count(popup_name) == opening + 1)
             slider = named("speedLimitSlider" if kind == "Speed Lim" else "stateValueSlider")
             handle = slider.property("handle")
+            active_items = (slider, handle)
+            observe_input_layout()
             assert value("handle.objectName === 'cabValueSliderHandle'",slider)
             assert value("background.objectName === 'cabValueSliderTrough'",slider)
             assert value("handle.width >= 96 && handle.height >= 64",slider)
@@ -401,8 +446,11 @@ for width,height in ((720,1280),(639,800),(800,1280)):
             elif kind != "Mom":
                 assert value("editor.draftValue") == steps[-1]
             slider.setProperty("value",initial)
+            observe_input_layout()
             assert feedback.calls == before + 2, "Programmatic value changes must be silent"
+            closing = closed.count(popup_name)
             value("limiter.close()" if kind == "Speed Lim" else "editor.close()")
+            wait_popup_receipt(lambda: closed.count(popup_name) == closing + 1)
 
 window.close()
 print("SLIDER_LEVELS_OK")
@@ -416,3 +464,46 @@ def test_discrete_and_relative_pointer_sliders_tick_only_on_user_step_changes():
     assert "SLIDER_LEVELS_OK" in result.stdout
     assert "TypeError:" not in result.stderr
     assert "ReferenceError:" not in result.stderr
+
+
+# The injected namespace retains the literal public Qt test-helper name.
+# noinspection SpellCheckingInspection
+@pytest.mark.parametrize("delivery", ["current", "held", "old", "other", "duplicate"])
+def test_actual_popup_admission_requires_one_new_originating_lifecycle_signal(delivery):
+    import ast
+
+    tree = ast.parse(SLIDER_LEVELS)
+    wait = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "wait_popup_receipt")
+    opening_call = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "wait_popup_receipt"
+    )
+    now = [0.0]
+    opened = ["stateValueDialog"] if delivery == "old" else []
+    checkpoint = len(opened)
+
+    def pump(_milliseconds):
+        now[0] += 1
+        if now[0] == 1:
+            if delivery == "current":
+                opened.append("stateValueDialog")
+            elif delivery == "other":
+                opened.append("speedLimitDialog")
+            elif delivery == "duplicate":
+                opened.extend(["stateValueDialog", "stateValueDialog"])
+
+    namespace = {
+        "monotonic": lambda: now[0],
+        "QTest": SimpleNamespace(qWait=pump),
+        "opened": opened,
+        "popup_name": "stateValueDialog",
+        "opening": checkpoint,
+    }
+    exec(compile(ast.Module(body=[wait], type_ignores=[]), "<actual popup watchdog>", "exec"), namespace)
+    predicate = eval(compile(ast.Expression(opening_call.args[0]), "<actual popup receipt>", "eval"), namespace)
+    if delivery == "current":
+        namespace["wait_popup_receipt"](predicate)
+    else:
+        with pytest.raises(AssertionError, match="originating popup"):
+            namespace["wait_popup_receipt"](predicate)

@@ -22,6 +22,7 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.pdi.pdi_listener import PdiDispatcher
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.ops_controller import OpsController
+from tests.ui.worker_return_receipts import WorkerReturns, owner_waits_forbidden, release_and_return
 
 
 @pytest.fixture
@@ -163,9 +164,13 @@ def test_worker_submission_failure_clears_busy_on_gui_thread(setup_clear, monkey
     completed.assert_called_once_with(8, "cannot start")
 
 
-def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypatch, create_ops):
+@pytest.mark.parametrize(
+    "measure_latency", [False, pytest.param(True, marks=[pytest.mark.qt_gui, pytest.mark.qt_performance])]
+)
+def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypatch, create_ops, measure_latency):
     original, states, _, app = setup_clear
-    controller = create_ops(CommandScope[original.scope])
+    workers = WorkerReturns()
+    controller = create_ops(CommandScope[original.scope], submit=workers.submit)
     started, release, finished = Event(), Event(), Event()
     owner = get_ident()
     completed = Mock()
@@ -186,12 +191,15 @@ def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypa
     try:
         assert started.wait(1)
         begin = monotonic()
-        controller.close()
-        assert monotonic() - begin < 0.2
+        with owner_waits_forbidden(events=(release,), workers=tuple(workers.workers)):
+            controller.close()
+        elapsed = monotonic() - begin
+        if measure_latency:
+            assert elapsed < 0.2
         assert not finished.is_set()
     finally:
-        release.set()
-    assert finished.wait(1)
+        release_and_return(release, workers)
+    assert finished.is_set()
     app.processEvents()
     completed.assert_not_called()
 
@@ -231,6 +239,17 @@ from PySide6.QtTest import QTest
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.ops_controller import OpsController
+from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
+from tests.ui.worker_return_receipts import WorkerReturns, cleanup_owned
+
+def wait_until(predicate, timeout):
+    deadline = monotonic() + timeout
+    while not predicate() and monotonic() < deadline:
+        QTest.qWait(1)
+    assert predicate(), "The selected native completion did not arrive"
+
+workers = WorkerReturns()
+
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -259,7 +278,7 @@ with (
     patch("pytrain.pdi.pdi_listener.PdiDispatcher.is_built", return_value=False),
     patch.object(type(state), "clear", clear),
 ):
-    controller = OpsController(scope)
+    controller = OpsController(scope, submit=workers.submit)
     controller.clearFinished.connect(lambda address, error: results.append((address, error, get_ident())))
     engine = QQmlEngine()
     path = Path(sys.argv[2]) / "src/pytrain_ui/qt/qml/OpsView.qml"
@@ -276,25 +295,30 @@ with (
                                "editSwitch(8)" if scope.name == "SWITCH" else "editRoute(8)")
     expression.evaluate()
     assert not expression.hasError(), expression.error().toString()
-    QTest.qWait(100)
+    wait_for_native_layout(window, lambda: (panel,))
     buttons = [item for item in panel.findChildren(QObject)
                if item.property("text") == "Clear" and item.property("delay") == 3000
                and item.property("visible") and item.property("enabled")]
     assert len(buttons) == 1, len(buttons)
     button = buttons[0]
+    button, _native_point = wait_for_native_target(window, lambda: button)
     point = button.mapToScene(QPointF(button.width()/2, button.height()/2)).toPoint()
     popup_name = "routeBuilder" if scope.name == "ROUTE" else "switchEditor"
     popup = next(item for item in panel.findChildren(QObject) if item.objectName() == popup_name)
     QTest.mouseClick(window, Qt.LeftButton, pos=point)
-    QTest.qWait(100)
     assert not calls, "A tap must not clear a record"
+    popup_closed = []
+    popup.closed.connect(lambda: popup_closed.append(True))
     timer = QTimer()
     timer.setInterval(10)
     timer.timeout.connect(lambda: ticks.append(get_ident()))
     timer.start()
+    activations = []
+    button.activated.connect(lambda: activations.append(True))
+    assert button.property("delay") == 3000
     try:
         QTest.mousePress(window, Qt.LeftButton, pos=point)
-        QTest.qWait(3200)
+        wait_until(lambda: bool(activations) and started.is_set(), 3.2)
         assert started.is_set(), "The hold did not start cleanup"
         assert controller.clearBusy
         assert popup.property("visible"), "The editor closed before cleanup finished"
@@ -302,7 +326,7 @@ with (
         before = len(ticks)
         controller.reload()
         controller.commandReceived.emit(8, scope.name)
-        QTest.qWait(100)
+        wait_until(lambda: len(ticks) >= before + 2, 0.1)
         assert len(ticks) >= before + 2, "Roster refresh blocked on cleanup's state lock"
         QTest.mouseRelease(window, Qt.LeftButton, pos=point)
         release.set()
@@ -313,15 +337,14 @@ with (
         assert results == [(8, expected_error, owner)], results
         assert calls == [dict(notify=True, clear_db=True)]
         assert not controller.clearBusy
-        QTest.qWait(50)
+        if not expected_error:
+            wait_until(lambda: bool(popup_closed), 2)
+        wait_for_native_layout(window, lambda: (panel,))
         assert bool(popup.property("visible")) == bool(expected_error)
         if expected_error:
             assert button.property("enabled"), "Failed cleanup must permit another hold"
     finally:
-        release.set()
-        timer.stop()
-        controller.close()
-        window.close()
+        cleanup_owned(release.set, workers.returned, timer.stop, controller.close, window.close)
 print("OPS_CLEAR_OK")
 """
 

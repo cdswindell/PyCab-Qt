@@ -16,7 +16,8 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 from pytrain.protocol.constants import CommandScope
 from src.pytrain_ui.qt.app import run_cab, run_deck
-from tests.ui.native_deck_support import native_window, populate_deck_store, wait_until, when_native_ready
+from tests.ui.native_deck_support import native_window, populate_deck_store, wait_for_native_layout, when_native_ready
+from tests.ui.native_accessory_timing import observed_signal
 
 kind, scale = sys.argv[1], float(sys.argv[2])
 width, height = (1280, 800) if kind == 'deck' else (720, 1280)
@@ -37,12 +38,14 @@ def create_application(argv):
             assert (window.width(), window.height()) == (width, height)
             surface = window.findChild(QObject, 'cabScaledSurface')
             assert surface is not None
+            wait_for_native_layout(window, lambda: (surface,))
             assert abs(surface.width() * scale - width) < 0.01
             assert abs(surface.height() * scale - height) < 0.01
             assert surface.property('scale') == scale
             workspace = window.property('leftPane' if kind == 'deck' else 'workspace')
             scope_bar = workspace.findChild(QObject, 'cabScopeBar')
             assert scope_bar is not None and scope_bar.isVisible()
+            wait_for_native_layout(window, lambda: (surface, scope_bar))
             origin = scope_bar.mapToScene(QPointF(0, 0))
             edge = scope_bar.mapToScene(QPointF(scope_bar.width(), scope_bar.height()))
             assert abs(edge.y() - origin.y() - scope_bar.height() * scale) < 0.01
@@ -59,9 +62,12 @@ def create_application(argv):
                     assert 0 <= start.y() < end.y() <= window.height()
             check_emergency_keys()
             menu = workspace.findChild(QObject, 'cabNavigationMenu')
-            assert QMetaObject.invokeMethod(menu, 'open', Qt.DirectConnection)
+            with observed_signal(menu.opened) as opened:
+                assert QMetaObject.invokeMethod(menu, 'open', Qt.DirectConnection)
+                opened.wait()
             close = workspace.findChild(QObject, 'cabNavigationCloseButton')
-            wait_until(lambda: menu.property('opened') and close.isVisible() and close.isEnabled())
+            wait_for_native_layout(window, lambda: (surface, scope_bar, menu.property('contentItem'), close))
+            assert menu.property('opened') and close.isVisible() and close.isEnabled()
             check_emergency_keys()
             overlay = close.parentItem()
             while overlay is not None and overlay.metaObject().className() != 'QQuickOverlay':
@@ -74,18 +80,26 @@ def create_application(argv):
             assert abs(bottom_right.y() - top_left.y() - close.height() * scale) < 0.01
             assert 0 <= top_left.x() < bottom_right.x() <= width
             assert 0 <= top_left.y() < bottom_right.y() <= height
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
-                             close.mapToScene(close.boundingRect().center()).toPoint())
-            wait_until(lambda: not menu.property('visible'))
+            with observed_signal(menu.closed) as closed:
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                                 close.mapToScene(close.boundingRect().center()).toPoint())
+                closed.wait()
+            assert not menu.property('visible')
             # Resizing must preserve logical coverage; no stale overlay dimensions.
             window.setWidth(width + 120)
-            wait_until(lambda: abs(surface.width() * scale - window.width()) < 0.01)
-            assert QMetaObject.invokeMethod(menu, 'open', Qt.DirectConnection)
-            wait_until(lambda: menu.property('opened'))
+            wait_for_native_layout(window, lambda: (surface, scope_bar))
+            assert abs(surface.width() * scale - window.width()) < 0.01
+            with observed_signal(menu.opened) as opened:
+                assert QMetaObject.invokeMethod(menu, 'open', Qt.DirectConnection)
+                opened.wait()
+            wait_for_native_layout(window, lambda: (surface, scope_bar, menu.property('contentItem'), close))
+            assert menu.property('opened')
             assert close.mapToScene(close.boundingRect().bottomRight()).x() <= window.width()
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
-                             close.mapToScene(close.boundingRect().center()).toPoint())
-            wait_until(lambda: not menu.property('visible'))
+            with observed_signal(menu.closed) as closed:
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                                 close.mapToScene(close.boundingRect().center()).toPoint())
+                closed.wait()
+            assert not menu.property('visible')
         except Exception:
             traceback.print_exc()
             failures.append(True)

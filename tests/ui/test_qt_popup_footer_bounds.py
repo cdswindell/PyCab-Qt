@@ -17,7 +17,9 @@ from PySide6.QtCore import QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlEngine, QQmlExpression
 from PySide6.QtQuickControls2 import QQuickStyle
-from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.native_accessory_timing import observed_signal
+from tests.ui.native_pointer_timing import pointer_event
 from shiboken6 import delete, isValid
 
 QQuickStyle.setStyle("Basic")
@@ -98,6 +100,26 @@ def buttons(popup):
             if item.isVisible() and item.metaObject().indexOfSignal("clicked()") >= 0]
 
 
+def scene():
+    wait_for_native_layout(window, lambda: [item for item in descendants(window.contentItem())
+        if item.isVisible() and item.width() > 0 and item.height() > 0])
+
+
+def open_popup(popup_name, operation):
+    popup = value(popup_name)
+    assert not popup.property("opened")
+    with observed_signal(popup.opened) as opened:
+        value(operation)
+        opened.wait()
+    scene()
+
+
+def click(item):
+    position = item.mapToScene(item.boundingRect().center())
+    pointer_event(window, position, "press")
+    pointer_event(window, position, "release")
+
+
 def check(popup_name, labels):
     popup = value(popup_name)
     assert popup.property("visible"), popup_name
@@ -115,35 +137,35 @@ def check(popup_name, labels):
     if profile == "deck":
         stop = window.findChild(QObject, "popupTestStopSlot")
         previous = window.property("stopHits")
-        QTest.mouseClick(window, Qt.LeftButton, pos=stop.mapToScene(stop.boundingRect().center()).toPoint())
-        QTest.qWait(20)
+        with observed_signal(stop.clicked) as clicked:
+            click(stop)
+            clicked.wait()
+        scene()
         assert window.property("stopHits") == previous + 1
         assert popup.property("visible"), "Emergency halt must not dismiss the editor"
     close = next(item for item in found if item.property("text") in {"Close", "Cancel"})
-    QTest.mouseClick(window, Qt.LeftButton, pos=close.mapToScene(close.boundingRect().center()).toPoint())
-    QTest.qWait(20)
+    with observed_signal(popup.closed) as closed:
+        click(close)
+        closed.wait()
+    scene()
     assert not popup.property("visible"), (popup_name, "Footer Close/Cancel must remain clickable")
 
 
 value('pane.deckPane=' + str(profile == "deck").lower() + ';pane.steamDeckLayout=pane.deckPane')
-QTest.qWait(60)
-value('speedLimit.openFor(10,199,"ENGINE 31",199)')
-QTest.qWait(60)
+scene()
+open_popup("speedLimit", 'speedLimit.openFor(10,199,"ENGINE 31",199)')
 for item in buttons(value("speedLimit")):
     assert item.height() >= 44, ("Speed Limit", item.property("text"), item.height())
 check("speedLimit", {"Clear", "Close"})
 for kind in ("Mom", "Smoke", "Brake", "Effort", "RPM"):
-    value('stateValue.openFor("' + kind + '",true,3,"ENGINE 31",3)')
-    QTest.qWait(45)
+    open_popup("stateValue", 'stateValue.openFor("' + kind + '",true,3,"ENGINE 31",3)')
     labels = {"Close"} if kind in {"Mom", "Smoke"} else {
         "Close", "Set", "Off" if kind == "Brake" else "Default"}
     check("stateValue", labels)
-value("bellHorn.openOptions()")
-QTest.qWait(45)
+open_popup("bellHorn", "bellHorn.openOptions()")
 check("bellHorn", {"Close"})
-value('keyboard.openWithText("Thirty-two-character roster name");'
+open_popup("keyboard", 'keyboard.openWithText("Thirty-two-character roster name");'
       'keyboard.errorText="Please review this name before saving the current record."')
-QTest.qWait(60)
 check("keyboard", {"Clear", "Cancel", "Done"})
 retired = []
 window.destroyed.connect(lambda: retired.append("window"))

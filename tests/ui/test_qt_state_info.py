@@ -1,22 +1,21 @@
 """Exercise the Qt StateInfo draft and Base 3 record actions without hardware."""
 
-from copy import copy
 import os
 import subprocess
 import sys
+from copy import copy
 from pathlib import Path
 from time import monotonic, sleep
 from unittest.mock import ANY, Mock
 
 import pytest
-
 from pytrain.comm.command_listener import CommandDispatcher
+from pytrain.controls.lcs_device_registry import AMC2, ASC2, BPC2, SENSOR_TRACK
+from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain.db.component_state import ComponentState, ComponentStateDict, SwitchState
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.engine_state import TrainState
 from pytrain.db.state_changes import StateChange
-from pytrain.controls.lcs_device_registry import AMC2, ASC2, BPC2, SENSOR_TRACK
-from pytrain.controls.lcs_id_map import LcsOccupant
 from pytrain.pdi.amc2_req import Amc2Req
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.base_req import BaseReq
@@ -26,7 +25,10 @@ from pytrain.pdi.pdi_listener import PdiDispatcher
 from pytrain.pdi.pdi_req import PdiReq
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CommandScope
-from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum, TMCC1SwitchCommandEnum
+from pytrain.protocol.tmcc1.tmcc1_constants import (
+    TMCC1AuxCommandEnum,
+    TMCC1SwitchCommandEnum,
+)
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from tests.ui.test_qt_record_transactions import records as records
 
@@ -34,9 +36,14 @@ from tests.ui.test_qt_record_transactions import records as records
 # These observers read owner-thread publication and binding state without forcing a refresh.
 # noinspection PyProtectedMember
 class InfoPublication:
-    def __init__(self, controller):
+    def __init__(self, controller, *, reads=None):
         from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 
+        loader = controller._snapshot_loader
+        if reads is not None:
+            assert loader is not None and loader._read == reads.read and loader._submit == reads.submit, (
+                "The shared Info receipts must belong to the actual current loader"
+            )
         self.controller = controller
         self._active = True
         self._publish_was_instance = "_publish" in vars(controller)
@@ -45,6 +52,7 @@ class InfoPublication:
         self._apply_hook = self._original_apply = None
         self.publications = []
         self.reads = None
+        self._owns_reads = reads is None
         self.applied = []
         original = controller._publish
 
@@ -57,8 +65,9 @@ class InfoPublication:
         controller._publish = published
         loader = controller._snapshot_loader
         if loader is not None:
-            self.reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
-            loader._read, loader._submit = self.reads.read, self.reads.submit
+            self.reads = reads or SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+            if self._owns_reads:
+                loader._read, loader._submit = self.reads.read, self.reads.submit
             original_apply = controller._apply_info
             loader.ready.disconnect(original_apply)
 
@@ -70,7 +79,8 @@ class InfoPublication:
 
             self._apply_hook, self._original_apply = applied, original_apply
             loader.ready.connect(applied)
-            loader.ready.connect(self.reads.published)
+            if self._owns_reads:
+                loader.ready.connect(self.reads.published)
         # Equivalent already-published data remains usable without manufacturing a reload.
         self.initial = (self.token(), dict(controller.model), controller._record_state)
 
@@ -90,7 +100,7 @@ class InfoPublication:
         if loader is not None:
             loader.close()
             wait_until(
-                lambda: all(request.worker_finished.is_set() for request in reads.requests),
+                lambda: all(reads.worker_returned(request) for request in reads.requests),
                 "The observed Info workers did not retire",
             )
             read_errors = [
@@ -104,11 +114,14 @@ class InfoPublication:
             QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
             if counts != (len(self.publications), len(self.applied)):
                 problems.append("Closed Info must discard queued results")
-            disconnected = (loader.ready.disconnect(self._apply_hook), loader.ready.disconnect(reads.published))
+            disconnected = [loader.ready.disconnect(self._apply_hook)]
+            if self._owns_reads:
+                disconnected.append(loader.ready.disconnect(reads.published))
             if any(result is False for result in disconnected):
                 problems.append("An Info observer disconnect returned False")
             loader.ready.connect(self._original_apply)
-            loader._read, loader._submit = reads._read, reads._submit
+            if self._owns_reads:
+                loader._read, loader._submit = reads._read, reads._submit
         self._active = False
         assert owner._publish is self._publish_hook, "The scoped Info hook was replaced unexpectedly"
         if self._publish_was_instance:
@@ -124,7 +137,12 @@ class InfoPublication:
 
     def token(self):
         owner = self.controller
-        return owner._view_generation, owner._read_revision, owner._scope.name, owner._id
+        return (
+            owner._view_generation,
+            owner._read_revision,
+            owner._scope.name,
+            owner._id,
+        )
 
     def checkpoint(self):
         return len(self.publications), len(self.reads.requests) if self.reads is not None else 0
@@ -173,7 +191,17 @@ def info_panel(details, controller):
 
 
 def admit_info_view(
-    observation, window, workspace, resolve, scope, address, record, *, after=None, waiter=None, layout=None
+    observation,
+    window,
+    workspace,
+    resolve,
+    scope,
+    address,
+    record,
+    *,
+    after=None,
+    waiter=None,
+    layout=None,
 ):
     from tests.ui.native_deck_support import wait_for_native_layout, wait_until
 
@@ -229,7 +257,11 @@ def inline_action(work, completed):
 def state_info(monkeypatch):
     module = pytest.importorskip("pytrain_ui.qt.state_info_controller")
     states = ComponentStateDict(CommandScope.ENGINE)
-    monkeypatch.setattr(ComponentStateStore, "get_state", lambda _scope, address, create=False: states.get(address))
+    monkeypatch.setattr(
+        ComponentStateStore,
+        "get_state",
+        lambda _scope, address, create=False: states.get(address),
+    )
     return module.StateInfoController(action_submit=inline_action), states
 
 
@@ -257,7 +289,10 @@ def populate(state, name: str, number: str) -> None:
     # The dynamic PDI enum member is a PdiCommand at runtime.
     # noinspection PyTypeChecker
     request = BaseReq(
-        state.tmcc_id, PdiCommand.BASE_MEMORY, scope=CommandScope.ENGINE, data_bytes=state.comp_data.as_bytes()
+        state.tmcc_id,
+        PdiCommand.BASE_MEMORY,
+        scope=CommandScope.ENGINE,
+        data_bytes=state.comp_data.as_bytes(),
     )
     state.update(BaseReq(request.as_bytes))
 
@@ -269,7 +304,12 @@ def identity_readback(state, name, number):
     data.road_number = number
     # The dynamic PDI enum member is a PdiCommand at runtime.
     # noinspection PyTypeChecker
-    packet = BaseReq(state.tmcc_id, PdiCommand.BASE_MEMORY, scope=state.scope, data_bytes=data.as_bytes())
+    packet = BaseReq(
+        state.tmcc_id,
+        PdiCommand.BASE_MEMORY,
+        scope=state.scope,
+        data_bytes=data.as_bytes(),
+    )
     state.update(BaseReq(packet.as_bytes))
 
 
@@ -319,7 +359,9 @@ def test_four_digit_set_address_is_explicit_and_cancel_discards_draft(state_info
     assert controller.model["identity"][0]["value"] == "Engine 2468"
 
 
-def test_discovery_finishes_once_before_reentrant_cab_selection_refresh(state_info) -> None:
+def test_discovery_finishes_once_before_reentrant_cab_selection_refresh(
+    state_info,
+) -> None:
     controller, states = state_info
     controller.openFor("ENGINE", 8, True)
     populate(states[8], "Discovered Locomotive", "0084")
@@ -342,7 +384,9 @@ def test_discovery_finishes_once_before_reentrant_cab_selection_refresh(state_in
     assert controller.model == {}, "A closed creation panel must not restore its stale model"
 
 
-def test_metadata_arriving_before_creation_opens_completes_discovery(state_info) -> None:
+def test_metadata_arriving_before_creation_opens_completes_discovery(
+    state_info,
+) -> None:
     controller, states = state_info
     populate(states[8], "Discovered Locomotive", "0084")
     ready = Mock(side_effect=lambda _scope, _address: controller.close())
@@ -392,7 +436,9 @@ def test_late_discovery_refreshes_unedited_fields_without_interrupting_edits(sta
         assert not controller.model["creating"]
 
 
-def test_closing_during_the_completed_model_notification_cancels_navigation(state_info) -> None:
+def test_closing_during_the_completed_model_notification_cancels_navigation(
+    state_info,
+) -> None:
     controller, states = state_info
     controller.openFor("ENGINE", 8, True)
     populate(states[8], "Discovered Locomotive", "0084")
@@ -472,7 +518,13 @@ def test_amc2_state_info_reads_module_configuration_and_protects_clear(monkeypat
         state._road_name = "Wind Turbine #3"
         # noinspection PyProtectedMember
         state._road_number = "26"
-    occupant = LcsOccupant(config.tmcc_id, AMC2, AMC2.mode_for_pdi_mode(config.access_type.value), 1, config=config)
+    occupant = LcsOccupant(
+        config.tmcc_id,
+        AMC2,
+        AMC2.mode_for_pdi_mode(config.access_type.value),
+        1,
+        config=config,
+    )
     monkeypatch.setattr(ComponentStateStore, "get_state", Mock(return_value=state))
     monkeypatch.setitem(vars(module), "occupants_of", lambda *_args, **_kwargs: [occupant])
     clear = Mock()
@@ -486,7 +538,11 @@ def test_amc2_state_info_reads_module_configuration_and_protects_clear(monkeypat
     else:
         query.assert_called_once()
         request = query.call_args.args[0]
-        assert (request.tmcc_id, request.scope, request.pdi_command) == (config.tmcc_id, scope, PdiCommand.BASE_MEMORY)
+        assert (request.tmcc_id, request.scope, request.pdi_command) == (
+            config.tmcc_id,
+            scope,
+            PdiCommand.BASE_MEMORY,
+        )
         assert {row["key"]: row["value"] for row in controller.model["identity"]} == {
             "name": "",
             "number": str(config.tmcc_id).zfill(4),
@@ -575,7 +631,9 @@ def test_tmcc_accessory_state_info_edits_identity_inline_and_can_clear(monkeypat
     controller.shutdown()
 
 
-def test_sensor_track_state_info_edits_accessory_identity_and_uses_sensor_board(monkeypatch) -> None:
+def test_sensor_track_state_info_edits_accessory_identity_and_uses_sensor_board(
+    monkeypatch,
+) -> None:
     module = pytest.importorskip("pytrain_ui.qt.state_info_controller")
     address = 50
     accessory = ComponentStateDict(CommandScope.ACC)[address]
@@ -585,12 +643,23 @@ def test_sensor_track_state_info_edits_accessory_identity_and_uses_sensor_board(
     sensor = ComponentStateDict(CommandScope.IRDA)[address]
     config = PdiReq.from_bytes(bytes.fromhex("d13232033200000005ffff64df"))
     sensor.update(config)
-    occupant = LcsOccupant(address, SENSOR_TRACK, SENSOR_TRACK.modes[0], 1, scope=CommandScope.IRDA, config=config)
+    occupant = LcsOccupant(
+        address,
+        SENSOR_TRACK,
+        SENSOR_TRACK.modes[0],
+        1,
+        scope=CommandScope.IRDA,
+        config=config,
+    )
     monkeypatch.setitem(vars(module), "occupants_of", lambda *_args, **_kwargs: [occupant])
     sensor.update(PdiReq.from_bytes(bytes.fromhex("d132320102030096df")))
     sensor.update(PdiReq.from_bytes(bytes.fromhex("d1323204b101006f77df")))
     states = {CommandScope.ACC: accessory, CommandScope.IRDA: sensor}
-    monkeypatch.setattr(ComponentStateStore, "get_state", lambda scope, _address, create=False: states.get(scope))
+    monkeypatch.setattr(
+        ComponentStateStore,
+        "get_state",
+        lambda scope, _address, create=False: states.get(scope),
+    )
     write = Mock()
     monkeypatch.setattr(BaseReq, "process_sync_reqs", write)
     controller = module.StateInfoController(action_submit=inline_action)
@@ -667,7 +736,13 @@ def test_relay_state_info_shows_module_configuration_and_saves_port_identity(
     port.comp_data.road_number = "3"
     assert isinstance(config, (Asc2Req, Bpc2Req))
     occupant = LcsOccupant(
-        base_id, device, device.mode_for_pdi_mode(config.mode), 8, scope=scope, state=base, config=config
+        base_id,
+        device,
+        device.mode_for_pdi_mode(config.mode),
+        8,
+        scope=scope,
+        state=base,
+        config=config,
     )
     monkeypatch.setitem(vars(module), "occupants_of", lambda address, **_kwargs: [occupant.at(address)])
     writes = Mock()
@@ -686,7 +761,10 @@ def test_relay_state_info_shows_module_configuration_and_saves_port_identity(
         **details,
     }
     assert {row["label"]: row["value"] for row in controller.model["lcsBoard"]}["Firmware"] == firmware
-    assert {row["key"]: row["value"] for row in controller.model["identity"]} == {"name": "Loader", "number": "0003"}
+    assert {row["key"]: row["value"] for row in controller.model["identity"]} == {
+        "name": "Loader",
+        "number": "0003",
+    }
     writes.assert_not_called()
 
     assert controller.saveAccessoryIdentity({"number": "81"})
@@ -700,7 +778,9 @@ def test_relay_state_info_shows_module_configuration_and_saves_port_identity(
     assert port.comp_data.road_number == "0081"
 
 
-def test_add_accessory_sends_set_address_before_base_identity_writes(monkeypatch) -> None:
+def test_add_accessory_sends_set_address_before_base_identity_writes(
+    monkeypatch,
+) -> None:
     module = pytest.importorskip("pytrain_ui.qt.state_info_controller")
     scope = CommandScope.ACC
     states = ComponentStateDict(scope)
@@ -711,7 +791,11 @@ def test_add_accessory_sends_set_address_before_base_identity_writes(monkeypatch
             (states[address] if create else states.get(address)) if requested_scope == scope else None
         ),
     )
-    monkeypatch.setitem(vars(module), "occupants_of", lambda address, **_kwargs: [object()] if address == 33 else [])
+    monkeypatch.setitem(
+        vars(module),
+        "occupants_of",
+        lambda address, **_kwargs: [object()] if address == 33 else [],
+    )
     calls = Mock()
     monkeypatch.setattr(CommandReq, "send", lambda packet: calls.program(packet))
     monkeypatch.setattr(BaseReq, "process_sync_reqs", calls.write)
@@ -730,11 +814,23 @@ def test_add_accessory_sends_set_address_before_base_identity_writes(monkeypatch
 
     assert [call[0] for call in calls.mock_calls] == ["program", "write", "ready"]
     command = calls.program.call_args.args[0]
-    assert (command.command, command.scope, command.address) == (TMCC1AuxCommandEnum.SET_ADDRESS, scope, 4)
+    assert (command.command, command.scope, command.address) == (
+        TMCC1AuxCommandEnum.SET_ADDRESS,
+        scope,
+        4,
+    )
     name, number, state = calls.write.call_args.args[0]
-    assert (name.scope, name.tmcc_id, number.scope, number.tmcc_id) == (scope, 4, scope, 4)
+    assert (name.scope, name.tmcc_id, number.scope, number.tmcc_id) == (
+        scope,
+        4,
+        scope,
+        4,
+    )
     assert state is states[4]
-    assert (state.comp_data.road_name, state.comp_data.road_number) == ("Conveyor", "0004")
+    assert (state.comp_data.road_name, state.comp_data.road_number) == (
+        "Conveyor",
+        "0004",
+    )
     calls.ready.assert_called_once_with("ACC", 4)
 
     calls.reset_mock()
@@ -742,7 +838,10 @@ def test_add_accessory_sends_set_address_before_base_identity_writes(monkeypatch
     assert not controller.addAccessory(4, "Replacement", "5", False)
     assert not calls.mock_calls
     assert controller.addAccessory(4, "Replacement", "5", True)
-    assert (state.comp_data.road_name, state.comp_data.road_number) == ("Replacement", "0005")
+    assert (state.comp_data.road_name, state.comp_data.road_number) == (
+        "Replacement",
+        "0005",
+    )
 
 
 @pytest.mark.parametrize("mode,has_record", [(2, True), (3, False)])
@@ -760,10 +859,18 @@ def test_add_asc2_switch_saves_identity_without_programming(monkeypatch, mode, h
         return states[address] if create else states.get(address)
 
     monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
-    monkeypatch.setattr(ComponentStateStore, "get", Mock(return_value=Mock(get_all=lambda _: list(states.values()))))
+    monkeypatch.setattr(
+        ComponentStateStore,
+        "get",
+        Mock(return_value=Mock(get_all=lambda _: list(states.values()))),
+    )
     monkeypatch.setattr(CommandDispatcher, "get", Mock(return_value=Mock()))
     monkeypatch.setattr(PdiDispatcher, "is_built", lambda: False)
-    monkeypatch.setitem(vars(module), "occupants_of", lambda address, **_: [occupant] if address == 19 else [])
+    monkeypatch.setitem(
+        vars(module),
+        "occupants_of",
+        lambda address, **_: [occupant] if address == 19 else [],
+    )
     dispatch = Mock()
     program = Mock()
     monkeypatch.setattr(BaseReq, "process_sync_reqs", dispatch)
@@ -1510,7 +1617,11 @@ def test_cab_and_accessory_info_tabs_preserve_navigation_and_confirm_discard() -
     # The diagnostic preamble uses Python's exact standard-library module name.
     # noinspection SpellCheckingInspection
     result = subprocess.run(
-        [sys.executable, "-c", "import faulthandler; faulthandler.dump_traceback_later(50)\n" + INFO_TABS_CHILD],
+        [
+            sys.executable,
+            "-c",
+            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + INFO_TABS_CHILD,
+        ],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
@@ -1526,7 +1637,15 @@ def test_cab_and_accessory_info_tabs_preserve_navigation_and_confirm_discard() -
 # noinspection PyProtectedMember
 @pytest.mark.parametrize(
     "edge",
-    ["withheld", "returned_undelivered", "prior_generation", "revision", "wrong_pane", "bound", "already_current"],
+    [
+        "withheld",
+        "returned_undelivered",
+        "prior_generation",
+        "revision",
+        "wrong_pane",
+        "bound",
+        "already_current",
+    ],
 )
 def test_info_admission_requires_current_publication_and_owning_view(records, edge):
     from pytrain_ui.qt.state_info_controller import StateInfoController
@@ -1537,7 +1656,8 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
     jobs = []
     controller._snapshot_loader._submit = jobs.append
     pending = PendingSnapshots(controller._snapshot_loader)
-    observed = InfoPublication(controller)
+    observed = InfoPublication(controller, reads=pending.receipts)
+    assert observed.reads is pending.receipts
     workspace, other_workspace = object(), Mock()
     other_workspace.parentItem.return_value = None
     state = states[CommandScope.ENGINE][8]
@@ -1556,7 +1676,7 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
         controller.openFor("ENGINE", 8, False)
         request = pending.start()
         if edge != "withheld":
-            jobs.pop(0)()
+            observed.reads.run_inline(jobs.pop(0))
             assert pending.receipts.worker_complete(request)
             if edge != "returned_undelivered":
                 pending.deliver(request)
@@ -1568,19 +1688,36 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
         if edge == "already_current":
             # Equivalent valid data remains admissible while an ordinary refresh is queued.
             controller.refresh(False)
-        arguments = (observed, object(), workspace, lambda: (panel,), "ENGINE", 8, state)
-        if edge in {"withheld", "returned_undelivered", "prior_generation", "revision", "wrong_pane"}:
+        arguments = (
+            observed,
+            object(),
+            workspace,
+            lambda: (panel,),
+            "ENGINE",
+            8,
+            state,
+        )
+        if edge in {
+            "withheld",
+            "returned_undelivered",
+            "prior_generation",
+            "revision",
+            "wrong_pane",
+        }:
             with pytest.raises(AssertionError, match="Current Info admission rejected"):
                 admit_info_view(*arguments, waiter=wait_current, layout=operations.layout)
             operations.layout.assert_not_called()
         else:
             assert admit_info_view(*arguments, waiter=wait_current, layout=operations.layout) == (panel,)
-            assert [operation[0] for operation in operations.mock_calls] == ["wait", "layout"]
+            assert [operation[0] for operation in operations.mock_calls] == [
+                "wait",
+                "layout",
+            ]
             operations.layout.assert_called_once_with(arguments[1], arguments[3])
     finally:
         controller.close()
         while jobs:
-            jobs.pop(0)()
+            observed.reads.run_inline(jobs.pop(0))
         pending.close(app)
         observed.close()
         controller.shutdown()
@@ -1616,17 +1753,18 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
     jobs = []
     controller._snapshot_loader._submit = jobs.append
     pending = PendingSnapshots(controller._snapshot_loader)
-    observed = InfoPublication(controller)
+    observed = InfoPublication(controller, reads=pending.receipts)
+    assert observed.reads is pending.receipts
     try:
         controller.openFor("ENGINE", 8, False)
         first = pending.start()
-        jobs.pop(0)()
+        observed.reads.run_inline(jobs.pop(0))
         pending.deliver(first)
         assert observed.current("ENGINE", 8, state)
         original_identity = controller.model["identity"]
         controller.refresh(True)
         prior_queued = pending.start()
-        jobs.pop(0)()
+        observed.reads.run_inline(jobs.pop(0))
         assert pending.receipts.worker_complete(prior_queued)
         checkpoint = observed.checkpoint()
         pending.deliver(prior_queued)
@@ -1634,7 +1772,7 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
         controller.refresh(True)
         second = pending.start()
         assert not observed.current("ENGINE", 8, state, after=checkpoint)
-        jobs.pop(0)()
+        observed.reads.run_inline(jobs.pop(0))
         assert pending.receipts.worker_complete(second)
         assert second.result is not first.result
         assert not observed.current("ENGINE", 8, state, after=checkpoint)
@@ -1644,7 +1782,7 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
     finally:
         controller.close()
         while jobs:
-            jobs.pop(0)()
+            observed.reads.run_inline(jobs.pop(0))
         pending.close(app)
         observed.close()
         controller.shutdown()
@@ -1670,7 +1808,11 @@ def test_add_accessory_fresh_admission_rejects_no_op_and_held_publication(state_
     workspace = object()
     panel = Mock()
     panel.parentItem.return_value = workspace
-    values = {"controller": controller, "record": dict(controller.model), "accessoryDraftId": 0}
+    values = {
+        "controller": controller,
+        "record": dict(controller.model),
+        "accessoryDraftId": 0,
+    }
     panel.property.side_effect = values.get
     display = Mock(return_value=(panel,))
 
@@ -1726,7 +1868,15 @@ def test_info_admission_failure_diagnostics_preserve_original_error(state_info, 
     try:
         with pytest.raises(AssertionError, match="Original current-view admission failure") as failure:
             admit_info_view(
-                observed, object(), workspace, resolve, "ENGINE", 8, state, waiter=wait_current, layout=display
+                observed,
+                object(),
+                workspace,
+                resolve,
+                "ENGINE",
+                8,
+                state,
+                waiter=wait_current,
+                layout=display,
             )
         assert any("intent" in note for note in failure.value.__notes__)
         resolve.assert_called_once_with()
@@ -1742,9 +1892,10 @@ def test_info_admission_failure_diagnostics_preserve_original_error(state_info, 
 @pytest.mark.parametrize("instance_hook", [False, True])
 def test_info_observer_teardown_restores_lookup_and_releases_scope(records, instance_hook):
     from weakref import ref
+
     from PySide6.QtCore import QCoreApplication, QEvent
-    from shiboken6 import isValid
     from pytrain_ui.qt.state_info_controller import StateInfoController
+    from shiboken6 import isValid
 
     _app, _states = records
     controller = StateInfoController(background_refresh=True, action_submit=inline_action)
@@ -1759,7 +1910,7 @@ def test_info_observer_teardown_restores_lookup_and_releases_scope(records, inst
     controller.openFor("ENGINE", 8, False)
     loader._timer.stop()
     loader._start()
-    jobs.pop(0)()
+    observed.reads.run_inline(jobs.pop(0))
     assert observed.reads.worker_complete(observed.reads.requests[0])
     context = observed.reads.requests[0].result
     saved_publish, saved_apply = controller._publish, observed._apply_hook
@@ -1815,7 +1966,7 @@ def test_info_observer_teardown_rejects_an_unreturned_selected_worker(records, m
         with pytest.raises(AssertionError, match="observed Info workers did not retire"):
             observed.close()
     assert observed._active and controller._publish is observed._publish_hook
-    jobs.pop(0)()
+    observed.reads.run_inline(jobs.pop(0))
     controller.close()
     assert controller.model == {}
     observed.close()
@@ -1827,6 +1978,7 @@ def test_info_observer_teardown_rejects_an_unreturned_selected_worker(records, m
 # noinspection PyProtectedMember
 def test_info_observer_restores_hooks_after_a_failed_terminal_read(records):
     from weakref import ref
+
     from pytrain_ui.qt.state_info_controller import StateInfoController
 
     _app, _states = records
@@ -1840,7 +1992,7 @@ def test_info_observer_restores_hooks_after_a_failed_terminal_read(records):
     controller.openFor("ENGINE", 8, False)
     loader._timer.stop()
     loader._start()
-    jobs.pop(0)()
+    observed.reads.run_inline(jobs.pop(0))
     receipt = observed.reads.requests[0]
     assert receipt.worker_finished.is_set() and not receipt.read_finished.is_set()
     assert receipt.error == "OSError"
@@ -1861,6 +2013,7 @@ def test_info_observer_restores_hooks_after_a_failed_terminal_read(records):
 # noinspection PyProtectedMember
 def test_info_observer_reports_false_disconnect_after_restoring_scope(records, monkeypatch):
     from weakref import ref
+
     from pytrain_ui.qt.state_info_controller import StateInfoController
 
     _app, _states = records
@@ -1885,3 +2038,25 @@ def test_info_observer_reports_false_disconnect_after_restoring_scope(records, m
     assert observer_ref() is None
     controller.close()
     controller.shutdown()
+
+
+# The constructor must reject foreign ownership before installing any callbacks.
+# noinspection PyProtectedMember
+def test_info_publication_rejects_foreign_shared_receipts_without_changing_owner(records):
+    from threading import Event
+    from pytrain_ui.qt.state_info_controller import StateInfoController
+    from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+
+    _app, _states = records
+    controller = StateInfoController(background_refresh=True, action_submit=inline_action)
+    original_publish = controller._publish
+    loader = controller._snapshot_loader
+    original_read, original_submit = loader._read, loader._submit
+    foreign = SnapshotReadReceipts(lambda: None, lambda _work: None, Event())
+    try:
+        with pytest.raises(AssertionError, match="actual current loader"):
+            InfoPublication(controller, reads=foreign)
+        assert controller._publish == original_publish
+        assert loader._read == original_read and loader._submit == original_submit
+    finally:
+        controller.shutdown()

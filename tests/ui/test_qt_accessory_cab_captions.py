@@ -4,10 +4,14 @@ import pytest
 
 from tests.ui.native_deck_support import run_native_program
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Native QML and Qt API identifiers retain their framework spelling.
 # noinspection SpellCheckingInspection
-CAPTION_CHILD = r"""
+CAPTION_CHILD = (
+    VIEW_SETUP
+    + r"""
 from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QUrl
 from PySide6.QtGui import QGuiApplication
@@ -38,7 +42,7 @@ for width, height, compact in ((290, 620, True), (310, 1000, False), (360, 1000,
     window.setWidth(width)
     window.setHeight(height)
     keys.setProperty("compact", compact)
-    QTest.qWait(70)
+    observe_scene(window)
     for command, expected in (("SHUTDOWN_IMMEDIATE", "Shutdown"), ("FRONT_COUPLER", "Front"),
                               ("REAR_COUPLER", "Rear")):
         key = next(item for item in descendants(keys) if item.objectName() == "accessoryCabKey_" + command)
@@ -58,6 +62,7 @@ for width, height, compact in ((290, 620, True), (310, 1000, False), (360, 1000,
     assert glyph.property("font").pixelSize() == 16
 window.close()
 """
+)
 
 
 @pytest.mark.qt_gui

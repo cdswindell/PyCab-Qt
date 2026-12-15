@@ -1,8 +1,5 @@
 """Accessory delivery, confirmation, release, and closing never wait on Qt."""
 
-import os
-import subprocess
-import sys
 from threading import Event, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -12,11 +9,10 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-
 from pytrain.comm.command_listener import CommandDispatcher
-from pytrain.db.component_state import ComponentStateDict
 from pytrain.controls.lcs_device_registry import ASC2
 from pytrain.controls.lcs_id_map import LcsOccupant
+from pytrain.db.component_state import ComponentStateDict
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Asc2Action, PdiCommand
 from pytrain.pdi.pdi_listener import PdiDispatcher
@@ -25,8 +21,16 @@ from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import accessory_controller as module
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
-from tests.ui.test_qt_accessory_commands import add_descriptor, install_configured_accessories, occupy
+from tests.ui.native_deck_support import run_native_program
+from tests.ui.sender_queue_receipts import finish_normal_queue
+from tests.ui.test_qt_accessory_commands import (
+    add_descriptor,
+    install_configured_accessories,
+    occupy,
+)
+from tests.ui.test_qt_command_sender import sender_threads as sender_threads, held_gate as held_gate
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
+from tests.ui.worker_return_receipts import cleanup_owned
 
 
 def wait_for(app, predicate):
@@ -38,14 +42,26 @@ def wait_for(app, predicate):
 
 
 @pytest.fixture
-def accessory(monkeypatch):
+def accessory(monkeypatch, sender_threads):
     app = QCoreApplication.instance() or QCoreApplication([])
     states = ComponentStateDict(CommandScope.ACC)
     for initial_address in (24, 25):
         states[initial_address].update(Asc2Req(initial_address, PdiCommand.ASC2_RX, Asc2Action.CONFIG, mode=0))
-    monkeypatch.setattr(module.ComponentStateStore, "get", lambda: SimpleNamespace(get_all=lambda _scope: []))
-    monkeypatch.setattr(module.ComponentStateStore, "get_state", lambda _scope, address, **_kwargs: states.get(address))
-    monkeypatch.setattr(module.ConfiguredAccessorySet, "from_file", lambda: SimpleNamespace(configured_all=list))
+    monkeypatch.setattr(
+        module.ComponentStateStore,
+        "get",
+        lambda: SimpleNamespace(get_all=lambda _scope: []),
+    )
+    monkeypatch.setattr(
+        module.ComponentStateStore,
+        "get_state",
+        lambda _scope, address, **_kwargs: states.get(address),
+    )
+    monkeypatch.setattr(
+        module.ConfiguredAccessorySet,
+        "from_file",
+        lambda: SimpleNamespace(configured_all=list),
+    )
     monkeypatch.setitem(vars(module), "occupants", lambda **_kwargs: [])
     monkeypatch.setitem(vars(module), "occupants_of", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(CommandDispatcher, "is_built", lambda: False)
@@ -55,26 +71,48 @@ def accessory(monkeypatch):
     controller = AccessoryCatalogController(parent=app)
     destroyed_threads = []
     gui_thread = get_ident()
-    controller.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
+    controller.destroyed.connect(
+        lambda: destroyed_threads.append(get_ident()),
+        Qt.ConnectionType.DirectConnection,
+    )
     try:
         yield controller, app, states
     finally:
-        try:
-            controller.close()
-        finally:
+
+        def returned(worker):
+            worker.join(1)
+            assert not worker.is_alive(), "The actual accessory sender worker must retire before QObject deletion"
+
+        def delete_owner():
             controller.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
             assert destroyed_threads == [gui_thread]
 
+        def retire_workers():
+            cleanup_owned(*(lambda worker=worker: returned(worker) for worker in sender_threads))
+
+        cleanup_owned(controller.close, retire_workers, delete_owner)
+
 
 @pytest.mark.parametrize(
     "entry",
-    ["bpc", "asc", "hold", "pulse", "read", "write", "command", "configured_pulse", "sensor"],
+    [
+        "bpc",
+        "asc",
+        "hold",
+        "pulse",
+        "read",
+        "write",
+        "command",
+        "configured_pulse",
+        "sensor",
+    ],
 )
-def test_every_accessory_delivery_entry_returns_while_transport_is_blocked(accessory, monkeypatch, entry):
+def test_every_accessory_delivery_entry_returns_while_transport_is_blocked(held_gate, accessory, monkeypatch, entry):
     controller, app, states = accessory
     entered, release, done = Event(), Event(), Event()
+    release = held_gate()
     requests = []
     threads = []
     expected_count = 2 if entry == "hold" else 1
@@ -110,13 +148,21 @@ def test_every_accessory_delivery_entry_returns_while_transport_is_blocked(acces
             controller.quickAction("ON", 24, kind)
     elif entry == "command":
         install_configured_accessories(
-            controller, monkeypatch, {"gui": "culvert", "instance_id": "test", "tmcc_id": 24}
+            controller,
+            monkeypatch,
+            {"gui": "culvert", "instance_id": "test", "tmcc_id": 24},
         )
         assert controller.activateConfiguredOperation("configured:test", "action", "on")
     elif entry == "configured_pulse":
         states[24].update(Asc2Req(24, PdiCommand.ASC2_RX, Asc2Action.CONTROL1, values=1))
         install_configured_accessories(
-            controller, monkeypatch, {"gui": "fire", "instance_id": "test", "tmcc_ids": {"power": 24, "alarm": 25}}
+            controller,
+            monkeypatch,
+            {
+                "gui": "fire",
+                "instance_id": "test",
+                "tmcc_ids": {"power": 24, "alarm": 25},
+            },
         )
         assert controller.activateConfiguredOperation("configured:test", "alarm", "fire")
     else:
@@ -131,6 +177,7 @@ def test_every_accessory_delivery_entry_returns_while_transport_is_blocked(acces
         assert not release.is_set()
         release.set()
         wait_for(app, done.is_set)
+        finish_normal_queue(controller._command_sender)
         assert len(requests) == expected_count
         assert all(thread != get_ident() for thread in threads)
         assert all(
@@ -147,17 +194,22 @@ def prepare_relays(controller, states, monkeypatch):
     states[24].update(Asc2Req(24, PdiCommand.ASC2_RX, Asc2Action.CONFIG, mode=1))
     occupant = LcsOccupant(24, ASC2, ASC2.mode_for_pdi_mode(1), 1, scope=CommandScope.ACC)
     monkeypatch.setitem(vars(module), "occupants", lambda **_kwargs: [occupant])
-    monkeypatch.setitem(vars(module), "occupants_of", lambda address, **_kwargs: [occupant] if address == 24 else [])
+    monkeypatch.setitem(
+        vars(module),
+        "occupants_of",
+        lambda address, **_kwargs: [occupant] if address == 24 else [],
+    )
     controller.reload()
     return next(row["key"] for row in controller.rows if row["kind"] == "ASC2")
 
 
-def test_relay_confirmation_timeout_starts_only_after_delivery(accessory, monkeypatch):
+def test_relay_confirmation_timeout_starts_only_after_delivery(held_gate, accessory, monkeypatch):
     controller, app, states = accessory
     key = prepare_relays(controller, states, monkeypatch)
     clock = Mock(return_value=100.0)
     monkeypatch.setitem(vars(module), "monotonic", clock)
     entered, release = Event(), Event()
+    release = held_gate()
 
     def send(_request):
         entered.set()
@@ -174,7 +226,10 @@ def test_relay_confirmation_timeout_starts_only_after_delivery(accessory, monkey
         assert controller.operatingView(key)["relayPendingMask"] == 1
         assert controller.operatingView(key)["relayStatus"] == "Sending relay command…"
         release.set()
-        wait_for(app, lambda: controller.operatingView(key)["relayStatus"].startswith("Waiting"))
+        wait_for(
+            app,
+            lambda: controller.operatingView(key)["relayStatus"].startswith("Waiting"),
+        )
         clock.return_value = 1001.0
         # noinspection PyProtectedMember
         controller._expire_relay_requests()
@@ -188,10 +243,11 @@ def test_relay_confirmation_timeout_starts_only_after_delivery(accessory, monkey
         release.set()
 
 
-def test_early_readback_and_delivery_failure_do_not_leave_pending_relays(accessory, monkeypatch):
+def test_early_readback_and_delivery_failure_do_not_leave_pending_relays(held_gate, accessory, monkeypatch):
     controller, app, states = accessory
     key = prepare_relays(controller, states, monkeypatch)
     entered, release, delivered = Event(), Event(), Event()
+    release = held_gate()
 
     def send(_request):
         entered.set()
@@ -208,6 +264,7 @@ def test_early_readback_and_delivery_failure_do_not_leave_pending_relays(accesso
         assert controller.operatingView(key)["relayPendingMask"] == 0
         release.set()
         wait_for(app, delivered.is_set)
+        finish_normal_queue(controller._command_sender)
         app.processEvents()
         assert controller.operatingView(key)["relayStatus"] == ""
         monkeypatch.setattr(PdiReq, "send", Mock(side_effect=OSError("device unavailable")))
@@ -218,10 +275,11 @@ def test_early_readback_and_delivery_failure_do_not_leave_pending_relays(accesso
         release.set()
 
 
-def test_close_releases_a_held_output_without_joining_its_blocked_on_request(accessory, monkeypatch):
+def test_close_releases_a_held_output_without_joining_its_blocked_on_request(held_gate, accessory, monkeypatch):
     controller, app, _states = accessory
     occupy(monkeypatch, ("ASC2", "acc_8"))
     entered, release, off = Event(), Event(), Event()
+    release = held_gate()
     release_threads = []
 
     def send(request):
@@ -251,13 +309,15 @@ ACCESSORY_DELIVERY_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event
+from tests.ui.native_deck_support import wait_for_native_target
+from tests.ui.sender_queue_receipts import finish_normal_queue, ExplicitReleaseGate
 from PySide6.QtQml import QQmlEngine
 from pytrain.pdi.pdi_req import PdiReq
 applications = []
 def factory(argv):
     app = QGuiApplication(argv)
     applications.append(app)
-    entered, release, finished = Event(), Event(), Event()
+    entered, release, finished = Event(), ExplicitReleaseGate(), Event()
     def checks():
         window = native_window(app, 'deck')
         try:
@@ -269,7 +329,7 @@ def factory(argv):
             pane.evaluate('window.changeScope("ACCESSORY",false)')
             pane.workspace.setProperty("activeAccessoryKey",row["key"])
             pane.workspace.setProperty("accessoryOperatingVisible",True)
-            QTest.qWait(40)
+            wait_for_native_target(window,lambda: visual_named(pane.workspace,"accessoryBackButton"))
             def send(_request, **_kwargs):
                 entered.set()
                 assert release.wait(8)
@@ -288,11 +348,14 @@ def factory(argv):
                 assert not finished.is_set() and not window.grabWindow().isNull()
                 release.set()
                 wait_until(finished.is_set)
+                finish_normal_queue(controller._command_sender)
+                assert not release.expired
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
             release.set()
+            assert not release.expired
             window.close()
             app.quit()
     when_native_ready(app, checks,
@@ -306,14 +369,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_accessory_back_and_opposite_pane_work_during_blocked_power_delivery():
-    result = subprocess.run(
-        [sys.executable, "-c", ACCESSORY_DELIVERY_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(ACCESSORY_DELIVERY_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

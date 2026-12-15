@@ -19,6 +19,7 @@ from pytrain.db.component_state import ComponentState
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
 from tests.ui.native_deck_support import wait_for_native_layout, when_native_ready
 from tests.ui.native_row_size_steps import row_size_step
+from tests.ui.animation_steps import animation_steps
 
 # Inspect every model row after it is painted, not just the buffered delegates.
 faulthandler.cancel_dump_traceback_later()
@@ -235,7 +236,7 @@ def app_factory(argv):
                                 assert status.property("text") in ("Aligned","Unset","Thru","Out","")
                                 for sample in ("I-12- To Launch Pad 39A Apollo", "North Main to Passenger Terminal"):
                                     name.setProperty("text",sample)
-                                    QTest.qWait(20)
+                                    wait_for_native_layout(window, lambda: [row, name, flow])
                                     assert name.property("renderedPixelSize")==36, "Ordinary names retain Large type"
                                     font_metrics = QFontMetricsF(flow.property("font"))
                                     required_lines = 2 if font_metrics.horizontalAdvance(sample)>name.width() else 1
@@ -243,7 +244,7 @@ def app_factory(argv):
                                     assert not flow.property("truncated")
                                     assert flow.property("contentHeight")<=name.height()+0.5
                                 name.setProperty("text",title)
-                                QTest.qWait(20)
+                                wait_for_native_layout(window, lambda: [row, name, flow])
                             if large_badge:
                                 assert not name.property("overflowing"), "Large names must wrap without animation"
                                 if scope=="ACCESSORY":
@@ -286,6 +287,10 @@ def app_factory(argv):
                         assert flow.x()==start, "Large wrapped names must stay still"
                     else:
                         assert name.property("overflowing"), (profile,scope,"Narrow titles must scroll")
+                        animations = [child for child in name.children()
+                                      if child.metaObject().className() == "QQuickSequentialAnimation"]
+                        assert len(animations) == 1 and animations[0].property("running")
+                        assert evaluate("restart()", animations[0]) is None
                         start = name.childItems()[0].x()
                         QTest.qWait(1050)
                         assert name.childItems()[0].x() < start, (profile,scope,"Marquee must move")
@@ -310,10 +315,58 @@ def app_factory(argv):
 )
 
 
+REAL_TIME_BADGE_CHILD = BADGE_CHILD
+# Embedded Qt identifiers retain their public API spelling.
+# noinspection SpellCheckingInspection
+_BADGE_POLICY_SAMPLE = r"""
+                    if scope in ("SWITCH","ROUTE"):
+                        flow = name.findChild(QObject,"wrappedRosterText")
+                        start = flow.x()
+                        QTest.qWait(1050)
+                        assert flow.x()==start, "Large wrapped names must stay still"
+                    else:
+                        assert name.property("overflowing"), (profile,scope,"Narrow titles must scroll")
+                        animations = [child for child in name.children()
+                                      if child.metaObject().className() == "QQuickSequentialAnimation"]
+                        assert len(animations) == 1 and animations[0].property("running")
+                        assert evaluate("restart()", animations[0]) is None
+                        start = name.childItems()[0].x()
+                        QTest.qWait(1050)
+                        assert name.childItems()[0].x() < start, (profile,scope,"Marquee must move")
+"""
+# noinspection SpellCheckingInspection
+_BADGE_ORDERED_SAMPLE = r"""
+                    if scope in ("SWITCH","ROUTE"):
+                        flow = name.findChild(QObject,"wrappedRosterText")
+                        start = flow.x()
+                        assert not any(child.metaObject().className() == "QQuickSequentialAnimation"
+                                       and child.property("running") for child in descendants(name))
+                        wait_for_native_layout(window, lambda: [rows[0], name, flow])
+                        assert flow.x()==start, "Large wrapped names must stay still"
+                    else:
+                        assert name.property("overflowing"), (profile,scope,"Narrow titles must scroll")
+                        animations = [child for child in name.children()
+                                      if child.metaObject().className() == "QQuickSequentialAnimation"]
+                        assert len(animations) == 1 and animations[0].property("loops") == -1
+                        pauses = [child for child in animations[0].children()
+                                  if child.metaObject().className() == "QQuickPauseAnimation"]
+                        assert len(pauses) == 1 and pauses[0].property("duration") == 900
+                        with animation_steps(animations[0], message="Marquee must move") as advance:
+                            advance(0)
+                            start = name.childItems()[0].x()
+                            advance(899)
+                            assert name.childItems()[0].x() == start, "Keep the initial marquee pause"
+                            advance(1050)
+                            assert name.childItems()[0].x() < start, (profile,scope,"Marquee must move")
+"""
+assert BADGE_CHILD.count(_BADGE_POLICY_SAMPLE) == 1
+BADGE_CHILD = BADGE_CHILD.replace(_BADGE_POLICY_SAMPLE, _BADGE_ORDERED_SAMPLE)
+
+
 @pytest.mark.qt_gui
-def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees():
+def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees(source=BADGE_CHILD):
     result = subprocess.run(
-        [sys.executable, "-c", BADGE_CHILD],
+        [sys.executable, "-c", source],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
@@ -323,3 +376,9 @@ def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marqu
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_roster_marquees_retain_real_elapsed_cadence():
+    test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees(REAL_TIME_BADGE_CHILD)

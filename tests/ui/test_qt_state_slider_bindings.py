@@ -6,12 +6,14 @@ import pytest
 
 from pytrain_ui.controls.steam_deck_input import DEFAULT_PROFILE
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP, run_native_program
+from tests.ui.native_input_timing import INPUT_SETUP
 
 
 # Embedded Qt/QML and SDL identifiers retain their exact framework spelling.
 # noinspection SpellCheckingInspection
 STATE_SLIDER_CHILD = (
     DECK_SETUP
+    + INPUT_SETUP
     + r"""
 from PySide6.QtQml import QQmlEngine
 
@@ -25,9 +27,12 @@ def factory(argv):
             axis=sys.argv[2]
             save_button=int(sys.argv[3])
             views=[]
-            def press(button):
-                deck._router.handle(DeckAction("ui_control","focused",1,"pressed",button))
-                deck._router.handle(DeckAction("ui_control","focused",0,"released",button))
+            def press(button, popup):
+                with observed_signal(popup.closed) as closed_phase:
+                    deck._router.handle(DeckAction("ui_control","focused",1,"pressed",button))
+                    deck._router.handle(DeckAction("ui_control","focused",0,"released",button))
+                    if not popup.property("visible"):
+                        closed_phase.wait()
             def move(side,amount,action=axis):
                 deck._router.handle(DeckAction(action,side,amount,"changed"))
             for side,pane,opposite in (("left",deck.left,deck.right),("right",deck.right,deck.left)):
@@ -40,10 +45,12 @@ def factory(argv):
                 for kind in ("Brake","Effort","RPM","Mom","Speed Lim"):
                     is_limit=kind=="Speed Lim"
                     panel=limiter if is_limit else editor
-                    if is_limit:
-                        panel.openFor(10,31,"ENGINE 1",31)
-                    else:
-                        panel.openFor(kind,True,3,"ENGINE 1",3)
+                    def open_selected():
+                        if is_limit:
+                            panel.openFor(10,31,"ENGINE 1",31)
+                        else:
+                            panel.openFor(kind,True,3,"ENGINE 1",3)
+                    popup_transition(window, panel, open_selected, opening=True)
                     wait_until(lambda: pane.input_state.get("stateSlider"))
                     slider=view.findChild(QObject,"speedLimitSlider" if is_limit else "stateValueSlider")
                     hits=[]
@@ -52,34 +59,38 @@ def factory(argv):
                     signal.connect(observer)
                     original=slider.property("value")
                     other_before=opposite.cab.controllerThrottleSpeed
-                    move(side,1)
-                    assert slider.property("value")==original+1
-                    wait_until(lambda: slider.property("value")>original+1, "Holding the stick must continue stepping")
+                    with observed_signal(value_timer(slider).triggered) as repeated:
+                        move(side,1)
+                        assert slider.property("value")==original+1
+                        repeated.wait()
+                    assert slider.property("value")>original+1, "Holding the stick must continue stepping"
                     move(side,0)
                     chosen=slider.property("value")
-                    QTest.qWait(160)
+                    retire_value_slider(slider)
                     assert slider.property("value")==chosen, "Neutral must retain the chosen absolute value"
                     assert opposite.cab.controllerThrottleSpeed==other_before, "The other pane must retain ownership"
                     assert not hits, "Joystick movement only changes the draft"
-                    press(2)
+                    press(2, panel)
                     assert not panel.property("visible") and not hits, "X cancels without applying the draft"
-                    QTest.qWait(160)
+                    retire_value_slider(slider)
                     assert slider.property("controllerDirection")==0, "Closing must stop the repeat timer"
-                    if is_limit:
-                        panel.openFor(10,31,"ENGINE 1",31)
-                    else:
-                        panel.openFor(kind,True,3,"ENGINE 1",3)
+                    def open_selected():
+                        if is_limit:
+                            panel.openFor(10,31,"ENGINE 1",31)
+                        else:
+                            panel.openFor(kind,True,3,"ENGINE 1",3)
+                    popup_transition(window, panel, open_selected, opening=True)
                     wait_until(lambda: pane.input_state.get("stateSlider"))
                     move(side,-1)
                     move(side,0)
                     chosen=slider.property("value")
                     if save_button!=0:
-                        press(0)
+                        press(0, panel)
                         assert panel.property("visible") and not hits
-                    press(save_button)
+                    press(save_button, panel)
                     if kind=="Mom":
                         assert panel.property("visible") and not hits, "A has no Set button on Momentum"
-                        press(2)
+                        press(2, panel)
                     else:
                         assert not panel.property("visible") and len(hits)==1, (
                             kind,side,panel.property("visible"),hits,pane.input_state)
@@ -94,16 +105,16 @@ def factory(argv):
             wait_until(lambda: pane.input_state.get("stateSlider"))
             original=slider.property("value")
             move("left",1)
-            pane.evaluate('cabMenu.open()')
-            QTest.qWait(40)
+            menu = pane.workspace.findChild(QObject,"cabNavigationMenu")
+            popup_transition(window, menu, lambda: pane.evaluate('cabMenu.open()'), opening=True)
             original=slider.property("value")
             assert slider.property("controllerDirection")==0
             move("left",1)
-            QTest.qWait(160)
+            retire_value_slider(slider)
             move("left",0)
             assert slider.property("value")==original, "A covered slider must not respond"
-            pane.evaluate('cabMenu.close()')
-            press(2)
+            popup_transition(window, menu, lambda: pane.evaluate('cabMenu.close()'), opening=False)
+            press(2, editor)
         except BaseException:
             traceback.print_exc()
             failures.append(True)

@@ -10,6 +10,8 @@ import pytest
 from tests.ui.test_qt_layout_accessory_density import DENSITY_SETUP
 from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # These identifiers name actual QML controls and hardware protocol types.
 # noinspection SpellCheckingInspection
@@ -110,63 +112,95 @@ ACCESSORY_CHECKS = r"""
                     return [packet.values for packet in sent[checkpoint:] if isinstance(packet, Asc2Req)
                             and packet.pdi_command == PdiCommand.ASC2_SET and packet.tmcc_id == address]
 
-                device = QTest.createTouchDevice()
-                point = hold.mapToScene(hold.boundingRect().center()).toPoint()
-                for touch in (False, True):
+                from tests.ui.delivery_support import DeliveryRecorder
+                from tests.ui.test_qt_relative_throttles import current_deliveries, finish_deliveries
+                sender = controller.accessories._command_sender
+                recorder = DeliveryRecorder(sender.submit)
+                def finish_phase(checkpoint):
+                    current = current_deliveries(recorder.admitted, checkpoint,
+                        lambda request: isinstance(request, Asc2Req) and request.pdi_command == PdiCommand.ASC2_SET
+                        and request.tmcc_id == address)
+                    finish_deliveries(current, waiter=lambda predicate, _message: wait_until(predicate))
+
+                with patch.object(sender, "submit", recorder.submit):
+                    device = QTest.createTouchDevice()
+                    point = hold.mapToScene(hold.boundingRect().center()).toPoint()
+                    for touch in (False, True):
+                        checkpoint = len(sent)
+                        delivery_checkpoint = len(recorder.admitted)
+                        if touch:
+                            QTest.touchEvent(window, device).press(0, point, window).commit()
+                        else:
+                            QTest.mousePress(window, Qt.LeftButton, pos=point)
+                        finish_phase(delivery_checkpoint)
+                        assert packets(checkpoint) == [1]
+                        assert hold.property("heldKey") == key
+                        if touch:
+                            QTest.touchEvent(window, device).release(0, point, window).commit()
+                        else:
+                            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                        finish_phase(delivery_checkpoint)
+                        assert packets(checkpoint) == [1, 0]
+                        assert hold.property("heldKey") == ""
+                        assert packets(checkpoint) == [1, 0], "The Hold key must not also toggle its tile"
+
+                    # This is the input duration of a sustained body press, not a completion wait.
                     checkpoint = len(sent)
-                    if touch:
-                        QTest.touchEvent(window, device).press(0, point, window).commit()
-                    else:
-                        QTest.mousePress(window, Qt.LeftButton, pos=point)
-                    wait_until(lambda: packets(checkpoint) == [1])
-                    assert hold.property("heldKey") == key
-                    if touch:
-                        QTest.touchEvent(window, device).release(0, point, window).commit()
-                    else:
-                        QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-                    wait_until(lambda: packets(checkpoint) == [1, 0])
-                    assert hold.property("heldKey") == ""
-                    assert packets(checkpoint) == [1, 0], "The Hold key must not also toggle its tile"
+                    delivery_checkpoint = len(recorder.admitted)
+                    body = tile.mapToScene(QPointF(hold.x() / 2, tile.height() / 2)).toPoint()
+                    expected_toggle = (
+                        0 if next(row for row in controller.rows if row["key"] == key)["state"] == 1 else 1)
+                    with observed_signal(tile.gestureHeld) as body_hold:
+                        QTest.mousePress(window, Qt.LeftButton, pos=body)
+                        assert evaluate("isPointerPressed()", tile), "The tile body must receive its own pointer press"
+                        body_hold.wait()
+                    assert packets(checkpoint) == [], "The tile body must not start a momentary hold"
+                    QTest.mouseRelease(window, Qt.LeftButton, pos=body)
+                    try:
+                        finish_phase(delivery_checkpoint)
+                        assert packets(checkpoint) == [expected_toggle]
+                    except AssertionError:
+                        raise AssertionError(("body-toggle", packets(checkpoint), expected_toggle,
+                            next(row for row in controller.rows if row["key"] == key),
+                            evaluate("JSON.stringify({pressed,holdTriggered,interactionCanceled})", tile)))
+                    assert packets(checkpoint) == [expected_toggle]
 
-                # This is the input duration of a sustained body press, not a completion wait.
-                checkpoint = len(sent)
-                body = tile.mapToScene(QPointF(hold.x() / 2, tile.height() / 2)).toPoint()
-                expected_toggle = 0 if next(row for row in controller.rows if row["key"] == key)["state"] == 1 else 1
-                QTest.mousePress(window, Qt.LeftButton, pos=body)
-                assert evaluate("isPointerPressed()", tile), "The tile body must receive its own pointer press"
-                QTest.qWait(QGuiApplication.styleHints().mousePressAndHoldInterval() + 40)
-                assert packets(checkpoint) == [], "The tile body must not start a momentary hold"
-                QTest.mouseRelease(window, Qt.LeftButton, pos=body)
-                try:
-                    wait_until(lambda: packets(checkpoint) == [expected_toggle])
-                except AssertionError:
-                    raise AssertionError(("body-toggle", packets(checkpoint), expected_toggle,
-                        next(row for row in controller.rows if row["key"] == key),
-                        evaluate("JSON.stringify({pressed,holdTriggered,interactionCanceled})", tile)))
-                assert packets(checkpoint) == [expected_toggle]
+                    checkpoint = len(sent)
+                    delivery_checkpoint = len(recorder.admitted)
+                    QTest.mousePress(window, Qt.LeftButton, pos=point)
+                    finish_phase(delivery_checkpoint)
+                    assert packets(checkpoint) == [1]
+                    evaluate("cancelInteraction()", hold)
+                    finish_phase(delivery_checkpoint)
+                    assert packets(checkpoint) == [1, 0]
+                    QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                    assert packets(checkpoint) == [1, 0]
 
-                checkpoint = len(sent)
-                QTest.mousePress(window, Qt.LeftButton, pos=point)
-                wait_until(lambda: packets(checkpoint) == [1])
-                evaluate("cancelInteraction()", hold)
-                wait_until(lambda: packets(checkpoint) == [1, 0])
-                QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-                assert packets(checkpoint) == [1, 0]
-
-                checkpoint = len(sent)
-                QTest.mousePress(window, Qt.LeftButton, pos=point)
-                wait_until(lambda: packets(checkpoint) == [1])
-                controller.selectPanel("power")
-                wait_until(lambda: packets(checkpoint) == [1, 0])
-                QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-                assert packets(checkpoint) == [1, 0], "Navigation must release the original Hold key once"
-                controller.selectPanel("accessories")
+                    checkpoint = len(sent)
+                    delivery_checkpoint = len(recorder.admitted)
+                    QTest.mousePress(window, Qt.LeftButton, pos=point)
+                    finish_phase(delivery_checkpoint)
+                    assert packets(checkpoint) == [1]
+                    controller.selectPanel("power")
+                    finish_phase(delivery_checkpoint)
+                    assert packets(checkpoint) == [1, 0]
+                    QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                    assert packets(checkpoint) == [1, 0], "Navigation must release the original Hold key once"
+                    controller.selectPanel("accessories")
 
             if "SENSOR" in kinds:
                 click(named("layoutFilterSENSOR", pane), wait=0)
-                ComponentStateStore.delete_state(sensor_state)
-                controller.accessories.reload()
-                wait_until(lambda: all(row["kind"] != "SENSOR" for row in controller.rows))
+                loader = controller.accessories._loader
+                def current_catalog_idle():
+                    return not loader._pending and not loader._dirty and not loader._timer.isActive()
+
+                with observed_signal(loader.ready) as publication:
+                    ComponentStateStore.delete_state(sensor_state)
+                    controller.accessories.reload()
+                    def publication_admitted():
+                        return bool(publication.events) and current_catalog_idle()
+                    wait_until(publication_admitted)
+                assert all(row["kind"] != "SENSOR" for row in controller.rows)
                 settle_geometry("layoutTileGrid", current_options)
                 assert "SENSOR" not in displayed_tabs()
                 assert evaluate("root.typeFilter", grid) == "ALL", "A removed module type must return to All"
@@ -200,7 +234,9 @@ def accessory_child(kinds):
     assert LAYOUT_CHILD.count(start) == LAYOUT_CHILD.count(end) == 1
     before, remainder = LAYOUT_CHILD.split(start)
     _, after = remainder.split(end)
-    child = "import json\nfrom pytrain.pdi.asc2_req import Asc2Req\nCONFIGURED_KINDS = " + repr(kinds) + "\n"
+    child = (
+        VIEW_SETUP + "import json\nfrom pytrain.pdi.asc2_req import Asc2Req\nCONFIGURED_KINDS = " + repr(kinds) + "\n"
+    )
     child += before + ACCESSORY_CHECKS + end + after
     if "BPC2" not in kinds:
         begin = child.index("for address in range(1, 19):")

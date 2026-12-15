@@ -3,7 +3,7 @@
 from dataclasses import replace
 import json
 import sys
-from threading import Event, Thread, get_ident
+from threading import Event, Lock, Thread, get_ident
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -26,11 +26,16 @@ from tests.ui.native_deck_support import run_native_program
 from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.populated_response_scenario import POPULATED_RESPONSE_CHILD
+from tests.ui.worker_return_receipts import WorkerReturns, cleanup_owned, owner_waits_forbidden
 
 
 def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_flight(records):
     app, _states = records
     reads, results, active, peak = [], [], [], []
+    releases = []
+    gate_lock = Lock()
+    closing, expired = Event(), Event()
+    workers = WorkerReturns()
     owner = get_ident()
 
     def read():
@@ -38,33 +43,64 @@ def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_fligh
         peak.append(len(active))
         reads.append(get_ident())
         value = len(reads)
-        # Every capture is invalidated by the faster Qt refresh timer.
-        sleep(0.025)
-        active.pop()
-        return value
+        gate = Event()
+        with gate_lock:
+            releases.append(gate)
+            if closing.is_set():
+                gate.set()
+        try:
+            if not gate.wait(2):
+                expired.set()
+                raise AssertionError("The selected capture must be explicitly released")
+            return value
+        finally:
+            active.pop()
 
-    loader = SnapshotLoader(read, publish_intermediate=True)
+    loader = SnapshotLoader(read, publish_intermediate=True, submit=workers.submit)
     loader.ready.connect(results.append)
     timer = QTimer()
     timer.setInterval(2)
     timer.timeout.connect(loader.refresh)
+    deadline = perf_counter() + 2
+
+    def wait_phase(predicate):
+        while not predicate() and perf_counter() < deadline:
+            app.processEvents()
+            sleep(0.002)
+        assert predicate(), "Controlled live publication exceeded its original two-second watchdog"
+
+    def release_all():
+        closing.set()
+        with gate_lock:
+            for gate in releases:
+                gate.set()
+
     try:
         timer.start()
-        wait_for(app, lambda: len(results) >= 6)
+        for index in range(6):
+            wait_phase(lambda: len(releases) > index)
+            # Explicitly invalidate this still-held read; no 25ms/2ms race decides it.
+            loader.refresh()
+            assert len(results) == index
+            releases[index].set()
+            wait_phase(lambda: len(results) >= index + 1)
         assert timer.isActive(), "Publication must progress before the feedback stream ends"
         assert results == sorted(set(results))
         assert peak and max(peak) == 1
         assert all(thread != owner for thread in reads)
     finally:
-        timer.stop()
-        loader.close()
+
+        def unexpired():
+            assert not expired.is_set()
+
+        cleanup_owned(timer.stop, loader.close, release_all, workers.returned, unexpired)
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
 def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypatch, close_pending):
     app, states = records
     controller = LaunchPadController(8, request_sender=Mock(), background_refresh=True)
-    held, release, entered, finished = Event(), Event(), Event(), Event()
+    held, release, entered, finished, expired = Event(), Event(), Event(), Event(), Event()
     threads = []
     # Hold the real capture boundary after construction's separately tracked G11.
     # noinspection PyProtectedMember
@@ -80,12 +116,16 @@ def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypat
     def hold():
         with states[CommandScope.ENGINE][8].synchronizer:
             held.set()
-            assert release.wait(3)
+            if not release.wait(3):
+                expired.set()
+                raise AssertionError("The selected live-state lock must be explicitly released")
 
     monkeypatch.setattr(launch_module.LaunchPadController, "_read_live", capture)
     # The loader owns its original bound read; replace only the test boundary.
     # noinspection PyProtectedMember
     controller._live_loader._read = lambda: capture(controller)
+    workers = WorkerReturns()
+    controller._live_loader._submit = workers.submit
     holder = Thread(target=hold)
     holder.start()
     try:
@@ -94,22 +134,39 @@ def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypat
             controller.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
         wait_for(app, entered.is_set)
         assert controller.property("model")["available"]
-        controller.togglePower()
-        controller.operate("lights")
-        controller.abort()
-        assert not finished.is_set()
-        if close_pending:
-            controller.close()
+        with owner_waits_forbidden(events=(release,), workers=(*workers.workers, holder)):
+            controller.togglePower()
+            controller.operate("lights")
+            controller.abort()
+            assert not finished.is_set()
+            if close_pending:
+                controller.close()
+        assert not expired.is_set(), "The GUI must return before the held-state watchdog expires"
         release.set()
         wait_for(app, finished.is_set)
         assert threads and all(thread != get_ident() for thread in threads)
     finally:
-        release.set()
-        holder.join(1)
-        controller.close()
+
+        def returned_holder():
+            holder.join(1)
+            assert not holder.is_alive(), "The owned live-state lock holder must return"
+
+        def unexpired():
+            assert not expired.is_set()
+
+        cleanup_owned(
+            release.set,
+            returned_holder,
+            controller.close,
+            lambda: workers.returned() if workers.workers else None,
+            unexpired,
+        )
 
 
-def test_populated_cab_application_is_bounded_and_does_not_consult_core(records, monkeypatch):
+@pytest.mark.parametrize(
+    "measure_latency", [False, pytest.param(True, marks=[pytest.mark.qt_gui, pytest.mark.qt_performance])]
+)
+def test_populated_cab_application_is_bounded_and_does_not_consult_core(records, monkeypatch, measure_latency):
     _app, states = records
     for address in range(1, 1025):
         if address not in states[CommandScope.ENGINE]:
@@ -136,7 +193,8 @@ def test_populated_cab_application_is_bounded_and_does_not_consult_core(records,
             cab.presentation_cache._apply(snapshot)
             durations.append(perf_counter() - started)
         assert len(cab.property("targetLabels")) == 1024
-        assert max(durations) < 0.1, f"GUI application exceeded 100 ms: {max(durations):.4f}s"
+        if measure_latency:
+            assert max(durations) < 0.1, f"GUI application exceeded 100 ms: {max(durations):.4f}s"
         # Speed feedback must not rebuild control delegates.
         changed.assert_not_called()
         print(f"1024-record cab application: maximum={max(durations) * 1000:.2f} ms")
@@ -150,6 +208,7 @@ LIVE_LOAD_CHILD = (
     + r"""
 from threading import Event, Thread
 from time import monotonic, process_time, sleep, thread_time
+from tests.ui.worker_return_receipts import cleanup_owned
 from PySide6.QtQml import QQmlEngine
 from pytrain.db.state_changes import state_changes
 for address in range(9,257):
@@ -235,8 +294,11 @@ def factory(argv):
                     clicked=True
                 sleep(.001)
             assert clicked and len(values)>=3, ("Feedback must advance during continuous updates",values)
-            print("Legacy composite diagnostic",timings,"max_composite_iteration",max(gaps),"largest_iteration",largest_gap,flush=True)
-            assert max(gaps)<.25, ("Legacy composite driver iteration exceeded its reference budget; this is not a freeze measurement",max(gaps))
+            print("Legacy composite diagnostic",timings,"max_composite_iteration",max(gaps),
+                  "largest_iteration",largest_gap,flush=True)
+            assert max(gaps)<.25, (
+                "Legacy composite driver iteration exceeded its reference budget; this is not a freeze measurement",
+                max(gaps))
             print("Populated Deck: speed_values=",len(values),
                   "legacy_composite_iteration_ms=",round(max(gaps)*1000,2),flush=True)
             assert not stop.is_set()
@@ -246,10 +308,11 @@ def factory(argv):
             failures.append(True)
         finally:
             stop.set()
-            if worker.ident is not None:
-                worker.join(1)
-            window.close()
-            app.quit()
+            def returned_feedback():
+                if worker.ident is not None:
+                    worker.join(1)
+                    assert not worker.is_alive(), "The owned performance feedback producer must return"
+            cleanup_owned(returned_feedback, window.close, app.quit)
     QTimer.singleShot(250,checks)
     return app
 """
@@ -352,8 +415,13 @@ def test_address_availability_scans_lcs_registry_once_for_all_keys(records, monk
     scan.assert_called_once_with(scope=CommandScope.ACC)
 
 
-def test_captured_foreign_ramp_claim_expires_without_another_packet(records):
-    from time import monotonic
+def test_captured_foreign_ramp_claim_expires_without_another_packet(records, monkeypatch):
+    from pytrain.db import engine_state
+    from pytrain_ui.qt import cab_snapshot
+
+    now = [1000.0]
+    monkeypatch.setattr(engine_state, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cab_snapshot, "monotonic", lambda: now[0])
 
     from pytrain.protocol.sequence.ramp_peer import RampClaim
 
@@ -363,20 +431,48 @@ def test_captured_foreign_ramp_claim_expires_without_another_packet(records):
     state.update(claim.request())
     # Shorten the real Core deadline, preserving its ordinary expiry semantics.
     # noinspection PyProtectedMember
-    state._ramp_claim_expires = monotonic() + 0.12
+    state._ramp_claim_expires = now[0] + 0.12
     cab = CabController(CommandScope.ENGINE, 8, request_sender=Mock(), background_refresh=True)
     changed = Mock()
     cab.stateChanged.connect(changed)
+    publications = []
+    workers = WorkerReturns()
+    # noinspection PyProtectedMember
+    cab.presentation_cache._loader._submit = workers.submit
+    # noinspection PyProtectedMember
+    cab.presentation_cache._loader.ready.connect(publications.append)
     try:
         assert cab.presentation_cache.get(CommandScope.ENGINE, 8).state.is_remote_ramping
         assert cab.property("rampActive")
-        wait_for(app, lambda: changed.called)
+        # The real automatic producer must already have scheduled this exact deadline.
+        # noinspection PyProtectedMember
+        timer = cab.presentation_cache._claim_timer
+        assert timer.isSingleShot()
+        assert timer.isActive(), "The real claim expiry timer must be scheduled before manual delivery"
+        # noinspection PyProtectedMember
+        remaining_ms = (state._ramp_claim_expires - now[0]) * 1000
+        assert remaining_ms <= timer.interval() <= remaining_ms + 1
+        now[0] += 0.12
+        # Deliver the actual deadline callback after advancing its injected clock.
+        # noinspection PyProtectedMember
+        cab.presentation_cache._claim_timer.timeout.emit()
+        wait_for(
+            app,
+            lambda: any(
+                snapshot is cab.presentation_cache.snapshot
+                and snapshot.frames[(CommandScope.ENGINE, 8)].state.claim_data is None
+                for snapshot in publications
+            ),
+        )
+        assert changed.called
         assert not cab.property("rampActive")
         view = cab.presentation_cache.get(CommandScope.ENGINE, 8).state
         assert view.ramp_claim is None and not view.is_remote_ramping
         assert changed.called, "The UI must be notified of expiry without another incoming packet"
+        assert not timer.isActive(), "The expired final claim must stop its automatic timer"
+        assert workers.workers, "Expiry must publish through the actual background capture"
     finally:
-        cab.close()
+        cleanup_owned(cab.close, lambda: workers.returned() if workers.workers else None)
 
 
 def test_unchanged_accessory_capture_refreshes_operating_data_without_roster_notification(records):
@@ -397,3 +493,11 @@ def test_unchanged_accessory_capture_refreshes_operating_data_without_roster_not
         assert operating.called
     finally:
         controller.close()
+
+
+def test_claim_expiry_manual_delivery_cannot_hide_missing_automatic_schedule(records, monkeypatch):
+    from pytrain_ui.qt.cab_snapshot import CabStateCache
+
+    monkeypatch.setattr(CabStateCache, "_schedule_expiry", Mock())
+    with pytest.raises(AssertionError, match="expiry timer must be scheduled"):
+        test_captured_foreign_ramp_claim_expires_without_another_packet(records, monkeypatch)

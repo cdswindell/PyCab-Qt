@@ -30,6 +30,7 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum, TMCC1Eng
 from pytrain_ui.adapters import PyTrainCabCommandAdapter, PyTrainCabStateAdapter
 from pytrain_ui.qt import accessory_controller as module
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController, AccessoryDescriptor, AccessoryViewKind
+from tests.ui.test_qt_deck import SEQUENTIAL_DOUBLE_TAP
 
 
 @pytest.fixture
@@ -866,7 +867,7 @@ window = component.create()
 assert isinstance(window, QQuickWindow)
 preferences.start_runtime([window])
 window.requestActivate()
-QTest.qWait(100)
+observe_scene(window)
 button = window.findChild(QQuickItem, "momentary")
 assert button is not None
 point = button.mapToScene(button.boundingRect().center()).toPoint()
@@ -919,8 +920,18 @@ def evaluate(source, target=window):
     assert not expression.hasError(), expression.error().toString()
     return value[0] if isinstance(value, tuple) else value
 
+observe_component_scene = observe_scene
+
+def observe_scene(window, *, allow_active=False):
+    def current_binding():
+        return catalog_binding(evaluate("JSON.stringify({"
+            "sourceCurrent: roster.controller === backend && roster.parent === win.contentItem,"
+            "rows: roster.rosterRows, model: roster.inputRoster.model, active: roster.activeQuickActions})"),
+            allow_active=allow_active)
+    return observe_component_scene(window, binding=current_binding)
+
 window.setProperty("relayFilter", "ALL")
-QTest.qWait(80)
+observe_scene(window)
 filter_tabs = window.findChild(QQuickItem, "accessoryFilterTabs")
 expected_tabs = (
     ("ALL", "All", ""), ("OPERATING", "Operating", ""),
@@ -929,10 +940,10 @@ expected_tabs = (
 )
 for width in (720, 480):
     window.resize(width, 800)
-    QTest.qWait(40)
+    observe_scene(window)
     for index, (key, label, subtitle) in enumerate(expected_tabs):
         evaluate(f"positionViewAtIndex({index}, ListView.Contain)", filter_tabs)
-        QTest.qWait(40)
+        observe_scene(window)
         tab = evaluate(f"itemAtIndex({index})", filter_tabs)
         assert tab is not None
         assert (tab.property("text"), tab.property("subLabel")) == (label, subtitle)
@@ -947,7 +958,7 @@ for width in (720, 480):
             assert caption.property("contentWidth") <= caption.width() + 1, "Track Power and its sublabel must fit"
         point = tab.mapToScene(QPointF(tab.width() / 2, tab.height() * 0.7)).toPoint()
         QTest.mouseClick(window, Qt.LeftButton, pos=point)
-        QTest.qWait(40)
+        observe_scene(window)
         assert window.property("selectedFilter") == key, "Tapping the sublabel must select its device type"
 window.resize(639, 800)
 window.setProperty("relayFilter", "ALL")
@@ -955,11 +966,11 @@ tab_widths = {}
 visible_tab_counts = {}
 for compact in (False, True):
     window.setProperty("compactTabs", compact)
-    QTest.qWait(40)
+    observe_scene(window)
     tab_widths[compact] = filter_tabs.property("contentWidth")
     for index, (_, label, subtitle) in enumerate(expected_tabs):
         evaluate(f"positionViewAtIndex({index}, ListView.Contain)", filter_tabs)
-        QTest.qWait(20)
+        observe_scene(window)
         control = evaluate(f"itemAtIndex({index})", filter_tabs)
         caption = control.property("contentItem")
         assert caption.property("contentWidth") <= caption.width() + 1, label + " must remain fully readable"
@@ -967,7 +978,7 @@ for compact in (False, True):
         assert control.width() >= 84 and control.height() == 60, "Compact tabs must retain usable touch targets"
         assert control.property("labelPixelSize") == 18, "Compaction must preserve caption size"
     evaluate("positionViewAtBeginning()", filter_tabs)
-    QTest.qWait(30)
+    observe_scene(window)
     visible_tab_counts[compact] = sum(
         bool(evaluate(f"itemAtIndex({index}) && itemAtIndex({index}).x - contentX >= -1 "
                       f"&& itemAtIndex({index}).x - contentX + itemAtIndex({index}).width <= width + 1", filter_tabs))
@@ -979,7 +990,7 @@ for compact in (False, True):
 assert tab_widths[True] < tab_widths[False] * 0.8, "Steam Deck must reclaim the unused tab width"
 assert visible_tab_counts[True] >= 4 and visible_tab_counts[True] > visible_tab_counts[False]
 window.setProperty("compactTabs", False)
-QTest.qWait(30)
+observe_scene(window)
 viewport = window.findChild(QQuickItem, "accessoryRoster")
 assert viewport is not None
 for kind, state_property in (("BPC2", "powerDistrictState"), ("ASC2", "relayPowerState")):
@@ -992,7 +1003,7 @@ for kind, state_property in (("BPC2", "powerDistrictState"), ("ASC2", "relayPowe
         (-1, "#27343f", "#5b6c7d"),
     ):
         window.setProperty(state_property, state)
-        QTest.qWait(40)
+        observe_scene(window)
         row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-" + kind)
         if row.property("controllerHighlighted"):
             expected_border = "#55c7ff"
@@ -1005,7 +1016,7 @@ for kind, state_property in (("BPC2", "powerDistrictState"), ("ASC2", "relayPowe
 
 for kind in ("TMCC", "AMC2", "SENSOR", "OPERATING"):
     window.setProperty("relayFilter", kind)
-    QTest.qWait(40)
+    observe_scene(window)
     row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-" + kind)
     expected_border = "#55c7ff" if row.property("controllerHighlighted") else "#4b5664"
     assert row_colors(row) == ("#23303d", expected_border), kind + " must retain its existing tile colors"
@@ -1018,10 +1029,10 @@ for kind in ("TMCC", "AMC2", "SENSOR", "OPERATING"):
     }[kind]
 
 window.setProperty("relayFilter", "ALL")
-QTest.qWait(40)
+observe_scene(window)
 options_tab = window.findChild(QQuickItem, "accessoryOptionsTab")
-QTest.mouseClick(window, Qt.LeftButton, pos=options_tab.mapToScene(options_tab.boundingRect().center()).toPoint())
-QTest.qWait(40)
+click_popup(window, options_tab, named_popup(window, "accessoryOptionsPanel"), opening=True)
+observe_scene(window)
 assert options_tab.property("optionsOpen")
 assert not viewport.isEnabled(), "Options must disable accessory commands during the live preview"
 assert viewport.opacity() < 1, "The preview must look disabled"
@@ -1031,20 +1042,21 @@ checkbox = window.findChild(QQuickItem, "accessoryShowUnnamed")
 assert picker is not None and display_controls is not None and checkbox is not None
 for label, regular_height, relay_height in (("Small", 112, 146), ("Large", 156, 156)):
     window.setProperty("calls", "")
-    QTest.mouseClick(window, Qt.LeftButton, pos=picker.mapToScene(picker.boundingRect().center()).toPoint())
-    QTest.qWait(40)
+    picker_popup = control_popup(picker)
+    click_popup(window, picker, picker_popup, opening=True)
+    observe_scene(window)
     option = next((item for item in descendants(window.contentItem())
                    if item.objectName() == "accessoryRowHeightOption" + label), None)
     assert option is not None
-    QTest.mouseClick(window, Qt.LeftButton, pos=option.mapToScene(option.boundingRect().center()).toPoint())
-    QTest.qWait(40)
+    click_popup(window, option, picker_popup, opening=False)
+    observe_scene(window)
     finish_component_row_size(preferences)
     assert preferences.preferredSize == label.lower()
     assert options_tab.property("optionsOpen"), "Changing row height must preserve the live preview"
     assert window.property("calls") == "", "Changing accessory row height must not send commands"
     for width in (480, 639, 720):
         window.resize(width, 800)
-        QTest.qWait(40)
+        observe_scene(window)
         group = window.findChild(QQuickItem, "accessoryRowHeightControls")
         assert abs(group.mapToItem(display_controls, QPointF(0, 0)).x()) <= 1
         assert picker.mapToItem(display_controls, QPointF(picker.width(), 0)).x() <= display_controls.width()
@@ -1073,10 +1085,10 @@ for label, regular_height, relay_height in (("Small", 112, 146), ("Large", 156, 
 preferences.setPreferredSize("small")
 finish_component_row_size(preferences)
 window.resize(639, 800)
-QTest.qWait(40)
+observe_scene(window)
 close_options = window.findChild(QQuickItem, "accessoryOptionsCloseButton")
-QTest.mouseClick(window, Qt.LeftButton, pos=close_options.mapToScene(close_options.boundingRect().center()).toPoint())
-QTest.qWait(40)
+click_popup(window, close_options, named_popup(window, "accessoryOptionsPanel"), opening=False)
+observe_scene(window)
 assert viewport.isEnabled() and not options_tab.property("optionsOpen")
 
 window.setProperty("relayFilter", "SENSOR")
@@ -1085,7 +1097,7 @@ window.resize(480, 800)
 for size in ("small", "large"):
     preferences.setPreferredSize(size)
     finish_component_row_size(preferences)
-    QTest.qWait(60)
+    observe_scene(window)
     sensor_row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-SENSOR")
     summary_name = "accessoryAssociations" if size == "large" else "accessoryStateSummary"
     summary = next(item for item in descendants(sensor_row)
@@ -1103,7 +1115,7 @@ window.resize(639, 800)
 
 for kind, address in (("ASC2", 12), ("BPC2", 11)):
     window.setProperty("relayFilter", kind)
-    QTest.qWait(80)
+    observe_scene(window)
     viewport = window.findChild(QQuickItem, "accessoryRoster")
     assert viewport is not None
     on = next(item for item in descendants(viewport) if item.property("action") == "ON")
@@ -1112,27 +1124,28 @@ for kind, address in (("ASC2", 12), ("BPC2", 11)):
     window.setProperty("calls", "")
     QTest.mousePress(window, Qt.LeftButton, pos=position.toPoint())
     window.setProperty("feedbackRevision", window.property("feedbackRevision") + 1)
-    QTest.qWait(35)
+    observe_scene(window, allow_active=True)
+    assert on is next(item for item in descendants(viewport) if item.property("action") == "ON"), \
+        "The actual pressed control must survive current feedback"
     assert not window.property("calls")
     QTest.mouseRelease(window, Qt.LeftButton, pos=position.toPoint())
     assert window.property("calls") == f"ON{address}{kind}", "Feedback must preserve the in-progress relay click"
 
 window.setProperty("relayFilter", "ASC2")
-QTest.qWait(80)
+observe_scene(window)
 viewport = window.findChild(QQuickItem, "accessoryRoster")
 row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-ASC2")
 position = row.mapToScene(QPointF(row.width() / 2, 30)).toPoint()
 window.setProperty("calls", "")
-QTest.mousePress(window, Qt.LeftButton, pos=position)
-assert window.property("calls") == "", "A row tap must not begin a hold before the threshold"
-QTest.qWait(700)
+with pressed_hold(window, row, position) as actual_hold:
+    assert window.property("calls") == "", "A row tap must not begin a hold before the threshold"
+    actual_hold.wait()
 assert window.property("calls") == "12+", "Holding the ASC2 row body must energize its port"
 window.setProperty("feedbackRevision", window.property("feedbackRevision") + 1)
-QTest.qWait(60)
+observe_scene(window, allow_active=True)
 QTest.mouseRelease(window, Qt.LeftButton, pos=position)
 assert window.property("calls") == "12+12-", "Feedback must not lose or duplicate the row release"
-QTest.qWait(40)
-
+observe_scene(window)
 for action in ("ON", "OFF", "HOLD", "EDIT"):
     window.setProperty("calls", "")
     row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-ASC2")
@@ -1140,20 +1153,23 @@ for action in ("ON", "OFF", "HOLD", "EDIT"):
                   if item.property("action") == action or
                   (action == "EDIT" and item.objectName() == "accessoryEditButton"))
     point = button.mapToScene(button.boundingRect().center()).toPoint()
-    QTest.mousePress(window, Qt.LeftButton, pos=point)
-    QTest.qWait(700)
+    with observed_signal(press_guard(button).activated) as committed_press:
+        QTest.mousePress(window, Qt.LeftButton, pos=point)
+        if action == "HOLD":
+            committed_press.wait()
+    row_handler, _signal = pointer_handler(row)
+    assert not row_handler.property("pressed") and button.property("pressed"), \
+        "The nested action must own the press; the row must not arm a hold"
     expected = "12+" if action == "HOLD" else ""
     assert window.property("calls") == expected, "Row hold must exclude nested " + action
     QTest.mouseRelease(window, Qt.LeftButton, pos=point)
     expected = "12+12-" if action == "HOLD" else action + "12ASC2"
     assert window.property("calls") == expected, "Nested action must run exactly once: " + action
-    QTest.qWait(40)
-
+    observe_scene(window)
 window.setProperty("calls", "")
 row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-ASC2")
 position = row.mapToScene(QPointF(row.width() / 2, 30)).toPoint()
-QTest.mousePress(window, Qt.LeftButton, pos=position)
-QTest.qWait(700)
+press_until_held(window, row, position)
 assert window.property("calls") == "12+"
 QTest.mouseMove(window, position + QPoint(0, 120))
 QTest.mouseRelease(window, Qt.LeftButton, pos=position + QPoint(0, 120))
@@ -1162,17 +1178,13 @@ assert window.property("calls") == "12+12-", "Canceling a row hold must release 
 window.setProperty("calls", "")
 row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-ASC2")
 position = row.mapToScene(QPointF(row.width() / 2, 30)).toPoint()
-QTest.mousePress(window, Qt.LeftButton, pos=position)
-QTest.mouseMove(window, position + QPoint(0, 120))
-QTest.mouseRelease(window, Qt.LeftButton, pos=position + QPoint(0, 120))
-QTest.qWait(700)
+cancel_before_hold(window, row, position, position + QPoint(0, 120))
 assert window.property("calls") == "", "Scrolling before the hold threshold must not energize the port"
 
 window.setProperty("calls", "")
 row = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-ASC2")
 position = row.mapToScene(QPointF(row.width() / 2, 30)).toPoint()
-QTest.mousePress(window, Qt.LeftButton, pos=position)
-QTest.qWait(700)
+press_until_held(window, row, position)
 assert window.property("calls") == "12+"
 viewport.setEnabled(False)
 QTest.mouseRelease(window, Qt.LeftButton, pos=position)
@@ -1181,61 +1193,61 @@ viewport.setEnabled(True)
 
 # Restore the original filter before checking removal of its device type.
 window.setProperty("relayFilter", "BPC2")
-QTest.qWait(40)
+observe_scene(window)
 assert window.property("filterKeys") == "ALL,OPERATING,BPC2,ASC2,AMC2,SENSOR,TMCC"
 window.setProperty("missingKinds", ["BPC2", "OPERATING", "SENSOR"])
-QTest.qWait(35)
+observe_scene(window)
 assert window.property("filterKeys") == "ALL,ASC2,AMC2,TMCC"
 assert window.property("selectedFilter") == "ALL"
 
 window.setProperty("missingKinds", ["BPC2", "ASC2", "AMC2", "SENSOR"])
-QTest.qWait(35)
+observe_scene(window)
 assert window.property("filterKeys") == "ALL,OPERATING,TMCC"
 window.setProperty("missingKinds", ["BPC2", "ASC2", "AMC2", "SENSOR", "OPERATING"])
-QTest.qWait(35)
+observe_scene(window)
 assert window.property("filterKeys") == "ALL,TMCC"
 
 window.setProperty("missingKinds", ["TMCC"])
-QTest.qWait(40)
+observe_scene(window)
 assert "TMCC" not in window.property("filterKeys").split(","), "An absent device type must not leave an empty tab"
 window.setProperty("missingKinds", [])
 window.setProperty("unnamedKinds", ["TMCC"])
-QTest.qWait(40)
+observe_scene(window)
 assert "TMCC" not in window.property("filterKeys").split(",")
-QTest.mouseClick(window, Qt.LeftButton, pos=options_tab.mapToScene(options_tab.boundingRect().center()).toPoint())
-QTest.qWait(40)
+click_popup(window, options_tab, named_popup(window, "accessoryOptionsPanel"), opening=True)
+observe_scene(window)
 QTest.mouseClick(window, Qt.LeftButton, pos=checkbox.mapToScene(checkbox.boundingRect().center()).toPoint())
-QTest.qWait(40)
+observe_scene(window)
 assert "TMCC" in window.property("filterKeys").split(","), "Show Unnamed must restore a populated tab"
 assert options_tab.property("optionsOpen"), "Show Unnamed must update tiles without closing Options"
-QTest.mouseClick(window, Qt.LeftButton, pos=close_options.mapToScene(close_options.boundingRect().center()).toPoint())
-QTest.qWait(40)
+click_popup(window, close_options, named_popup(window, "accessoryOptionsPanel"), opening=False)
+observe_scene(window)
 window.setProperty("relayFilter", "TMCC")
-QTest.qWait(40)
-QTest.mouseClick(window, Qt.LeftButton, pos=options_tab.mapToScene(options_tab.boundingRect().center()).toPoint())
-QTest.qWait(40)
+observe_scene(window)
+click_popup(window, options_tab, named_popup(window, "accessoryOptionsPanel"), opening=True)
+observe_scene(window)
 QTest.mouseClick(window, Qt.LeftButton, pos=checkbox.mapToScene(checkbox.boundingRect().center()).toPoint())
-QTest.qWait(40)
+observe_scene(window)
 assert window.property("selectedFilter") == "ALL", "An emptied selected tab must return to All"
-QTest.mouseClick(window, Qt.LeftButton, pos=close_options.mapToScene(close_options.boundingRect().center()).toPoint())
-QTest.qWait(40)
+click_popup(window, close_options, named_popup(window, "accessoryOptionsPanel"), opening=False)
+observe_scene(window)
 window.setProperty("unnamedKinds", [])
 evaluate('roster.searchText = "AMC2"')
-QTest.qWait(40)
+observe_scene(window)
 assert window.property("filterKeys") == "ALL,AMC2"
 evaluate('roster.searchText = "No matching accessory"')
-QTest.qWait(40)
+observe_scene(window)
 assert window.property("filterKeys") == ""
 assert not window.findChild(QQuickItem, "accessoryFilterTabs").isVisible()
 evaluate('roster.searchText = ""')
-QTest.qWait(40)
+observe_scene(window)
 assert window.findChild(QQuickItem, "accessoryFilterTabs").isVisible()
 
 window.setProperty("missingKinds", [])
 window.setProperty("relayFilter", "ASC2")
-QTest.qWait(40)
+observe_scene(window)
 window.setProperty("recalledRow", "TMCC")
-QTest.qWait(80)
+observe_scene(window)
 viewport = window.findChild(QQuickItem, "accessoryRoster")
 target = next(item for item in descendants(viewport) if item.objectName() == "accessoryRosterRow-TMCC")
 assert abs(target.mapToItem(viewport, 0, 0).y()) <= 1, "Recall must top-align the last row"
@@ -1256,7 +1268,11 @@ def assert_qml_scenario(source: str, *, timeout: int = 15) -> None:
         "import faulthandler\n"
         f"faulthandler.dump_traceback_later({timeout - 5})\n"
         "from pytrain_ui.qt.qml_runtime import configure_qml_memory\n"
-        "configure_qml_memory()\n" + source
+        "configure_qml_memory()\n"
+        "from tests.ui.native_accessory_timing import (observe_scene, observed_signal, classifier, "
+        "double_gesture, timer_at, repeat_timer, deliver_retired_callbacks, pointer_handler, "
+        "press_until_held, pressed_hold, cancel_before_hold, press_guard, catalog_binding, "
+        "named_popup, control_popup, click_popup)\n" + SEQUENTIAL_DOUBLE_TAP + source
     )
     result = subprocess.run(
         [sys.executable, "-c", source, str(qml_directory)],
@@ -1331,7 +1347,7 @@ ApplicationWindow {
 assert component.isReady(), [error.toString() for error in component.errors()]
 window = component.create()
 window.requestActivate()
-QTest.qWait(60)
+observe_scene(window)
 button = window.findChild(QQuickItem, "amc2SynchronizeMotors")
 assert button is not None
 """
@@ -1364,7 +1380,7 @@ for width, height in ((720, 700), (639, 350), (480, 320)):
     ):
         window.setProperty("motorReadings", [{"level": level, "on": on} for level, on in (first, second)])
         window.setProperty("calls", "")
-        QTest.qWait(30)
+        observe_scene(window)
         assert button.isVisible()
         assert button.isEnabled() == enabled
         top = button.mapToScene(QPointF(0, 0)).y()
@@ -1389,14 +1405,14 @@ for width, height in ((720, 700), (639, 350), (480, 320)):
         assert window.property("calls") == ("amc2:25;" if enabled else "")
 
 window.setProperty("motorReadings", [{"level": 40, "on": True}] * 2)
-QTest.qWait(30)
+observe_scene(window)
 assert not button.isEnabled(), "Matching readbacks must disable Synchronize immediately"
 window.setProperty("motorsSelected", False)
-QTest.qWait(30)
+observe_scene(window)
 assert not button.isVisible(), "Lights must retain their original four-channel layout"
 for width, height in ((720, 700), (480, 320)):
     window.resize(width, height)
-    QTest.qWait(40)
+    observe_scene(window)
     for output in (1, 2, 3, 4):
         channel = channel_item("amc2Channel" + str(output))
         slider = channel_item("amc2Slider" + str(output))
@@ -1408,17 +1424,16 @@ for width, height in ((720, 700), (480, 320)):
             assert not caption.property("truncated")
             assert power.mapToScene(QPointF(power.width(), power.height())).x() <= window.width()
 window.resize(720, 700)
-QTest.qWait(40)
+observe_scene(window)
 on = channel_item("amc2On2")
-QTest.mouseClick(window, Qt.LeftButton, pos=on.mapToScene(on.boundingRect().center()).toPoint())
-QTest.qWait(450)
+with observed_signal(classifier(on).triggered) as released_single:
+    QTest.mouseClick(window, Qt.LeftButton, pos=on.mapToScene(on.boundingRect().center()).toPoint())
+    released_single.wait()
 assert window.property("powerCalls") == "L2=true;"
 assert window.property("levelCalls") == ""
 off = channel_item("amc2Off2")
-for fraction in (0.2, 0.8):
-    point = off.mapToScene(QPointF(off.width() * fraction, off.height() / 2)).toPoint()
-    QTest.mouseClick(window, Qt.LeftButton, pos=point)
-    QTest.qWait(40)
+double_gesture(window, off, sequential_double_tap,
+               current=lambda: channel_item("amc2Off2"))
 assert window.property("powerCalls") == "L2=true;"
 assert window.property("levelCalls") == "L2=0;"
 window.close()
@@ -1454,7 +1469,7 @@ window.setProperty("deckMode", True)
 window.setProperty("motorReadings", [{"level": 20, "on": True}, {"level": 70, "on": True}])
 for width, height in ((639, 520), (480, 350), (720, 700)):
     window.resize(width, height)
-    QTest.qWait(50)
+    observe_scene(window)
     left, right = (named("amc2Channel" + str(output)) for output in (1, 2))
     assert button.property("text") == "Sync" and button.isEnabled()
     assert button.width() >= 64 and button.height() >= 48
@@ -1479,31 +1494,29 @@ for width, height in ((639, 520), (480, 350), (720, 700)):
     assert window.property("calls") == window.property("powerCalls") == window.property("levelCalls") == ""
 
 window.resize(639, 520)
-QTest.qWait(40)
+observe_scene(window)
 touch = QTest.createTouchDevice()
 point = center(button)
 QTest.touchEvent(window, touch).press(0, point, window).commit()
-QTest.qWait(20)
+observe_scene(window)
 assert window.property("calls") == "", "Sync must still activate on release"
 QTest.touchEvent(window, touch).release(0, point, window).commit()
-QTest.qWait(30)
+observe_scene(window)
 assert window.property("calls") == "amc2:25;"
 window.setProperty("motorReadings", [{"level": 70, "on": True}] * 2)
-QTest.qWait(30)
+observe_scene(window)
 assert not button.isEnabled(), "Matching motor readbacks must disable Sync"
 
 on = named("amc2On1")
 point = center(on)
-QTest.touchEvent(window, touch).press(0, point, window).commit()
-QTest.touchEvent(window, touch).release(0, point, window).commit()
-QTest.qWait(450)
-assert window.property("powerCalls") == "M1=true;"
-off = named("amc2Off1")
-for fraction in (0.2, 0.8):
-    point = off.mapToScene(QPointF(off.width() * fraction, off.height() / 2)).toPoint()
+with observed_signal(classifier(on).triggered) as released_single:
     QTest.touchEvent(window, touch).press(0, point, window).commit()
     QTest.touchEvent(window, touch).release(0, point, window).commit()
-    QTest.qWait(40)
+    released_single.wait()
+assert window.property("powerCalls") == "M1=true;"
+off = named("amc2Off1")
+double_gesture(window, off, sequential_double_tap,
+               current=lambda: named("amc2Off1"), device=touch)
 assert window.property("powerCalls") == "M1=true;"
 assert window.property("levelCalls") == "M1=0;"
 window.setProperty("levelCalls", "")
@@ -1513,13 +1526,13 @@ end = slider.mapToScene(QPointF(slider.width() / 2, 1)).toPoint()
 QTest.touchEvent(window, touch).press(0, start, window).commit()
 QTest.touchEvent(window, touch).move(0, end, window).commit()
 QTest.touchEvent(window, touch).release(0, end, window).commit()
-QTest.qWait(30)
+observe_scene(window)
 assert window.property("levelCalls") == "M2=100;"
 assert not slider.property("dragging")
 
 # The Lights tab and ordinary profiles retain their existing layouts.
 window.setProperty("motorsSelected", False)
-QTest.qWait(40)
+observe_scene(window)
 assert not button.isVisible()
 for output in (1, 2, 3, 4):
     channel = named("amc2Channel" + str(output))
@@ -1528,12 +1541,12 @@ for output in (1, 2, 3, 4):
     assert power.width() == power.height()
 window.setProperty("deckMode", False)
 window.setProperty("motorsSelected", True)
-QTest.qWait(40)
+observe_scene(window)
 assert button.property("text") == "Synchronize" and button.height() == 66
 assert named("amc2On1").height() == 144
 assert bounds(named("amc2Channel1")).bottom() + 8 <= bounds(button).top()
 window.setProperty("deckMode", True)
-QTest.qWait(40)
+observe_scene(window)
 assert button.property("text") == "Sync" and button.height() == 52
 assert named("amc2Slider1").height() >= 400
 window.close()
@@ -1627,7 +1640,7 @@ def find_item(item, name):
 def center(button):
     return button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
 
-QTest.qWait(75)
+observe_scene(window)
 alarm = find_item(window.contentItem(), "accessoryOperation-alarm-fire")
 hold = find_item(window.contentItem(), "accessoryOperation-hold-press")
 assert alarm is not None and hold is not None
@@ -1636,16 +1649,18 @@ QTest.mouseClick(window, Qt.LeftButton, pos=center(alarm))
 assert window.property("calls") == ""
 
 window.setProperty("powerOn", True)
-QTest.qWait(40)
+observe_scene(window)
 assert alarm.isEnabled() and hold.isEnabled()
-QTest.mouseClick(window, Qt.LeftButton, pos=center(alarm))
-assert window.property("calls") == "alarm:fire;"
 alarm_row = alarm.parentItem().parentItem().parentItem().parentItem()
-assert alarm_row.property("artworkActive") is True
-QTest.qWait(100)
-assert alarm_row.property("artworkActive") is True
-QTest.qWait(500)
-assert alarm_row.property("artworkActive") is False
+playback = timer_at(alarm_row, 500)
+with observed_signal(playback.triggered) as actual_expiry:
+    QTest.mouseClick(window, Qt.LeftButton, pos=center(alarm))
+    assert window.property("calls") == "alarm:fire;"
+    assert alarm_row.property("artworkActive") is True
+    assert playback.property("interval") == 500 and playback.property("running")
+    assert alarm_row.property("artworkActive") is True
+    actual_expiry.wait()
+    assert alarm_row.property("artworkActive") is False
 
 point = center(hold)
 QTest.mousePress(window, Qt.LeftButton, pos=point)
@@ -1662,7 +1677,7 @@ assert calls == "alarm:fire;hold:press;hold:release;hold:press;hold:release;", c
 window.setProperty("powerOn", False)
 window.setProperty("stationPreview", True)
 window.setProperty("panelVisible", True)
-QTest.qWait(60)
+observe_scene(window)
 power = find_item(window.contentItem(), "accessoryOperation-power-toggle")
 platform = find_item(window.contentItem(), "accessoryOperation-platform-toggle")
 assert power is not None and platform is not None
@@ -1684,7 +1699,7 @@ QTest.mouseClick(window, Qt.LeftButton, pos=center(power))
 assert window.property("calls").endswith("power:off;")
 
 window.setProperty("thirdControl", True)
-QTest.qWait(60)
+observe_scene(window)
 power = find_item(window.contentItem(), "accessoryOperation-power-toggle")
 platform = find_item(window.contentItem(), "accessoryOperation-platform-toggle")
 eject = find_item(window.contentItem(), "accessoryOperation-eject-press")
@@ -1845,9 +1860,7 @@ ApplicationWindow {
 assert component.isReady(), [error.toString() for error in component.errors()]
 window = component.create()
 assert window is not None
-QTest.qWait(80)
-
-
+observe_scene(window)
 def find_visible(item, name):
     if item.objectName() == name and item.isVisible():
         return item
@@ -1862,20 +1875,20 @@ def click(item):
     assert item is not None
     point = item.mapToScene(item.boundingRect().center()).toPoint()
     QTest.mouseClick(window, Qt.LeftButton, pos=point)
-    QTest.qWait(30)
-
-
+    observe_scene(window)
 for gesture in ("double_click", "hold"):
     image = find_visible(window.contentItem(), "accessoryArtwork")
     point = image.mapToScene(image.boundingRect().center()).toPoint()
     if gesture == "hold":
-        QTest.mousePress(window, Qt.LeftButton, pos=point)
-        QTest.qWait(900)
-        QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+        handler, _signal = pointer_handler(image)
+        with observed_signal(handler.heldGesture) as actual_hold:
+            QTest.mousePress(window, Qt.LeftButton, pos=point)
+            actual_hold.wait()
+            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
     else:
-        click(image)
-        click(image)
-    QTest.qWait(60)
+        double_gesture(window, image, sequential_double_tap,
+                       current=lambda: find_visible(window.contentItem(), "accessoryArtwork"), fractions=(0.5, 0.5))
+    observe_scene(window)
     assert find_visible(window.contentItem(), "operatingInfoTab").property("checked"), gesture
     click(find_visible(window.contentItem(), "operatingControlsTab"))
 
@@ -1883,7 +1896,7 @@ slider = find_visible(window.contentItem(), "accessoryAnalogSlider-boom")
 assert slider is not None
 for vertical in (False, True):
     window.setProperty("verticalBoom", vertical)
-    QTest.qWait(60)
+    observe_scene(window)
     slider = find_visible(window.contentItem(), "accessoryAnalogSlider-boom")
     def slider_point(fraction):
         handle = slider.property("handle")
@@ -1899,24 +1912,25 @@ for vertical in (False, True):
     for fraction, expected in [(0.9, 4), (0, -5), (1, 5), (0.5, 0)]:
         window.setProperty("calls", "")
         QTest.mouseClick(window, Qt.LeftButton, pos=slider_point(fraction))
-        QTest.qWait(40)
+        observe_scene(window)
         assert window.property("calls") == "boom=" + str(expected) + ";", (vertical, window.property("calls"))
         assert slider.property("value") == 0
     window.setProperty("calls", "")
-    QTest.mousePress(window, Qt.LeftButton, pos=slider_point(0.5))
-    QTest.mouseMove(window, slider_point(1))
-    QTest.qWait(250)
-    QTest.mouseRelease(window, Qt.LeftButton, pos=slider_point(1))
+    with observed_signal(repeat_timer(slider).triggered) as repeated:
+        QTest.mousePress(window, Qt.LeftButton, pos=slider_point(0.5))
+        QTest.mouseMove(window, slider_point(1))
+        repeated.wait()
+        QTest.mouseRelease(window, Qt.LeftButton, pos=slider_point(1))
     calls = window.property("calls")
     assert calls.count("boom=5;") >= 2, (vertical, calls)
-    QTest.qWait(150)
+    deliver_retired_callbacks(slider)
     assert window.property("calls") == calls and slider.property("value") == 0
 window.setProperty("calls", "")
 click(find_visible(window.contentItem(), "operatingAccTab"))
 assert find_visible(window.contentItem(), "accessoryThrottleTitle").property("text") == "Fluid Boom"
 for width, height in ((720, 1280), (639, 800), (480, 800)):
     window.resize(width, height)
-    QTest.qWait(60)
+    observe_scene(window)
     throttle = find_visible(window.contentItem(), "tmccAccessoryThrottle")
     title = find_visible(window.contentItem(), "accessoryThrottleTitle")
     captions = [item.property("text") for item in title.parentItem().childItems()
@@ -1949,7 +1963,7 @@ for key, label in [("8", "Lights Off"), ("9", "Lights On"), ("BRAKE", "Dispense"
         click(button)
 assert window.property("calls") == "29:NUMERIC:8;29:NUMERIC:9;29:BRAKE:0;"
 window.setProperty("configured", False)
-QTest.qWait(80)
+observe_scene(window)
 assert find_visible(window.contentItem(), "accessoryThrottleTitle").property("text") == "Current Speed"
 for key, label in [("8", "8"), ("9", "9"), ("BRAKE", "Brake")]:
     button = find_visible(window.contentItem(), "accessoryCabKey_" + key)
@@ -2122,9 +2136,7 @@ ApplicationWindow {
 assert component.isReady(), [error.toString() for error in component.errors()]
 window = component.create()
 assert window is not None
-QTest.qWait(80)
-
-
+observe_scene(window)
 def items(item):
     yield item
     for child in item.childItems():
@@ -2144,9 +2156,9 @@ for width, height in ((720, 1280), (639, 800)):
     for address, key in ((24, "op"), (40, "board")):
         window.setProperty("selectedKey", "")
         window.setProperty("info", False)
-        QTest.qWait(40)
+        observe_scene(window)
         window.enterId(address)
-        QTest.qWait(80)
+        observe_scene(window)
         assert window.property("selectedKey") == key
         track_tab = visible("operatingControlsTab" if key == "op" else "accessoryDeviceControlTab0")
         assert track_tab.property("text") == "Uncouplers"
@@ -2162,22 +2174,22 @@ for width, height in ((720, 1280), (639, 800)):
             assert top.x() >= 0 and top.y() >= 0 and bottom.x() <= width and bottom.y() <= height
             window.setProperty("calls", "")
             QTest.mousePress(window, Qt.LeftButton, pos=point(button))
-            QTest.qWait(150)
+            assert button.property("pressed") and not button.property("repeatWhileHeld")
             assert window.property("calls") == "", "A pulse should fire once on release"
             QTest.mouseRelease(window, Qt.LeftButton, pos=point(button))
-            QTest.qWait(30)
+            observe_scene(window)
             assert window.property("calls") == key + ":" + str(digit) + ";"
             assert button.property("selected"), "The tapped track must stay highlighted after release"
             window.setProperty("activeMask", 0)
-            QTest.qWait(10)
+            observe_scene(window)
             assert not button.property("selected"), "Off feedback must clear the track highlight"
         window.setProperty("calls", "")
         button = visible("uncouplerKey8")
         QTest.touchEvent(window, touch_device).press(0, point(button), window).commit()
-        QTest.qWait(200)
+        assert button.property("pressed") and not button.property("repeatWhileHeld")
         assert window.property("calls") == ""
         QTest.touchEvent(window, touch_device).release(0, point(button), window).commit()
-        QTest.qWait(40)
+        observe_scene(window)
         assert window.property("calls") == key + ":8;"
         window.setProperty("calls", "")
         button = visible("uncouplerKey1")
@@ -2187,7 +2199,7 @@ for width, height in ((720, 1280), (639, 800)):
         relay_tab = visible("operatingRelaysTab" if key == "op" else "accessoryDeviceControlTab1")
         assert relay_tab.property("text") == "Relays"
         QTest.mouseClick(window, Qt.LeftButton, pos=point(relay_tab))
-        QTest.qWait(40)
+        observe_scene(window)
         for digit in range(1, 9):
             button = visible("asc2Relay" + str(digit))
             bottom = button.mapToScene(button.boundingRect().bottomRight())
@@ -2200,20 +2212,20 @@ for width, height in ((720, 1280), (639, 800)):
             assert visible(action).height() > 48
         window.setProperty("calls", "")
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("asc2Relay1")))
-        QTest.qWait(30)
+        observe_scene(window)
         assert window.property("calls") == "relays:" + key + ":1:1;"
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("editRelayGroup")))
-        QTest.qWait(40)
+        observe_scene(window)
         window.setProperty("calls", "")
         for digit in (2, 4):
             QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("asc2Relay" + str(digit))))
-        QTest.qWait(40)
+        observe_scene(window)
         assert window.property("calls") == "", "Group changes must wait for Apply"
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("applyRelayGroup")))
-        QTest.qWait(30)
+        observe_scene(window)
         assert window.property("calls") == "relays:" + key + ":10:10;"
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("editRelayGroup")))
-        QTest.qWait(40)
+        observe_scene(window)
         window.setProperty("calls", "")
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("asc2Relay3")))
         QTest.mouseClick(window, Qt.LeftButton, pos=point(visible("cancelRelayGroup")))
@@ -2221,7 +2233,7 @@ for width, height in ((720, 1280), (639, 800)):
         acc_tab = visible("operatingAccTab" if key == "op" else "accessoryDeviceControlTab2")
         assert acc_tab.property("text") == "ACC"
         QTest.mouseClick(window, Qt.LeftButton, pos=point(acc_tab))
-        QTest.qWait(60)
+        observe_scene(window)
         assert visible("tmccAccessoryThrottle").isVisible()
         slider = visible("tmccAccessoryThrottleSlider")
         assert slider.property("scaleStep") == (5 if slider.height() < 170 else 1)
@@ -2230,18 +2242,18 @@ for width, height in ((720, 1280), (639, 800)):
         window.setProperty("calls", "")
         numeric = visible("accessoryCabKey_8")
         QTest.mouseClick(window, Qt.LeftButton, pos=point(numeric))
-        QTest.qWait(30)
+        observe_scene(window)
         assert window.property("calls") == key + ":" + str(address) + ":NUMERIC:8;"
         throttle = visible("tmccAccessoryThrottle")
         plus = next(item for item in items(throttle) if item.isVisible() and item.property("text") == "+")
         window.setProperty("calls", "")
         QTest.mouseClick(window, Qt.LeftButton, pos=point(plus))
-        QTest.qWait(30)
+        observe_scene(window)
         assert window.property("calls") == (
             key + ":" + str(address) + ":RELATIVE_SPEED:1;")
         tab = visible("operatingInfoTab" if key == "op" else "accessoryDeviceInfoTab")
         QTest.mouseClick(window, Qt.LeftButton, pos=point(tab))
-        QTest.qWait(60)
+        observe_scene(window)
         assert not any(item.isVisible() and item.objectName().startswith("uncouplerKey")
                        for item in items(window.contentItem()))
 window.close()
@@ -2370,7 +2382,7 @@ def bounds(item):
 click(find_visible(window.contentItem(), "operatingAccTab"))
 for width, height in ((617, 718), (639, 800), (480, 800)):
     window.resize(width, height)
-    QTest.qWait(80)
+    observe_scene(window)
     artwork = find_visible(window.contentItem(), "accessoryArtwork")
     tabs = find_visible(window.contentItem(), "operatingAccessoryTabs")
     throttle = find_visible(window.contentItem(), "deckAccessoryThrottle")
@@ -2396,7 +2408,7 @@ for width, height in ((617, 718), (639, 800), (480, 800)):
 assert window.property("calls") == "", "Changing layout must not send accessory commands"
 
 window.resize(617, 718)
-QTest.qWait(80)
+observe_scene(window)
 throttle = find_visible(window.contentItem(), "deckAccessoryThrottle")
 slider = find_visible(throttle, "tmccAccessoryThrottleSlider")
 touch = QTest.createTouchDevice()
@@ -2405,9 +2417,9 @@ from PySide6.QtCore import QMetaObject, QPoint
 QTest.touchEvent(window, touch).press(0, point, window).commit()
 for distance in (30, 65, 100):
     QTest.touchEvent(window, touch).move(0, point - QPoint(0, distance), window).commit()
-    QTest.qWait(30)
+    observe_scene(window)
 QTest.touchEvent(window, touch).release(0, point - QPoint(0, 100), window).commit()
-QTest.qWait(80)
+observe_scene(window)
 calls = window.property("calls")
 assert "29:RELATIVE_SPEED:" in calls and "29:RELATIVE_SPEED:0;" not in calls, calls
 assert slider.property("value") == 0
@@ -2415,19 +2427,20 @@ assert slider.property("value") == 0
 window.setProperty("calls", "")
 plus = find_visible(throttle, "accessoryRelativePlusButton")
 point = plus.mapToScene(plus.boundingRect().center()).toPoint()
-QTest.mousePress(window, Qt.LeftButton, pos=point)
-QTest.qWait(250)
+with observed_signal(repeat_timer(throttle).triggered) as repeated:
+    QTest.mousePress(window, Qt.LeftButton, pos=point)
+    repeated.wait()
 assert window.property("calls").count("29:RELATIVE_SPEED:1;") >= 2
 # Invoke the same tab action used by physical navigation while the pointer is held.
 info_tab = find_visible(window.contentItem(), "operatingInfoTab")
 assert QMetaObject.invokeMethod(info_tab, "clicked", Qt.DirectConnection)
 QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-QTest.qWait(80)
+observe_scene(window)
 assert info_tab.property("checked")
 assert find_visible(window.contentItem(), "deckAccessoryThrottle") is None
 assert "29:RELATIVE_SPEED:0;" not in window.property("calls"), "Release must not send neutral"
 stopped = window.property("calls")
-QTest.qWait(240)
+deliver_retired_callbacks(throttle)
 assert window.property("calls") == stopped, "Changing tabs must retire a held throttle intent"
 
 for tab_name in ("operatingControlsTab", "operatingInfoTab"):
@@ -2445,20 +2458,20 @@ window.setProperty("calls", "")
 plus = find_visible(throttle, "accessoryRelativePlusButton")
 point = plus.mapToScene(plus.boundingRect().center()).toPoint()
 QTest.mousePress(window, Qt.LeftButton, pos=point)
-QTest.qWait(40)
+observe_scene(window)
 window.setProperty("configured", False)
-QTest.qWait(40)
+observe_scene(window)
 QTest.mouseRelease(window, Qt.LeftButton, pos=point)
 assert "29:RELATIVE_SPEED:0;" not in window.property("calls"), "Release must not send neutral"
 assert "60:" not in window.property("calls"), "Release must not redirect to a replacement target"
 stopped = window.property("calls")
-QTest.qWait(240)
+deliver_retired_callbacks(throttle)
 assert window.property("calls") == stopped, "Replacing the target must retire the old relative hold"
 
 window.setProperty("calls", "")
 window.setProperty("configured", True)
 window.setProperty("deckMode", False)
-QTest.qWait(80)
+observe_scene(window)
 click(find_visible(window.contentItem(), "operatingAccTab"))
 assert find_visible(window.contentItem(), "deckAccessoryThrottle") is None
 assert find_visible(window.contentItem(), "tmccAccessoryThrottle") is not None
@@ -2500,3 +2513,28 @@ def test_relative_speed_feedback_never_rebuilds_the_accessory_roster(controller,
     # noinspection PyProtectedMember
     controller._accessory_command(request)
     assert roster_updates == [True]
+
+
+# Keep the original wall-clock policy sample explicitly separate from functional
+# completion. Callback delivery and current layout are verified above instead.
+# noinspection SpellCheckingInspection
+PLAYBACK_POLICY_DIAGNOSTIC_CHILD = (
+    OPERATING_CHILD[: OPERATING_CHILD.index("alarm_row = alarm.parentItem()")]
+    + r"""
+QTest.mouseClick(window, Qt.LeftButton, pos=center(alarm))
+assert window.property("calls") == "alarm:fire;"
+alarm_row = alarm.parentItem().parentItem().parentItem().parentItem()
+assert alarm_row.property("artworkActive") is True
+QTest.qWait(100)
+assert alarm_row.property("artworkActive") is True
+QTest.qWait(500)
+assert alarm_row.property("artworkActive") is False
+window.close()
+"""
+)
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_accessory_playback_preserves_the_native_elapsed_policy_diagnostic() -> None:
+    assert_qml_scenario(PLAYBACK_POLICY_DIAGNOSTIC_CHILD)

@@ -7,10 +7,14 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Qt's public QML type and property names retain their API spelling.
 # noinspection SpellCheckingInspection
-SCROLL_BAR_CHILD = r'''
+SCROLL_BAR_CHILD = (
+    VIEW_SETUP
+    + r'''
 import sys
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication
@@ -54,7 +58,8 @@ roster = window.findChild(QQuickItem, "roster")
 bar = window.findChild(QQuickItem, "bar")
 for count in (4, 12, 6, 7, 0, 12):
     window.setProperty("rowCount", count)
-    QTest.qWait(80)
+    roster.forceLayout()
+    observe_scene(window)
     expected = 16 if count > 6 else 0
     assert bar.property("gutterWidth") == expected, (count, bar.property("size"))
     # Basic leaves visibility to the style unless the explicit hiding option is enabled.
@@ -63,15 +68,16 @@ for count in (4, 12, 6, 7, 0, 12):
     rows = [item for item in roster.property("contentItem").childItems() if item.objectName() == "row"]
     assert all(row.width() == roster.width() - expected for row in rows)
     roster.setVisible(False)
-    QTest.qWait(30)
+    observe_scene(window)
     assert not bar.isVisible()
     assert bar.property("gutterWidth") == expected, "Hiding a roster must not resize its delegates"
     assert all(row.width() == roster.width() - expected for row in rows)
     roster.setVisible(True)
-    QTest.qWait(30)
+    observe_scene(window)
     assert bar.property("gutterWidth") == expected
 print("SCROLL_BAR_OK")
 '''
+)
 
 
 @pytest.mark.qt_gui

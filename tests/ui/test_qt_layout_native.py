@@ -1,19 +1,20 @@
 """Exercise the real single-pane and widescreen Qt layout host at Pi resolution."""
 
 import ast
-from collections.abc import Callable
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, call
 
 import pytest
-
-from tests.ui.native_liveness_support import NATIVE_PROCESS_WATCHDOG_SECONDS, record_native_elapsed
-
+from tests.ui.native_liveness_support import (
+    NATIVE_PROCESS_WATCHDOG_SECONDS,
+    record_native_elapsed,
+)
 
 # Embedded Qt identifiers and protocol names retain their public API spelling.
 # noinspection SpellCheckingInspection
@@ -61,6 +62,62 @@ from pytrain.gui.accessories.accessory_gui_catalog import AccessoryGuiCatalog
 from pytrain_ui.qt.app import run_layout
 from pytrain_ui.qt.layout_config import PANELS
 from pytrain_ui.qt.admin_controller import AdminController
+from tests.ui.native_view_timing import observe_scene, observed_signal, event_fence, timer_at, wait_count
+from tests.ui.native_input_timing import tick_running
+from tests.ui.native_layout_timing import (
+    layout_reads as create_layout_reads, frozen_ops_clock, active_beacon_step, color_progress,
+)
+from PySide6.QtCore import Slot
+from pytrain_ui.qt.layout_controller import LayoutController as OriginalLayout
+from pytrain_ui.qt.ops_controller import OpsController as OriginalOps
+
+from tests.ui.test_qt_relative_throttles import RECORDED_SENDERS_SETUP
+exec(RECORDED_SENDERS_SETUP, globals())
+layout_delivery_checkpoints = {}
+
+def finish_new_commands():
+    for sender, observer in tuple(ordinary_recorders.items()):
+        start = layout_delivery_checkpoints.get(sender, 0)
+        current = tuple(observer.admitted[start:])
+        if current:
+            finish_deliveries(current, waiter=lambda predicate, _message: wait_until(predicate))
+            layout_delivery_checkpoints[sender] = start + len(current)
+
+layout_publications = None
+info_observation = None
+
+class ObservedLayout(OriginalLayout):
+    @Slot(object)
+    def applyStateChanges(self, changes):
+        super().applyStateChanges(changes)
+        if layout_publications is not None:
+            for owner in (self, self.accessories, self.admin):
+                layout_publications.invalidated(owner, changes)
+
+from pytrain_ui.qt.launch_controller import LaunchPadController as OriginalLaunch
+launch_receipts = []
+
+class ObservedLaunch(OriginalLaunch):
+    @Slot(object)
+    def _receive(self, request):
+        super()._receive(request)
+        launch_receipts.append((id(self), id(request)))
+
+class ObservedOps(OriginalOps):
+    @Slot(object)
+    def applyStateChanges(self, changes):
+        super().applyStateChanges(changes)
+        if layout_publications is not None:
+            layout_publications.invalidated(self, changes)
+
+def mark_state(state):
+    if layout_publications is not None:
+        layout_publications.arm(state.scope, state.tmcc_id)
+
+def settle_publications():
+    if layout_publications is not None:
+        layout_publications.settle()
+
 
 settings_directory = TemporaryDirectory(prefix="pytrain-tile-view-")
 store = ComponentStateStore.build()
@@ -207,6 +264,7 @@ def app_factory(argv):
     app.aboutToQuit.connect(lambda: phase("application-about-to-quit"))
 
     def checks():
+        global layout_publications, info_observation
         phase("checks-enter")
         paints = None
         try:
@@ -368,10 +426,21 @@ def app_factory(argv):
                         named("managePyTrainHoldHint", pane), named("layoutAdminVersion", pane), *buttons,
                         *[named("functionButtonLabel", button) for button in buttons]]
 
+            def receive_launch(request):
+                before = len(launch_receipts)
+                controller.launch.commandReceived.emit(request)
+                wait_until(lambda: (id(controller.launch), id(request)) in launch_receipts[before:])
+                finish_new_commands()
+
+            def settled_ui(*targets):
+                settle_geometry(*targets)
+                finish_new_commands()
+
             def click(item, wait=60, x=0.5):
                 point = item.mapToScene(QPointF(item.width() * x, item.height() / 2)).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
-                pump_events(wait)
+                if wait:
+                    settled_ui()
 
             def double_tap_motor_control(item):
                 from PySide6.QtCore import QCoreApplication, QEvent
@@ -436,6 +505,7 @@ def app_factory(argv):
             panes = [named("layoutPane" + str(index)) for index in range(int(sys.argv[1]))]
             pane = panes[0]
             controller = pane.property("controller")
+            layout_publications = create_layout_reads(controller)
             assert controller.tileView.preferredColumns == 1
             controller.tileView.setPreferredColumns(2)
             settle_geometry("layoutTileGrid", "layoutSortRow", "layoutFilterBar", current_options)
@@ -479,9 +549,11 @@ def app_factory(argv):
             settle_geometry("layoutTileGrid", "layoutFilterBar")
             assert grid.property("count") == 18
             unnamed = store.get_state(CommandScope.ACC, 19)
+            mark_state(unnamed)
             unnamed.initialize(CommandScope.ACC, 19)
             unnamed.update(Bpc2Req(19, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
-            pump_events(100)
+            settle_publications()
+            settled_ui("layoutTileGrid")
             assert not unnamed.is_user_defined
             assert grid.property("count") == 18, "Generated power-district names must remain hidden"
             open_options()
@@ -522,13 +594,12 @@ def app_factory(argv):
             for other_pane in panes:
                 assert other_pane.property("controller").tileView.preferredColumns == 1
             controller.selectPanel("routes")
-            pump_events(60)
+            settle_geometry("layoutTileGrid")
             assert named("layoutFilterUnset", pane).property("text") == "Unset"
+            mark_state(store.get_state(CommandScope.SWITCH, 2))
             store.get_state(CommandScope.SWITCH, 2).update(CommandReq.build(TMCC1SwitchCommandEnum.OUT, 2))
-            for _attempt in range(50):
-                if named("layoutTile:ROUTE:2", pane).property("stateText") == "Unset":
-                    break
-                pump_events(20)
+            settle_publications()
+            settled_ui("layoutTileGrid")
             assert named("layoutTile:ROUTE:2", pane).property("stateText") == "Unset", (
                 store.get_state(CommandScope.SWITCH, 2).is_out,
                 store.get_state(CommandScope.ROUTE, 2).is_aligned,
@@ -536,20 +607,24 @@ def app_factory(argv):
             )
             route_tile = named("layoutTile:ROUTE:2", pane)
             click(route_tile)
-            wait_until(lambda: route_tile.property("routePending"))
+            settled_ui(lambda: route_tile)
+            assert route_tile.property("routePending")
             route_glow = named("layoutRoutePendingGlow:2", route_tile)
             animation = route_glow.findChild(QObject, "layoutRoutePendingAnimation")
             assert route_glow.isVisible() and animation.property("running")
             assert route_tile.property("stateText") == "Activating"
             assert 2 in controller.routes.pendingRouteIds
+            mark_state(store.get_state(CommandScope.SWITCH, 2))
             store.get_state(CommandScope.SWITCH, 2).update(CommandReq.build(TMCC1SwitchCommandEnum.THRU, 2))
-            wait_until(lambda: route_tile.property("stateText") == "Aligned")
+            settle_publications()
+            settled_ui(lambda: route_tile)
+            assert route_tile.property("stateText") == "Aligned"
             assert not route_tile.property("routePending")
             assert not route_glow.isVisible() and not animation.property("running")
             assert evaluate("String(color)", route_tile) == "#264c40"
             assert grid.property("columns") == 1
             controller.selectPanel("power")
-            pump_events(40)
+            settle_geometry("layoutTileGrid")
             window.setWidth(1920 * len(panes))
             settle_geometry("layoutTileGrid", current_options)
             assert column_picker.property("count") == 4
@@ -602,7 +677,7 @@ def app_factory(argv):
             for columns in [1, 2]:
                 choose_columns(columns)
                 evaluate("positionViewAtIndex(14, GridView.Beginning)", grid)
-                pump_events(60)
+                settle_geometry("layoutTileGrid")
                 active_tile = named("layoutTile:ACC:15", pane)
                 scroll_y = grid.property("contentY")
                 tile_y = active_tile.mapToScene(QPointF(0, 0)).y()
@@ -613,58 +688,67 @@ def app_factory(argv):
                 assert any(
                     isinstance(request, CommandReq) and request.address == 15 for request in sent[previous_commands:]
                 )
+                mark_state(store.get_state(CommandScope.ACC, 15))
                 store.get_state(CommandScope.ACC, 15).update(
                     Bpc2Req(15, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=next_state)
                 )
                 controller.refresh()
                 # The background reader may need its coalesced follow-up after an in-flight capture.
                 # Wait for authoritative feedback; delegate and viewport assertions remain unchanged.
-                wait_until(lambda: evaluate("modelData.state", active_tile) == next_state)
+                settle_publications()
+                settled_ui(lambda: active_tile)
                 assert named("layoutTile:ACC:15", pane) is active_tile
                 assert evaluate("modelData.state", active_tile) == next_state
                 assert active_tile.property("stateText") == ("On" if next_state else "Off")
                 assert evaluate("String(color)", active_tile) == ("#264c40" if next_state else "#51442f")
                 assert abs(grid.property("contentY") - scroll_y) <= 1
                 assert abs(active_tile.mapToScene(QPointF(0, 0)).y() - tile_y) <= 1
+                mark_state(store.get_state(CommandScope.ACC, 3))
                 store.get_state(CommandScope.ACC, 3).update(
                     Bpc2Req(3, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0)
                 )
                 controller.refresh()
-                wait_until(lambda: next(row["state"] for row in controller.rows if row["key"] == "ACC:3") == 0)
+                settle_publications()
+                settled_ui("layoutTileGrid")
+                assert next(row["state"] for row in controller.rows if row["key"] == "ACC:3") == 0
                 assert abs(grid.property("contentY") - scroll_y) <= 1
             choose_columns(1)
             click(named("layoutFilterOn", pane))
             evaluate("positionViewAtIndex(5, GridView.Beginning)", grid)
-            pump_events(60)
+            settle_geometry("layoutTileGrid")
             filtered_y = grid.property("contentY")
             assert filtered_y > 0
             click(named("layoutTile:ACC:13", pane))
+            mark_state(store.get_state(CommandScope.ACC, 13))
             store.get_state(CommandScope.ACC, 13).update(Bpc2Req(13, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=0))
             controller.refresh()
-            wait_until(lambda: grid.property("count") == 7)
+            settle_publications()
+            settled_ui("layoutTileGrid")
             assert grid.property("count") == 7
             assert abs(grid.property("contentY") - filtered_y) <= grid.property("cellHeight")
             assert grid.property("contentY") > 0
+            mark_state(store.get_state(CommandScope.ACC, 13))
             for address in [3, 13]:
                 store.get_state(CommandScope.ACC, address).update(
                     Bpc2Req(address, PdiCommand.BPC2_RX, Bpc2Action.CONTROL3, state=1)
                 )
             controller.refresh()
-            wait_until(lambda: sum(row["state"] == 1 for row in controller.rows) == 9)
+            settle_publications()
+            settled_ui("layoutTileGrid")
+            assert sum(row["state"] == 1 for row in controller.rows) == 9
             click(named("layoutFilterAll", pane))
             choose_columns(2)
             controller.selectPanel("switches")
-            pump_events(80)
+            settle_geometry("layoutTileGrid")
             switch_tile = named("layoutTile:SWITCH:1", pane)
             rename = SwitchData(None, 1)
             rename.road_name = "Renamed Gantry"
             rename.road_number = "0001"
             reply = BaseReq(1, PdiCommand.BASE_MEMORY, scope=CommandScope.SWITCH, data_bytes=rename.as_bytes())
+            mark_state(store.get_state(CommandScope.SWITCH, 1))
             store.get_state(CommandScope.SWITCH, 1).update(BaseReq(reply.as_bytes))
-            for _attempt in range(50):
-                if named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry":
-                    break
-                pump_events(20)
+            settle_publications()
+            settled_ui("layoutTileGrid")
             assert named("layoutTile:SWITCH:1", pane) is switch_tile
             assert named("layoutRoadName:SWITCH:1", pane).property("text") == "Renamed Gantry", controller.rows
             controller.selectPanel("accessories")
@@ -709,18 +793,17 @@ def app_factory(argv):
                 )
                 assert evaluate("String(color)", sensor_tile) == "#27343f"
                 assert "Unknown" not in evaluate("Accessible.name", sensor_tile)
+            mark_state(sensor_state)
             sensor_state.update(IrdaReq(50, PdiCommand.IRDA_RX, IrdaAction.SEQUENCE, sequence=IrdaSequence.NONE_BELL))
-            for _ in range(50):
-                pump_events(20)
-                if summary.property("text") == "R → L: None · L → R: Bell":
-                    break
+            settle_publications()
+            settled_ui(lambda: [summary, sensor_tile])
             assert summary.property("text") == "R → L: None · L → R: Bell"
             assert summary.parentItem().parentItem() is sensor_tile
             controller.tileView.setScale(1.0)
             window.setWidth(800 * len(panes))
             controller.selectPanel("motors")
             window.setHeight(900)
-            pump_events(100)
+            settle_geometry(motor_geometry)
             board_title = named("layoutMotorBoardTitle", pane)
             assert evaluate("font.pixelSize", board_title) == 30
             assert evaluate("font.bold", board_title) is True
@@ -735,10 +818,13 @@ def app_factory(argv):
             assert synchronize.isVisible() and synchronize.isEnabled()
             previous_commands = len(sent)
             position = synchronize.mapToScene(synchronize.boundingRect().center()).toPoint()
+            mark_state(store.get_state(CommandScope.ACC, 26))
             QTest.mousePress(window, Qt.LeftButton, pos=position)
             assert len(sent) == previous_commands
             QTest.mouseRelease(window, Qt.LeftButton, pos=position)
-            pump_events(80)
+            finish_new_commands()
+            settle_publications()
+            settled_ui(motor_geometry)
             packets = [packet for packet in sent[previous_commands:] if isinstance(packet, Amc2Req)]
             assert len(packets) == 1 and packets[0].motor == 2 and packets[0].speed == 60
             assert controller.motorView(key)["motors"] == [{"level": 60, "on": True}] * 2
@@ -843,7 +929,7 @@ def app_factory(argv):
             # Select Lights, then return to Motors without losing per-output state.
             tabs = [item for item in descendants(pane) if item.property("text") == "Lights" and item.isVisible()]
             click(tabs[0])
-            pump_events(70)
+            settle_geometry(motor_geometry)
             assert not named("layoutMotorSynchronize", pane).isVisible()
             assert named("layoutMotorSlider4", pane).isVisible()
             check_motor_controls()
@@ -897,7 +983,7 @@ def app_factory(argv):
             if len(panes) > 1:
                 assert panes[1].property("controller").panel == "power"
             controller.selectPanel("operating")
-            pump_events(100)
+            settle_geometry("layoutTileGrid")
             thumbnail = named("layoutThumbnail:configured:loader", pane)
             open_options()
             assert not named("layoutShowUnnamed", pane).isVisible()
@@ -1048,7 +1134,7 @@ def app_factory(argv):
 
             point = coupler_key.mapToScene(coupler_key.boundingRect().center()).toPoint()
             QTest.mousePress(window, Qt.LeftButton, pos=point)
-            pump_events(20)
+            committed_paint()
             assert key_face.property("depressed")
             assert coupler_caption.opacity() == 0.6
             assert evaluate("this.border.color.toString()", key_face) == border_color
@@ -1058,7 +1144,8 @@ def app_factory(argv):
             assert surface.mapToItem(coupler_key, QPointF(0, 0)).y() > surface_top
             assert (coupler_key.width(), coupler_key.height()) == key_size
             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
-            pump_events(180)
+            committed_paint()
+            finish_new_commands()
             assert not key_face.property("depressed")
             assert coupler_caption.opacity() == 1
             assert keypad.width() >= 70, "ACC keys must retain a useful touch width"
@@ -1073,8 +1160,29 @@ def app_factory(argv):
             assert not evaluate("this instanceof Flickable", viewport)
             assert throttle.mapToScene(QPointF(0, 0)).x() > keypad.mapToScene(QPointF(0, 0)).x() + keypad.width()
             info = next(item for item in descendants(pane) if item.property("text") == "Info" and item.isVisible())
+            from tests.ui.test_qt_state_info import InfoPublication, admit_info_view, info_panel
+            info_observation = InfoPublication(controller.info)
+            info_checkpoint = info_observation.checkpoint()
             click(info)
-            pump_events(80)
+
+            def current_info_view():
+                candidates = []
+                for details in descendants(pane):
+                    if details.objectName() != "stateInfoDetails" or not details.isVisible():
+                        continue
+                    owner = info_panel(details, controller.info)
+                    if owner is not None and owner.isVisible():
+                        candidates.append((owner, details))
+                assert len(candidates) <= 1, "The current pane must own one visible Info view"
+                return list(candidates[0]) if candidates else None
+
+            record = store.get_state(CommandScope.ACC, 29, create=False)
+            admit_info_view(info_observation, window, pane, current_info_view, "ACC", 29, record,
+                after=info_checkpoint, waiter=lambda predicate, _message: wait_until(predicate),
+                layout=lambda surface, resolver: wait_for_native_layout(surface, resolver, timeout=2))
+            wait_until(lambda: all(info_observation.reads.worker_returned(request)
+                                  for request in info_observation.reads.requests[info_checkpoint[1]:]))
+            finish_new_commands()
             assert controller.info.model["tmccId"] == 29
             assert not any(item.isVisible() and item.property("text") == "Close" for item in descendants(pane))
             # PyControls displays identity information but delegates editing to PyCab.
@@ -1108,7 +1216,7 @@ def app_factory(argv):
             assert not controller.detail
             controller.selectPanel("routes")
             controller.selectPanel("launch")
-            pump_events(80)
+            settled_ui(launch_geometry)
             assert named("layoutLaunchCountdown", pane).property("text") == "-00:00"
             status = named("layoutLaunchStatus", pane)
             toolbar = named("layoutLaunchToolbar", pane)
@@ -1163,22 +1271,19 @@ def app_factory(argv):
             window.setHeight(480)
             settle_geometry(launch_geometry)
             controller.launch.togglePower()
-            pump_events(40)
+            settled_ui(launch_geometry)
             assert controller.launch.model["powered"]
-            controller.launch.commandReceived.emit(CommandReq.build(TMCC1EngineCommandEnum.REAR_COUPLER, 39))
-            pump_events(40)
+            receive_launch(CommandReq.build(TMCC1EngineCommandEnum.REAR_COUPLER, 39))
             assert status.property("text") == "All Systems Nominal"
             assert status.property("truncated") is False
             assert toolbar.mapToScene(QPointF(0, 0)).y() >= status.mapToScene(QPointF(0, status.height())).y()
-            controller.launch.commandReceived.emit(CommandReq.build(TMCC1EngineCommandEnum.BLOW_HORN_ONE, 39))
-            pump_events(40)
+            receive_launch(CommandReq.build(TMCC1EngineCommandEnum.BLOW_HORN_ONE, 39))
             siren = named("layoutLaunchArtworksiren", pane)
             assert siren.property("flashing")
-            pump_events(270)
+            active_beacon_step(siren)
             assert not siren.property("flashOn"), "The active beacon must visibly alternate frames"
             assert named("launchArtworkImage", siren).property("source").toString().endswith("red_light_off.jpg")
-            controller.launch.commandReceived.emit(CommandReq.build(TMCC1EngineCommandEnum.RING_BELL, 39))
-            pump_events(40)
+            receive_launch(CommandReq.build(TMCC1EngineCommandEnum.RING_BELL, 39))
             assert named("layoutLaunchArtworkklaxon", pane).property("flashing")
             assert any(
                 request.command.name == "START_UP_IMMEDIATE" for request in sent if isinstance(request, CommandReq)
@@ -1186,7 +1291,7 @@ def app_factory(argv):
             for panel in PANELS:
                 phase("layout-panel", panel)
                 controller.selectPanel(panel)
-                pump_events(30)
+                settle_geometry("layoutPanelChooser")
                 assert evaluate("String(border.color)", pane) == PANELS[panel][1]
                 if panel in ["power", "switches", "routes", "accessories", "operating"]:
                     open_options()
@@ -1236,23 +1341,21 @@ def app_factory(argv):
                     sync_state = store.get_state(CommandScope.SYNC, 99)
                     for start_command in (Sync.SYNCHRONIZING, Sync.RESYNC):
                         before = len(sent)
+                        mark_state(sync_state)
                         sync_state.update(CommandReq.build(start_command))
-                        for _ in range(50):
-                            pump_events(10)
-                            if database_card.property("flashing") and not reload_button.isEnabled():
-                                break
+                        settle_publications()
+                        settled_ui(admin_geometry)
                         assert database_status.property("text") == "Reloading…"
                         assert database_card.property("flashing") and not reload_button.isEnabled()
                         color = database_card.property("color")
-                        pump_events(120)
-                        assert database_card.property("color") != color, "Reloading must visibly flash during sync"
+                        with color_progress(database_card, wait_until):
+                            assert database_card.property("color") != color, "Reloading must visibly flash during sync"
                         controller.admin.run("RESYNC", False)
                         assert len(sent) == before, "A second reload must be blocked throughout sync"
+                        mark_state(sync_state)
                         sync_state.update(CommandReq.build(Sync.SYNCHRONIZED))
-                        for _ in range(50):
-                            pump_events(10)
-                            if not database_card.property("flashing") and reload_button.isEnabled():
-                                break
+                        settle_publications()
+                        settled_ui(admin_geometry)
                         assert database_status.property("text") == "Loaded"
                         assert not database_card.property("flashing") and reload_button.isEnabled()
                         assert evaluate("String(color)", database_card) == "#16376b"
@@ -1285,7 +1388,7 @@ def app_factory(argv):
                         for button, expected in ((all_scope, True), (local_scope, False)):
                             y = button.mapToItem(body, QPointF(0, 0)).y()
                             flick.setProperty("contentY", max(0, min(y, body.height() - flick.height())))
-                            pump_events(20)
+                            settle_geometry(lambda: [button, scroll, flick])
                             click(button)
                             assert evaluate("root.allNodes", button) is expected
                             assert all_scope.property("selected") is expected
@@ -1301,7 +1404,7 @@ def app_factory(argv):
                             assert label.property("truncated") is False
                             y = button.mapToItem(body, QPointF(0, 0)).y()
                             flick.setProperty("contentY", max(0, min(y, body.height() - flick.height())))
-                            pump_events(20)
+                            settle_geometry(lambda: [button, scroll, flick])
                             top = button.mapToItem(scroll, QPointF(0, 0))
                             bottom = button.mapToItem(scroll, QPointF(button.width(), button.height()))
                             assert top.x() >= -1 and top.y() >= -1
@@ -1316,8 +1419,11 @@ def app_factory(argv):
                     settle_geometry(admin_geometry)
             for layout_name in ["Sprucewood Lines", "North Valley Railroad", "A Very Long Railroad Layout Name"]:
                 layout_name_value.return_value = layout_name
+                mark_state(base_state)
                 controller.applyStateChanges(frozenset({StateChange(CommandScope.BASE, 0)}))
-                wait_until(lambda: title.property("text") == layout_name)
+                settle_publications()
+                settled_ui("layoutTitle")
+                assert title.property("text") == layout_name
                 for pane_width in [720, 480, 440, 400, 360, 800]:
                     window.setWidth(pane_width * len(panes))
                     settle_geometry("layoutPanelChooser", "layoutTitle")
@@ -1330,6 +1436,14 @@ def app_factory(argv):
             failures.append(error)
         finally:
             retirements = []
+            info_owner = globals().get("info_observation")
+            if info_owner is not None:
+                retirements.append(("Info publication", info_owner.close))
+                globals()["info_observation"] = None
+            publication_owner = globals().get("layout_publications")
+            if publication_owner is not None:
+                retirements.append(("layout publications", publication_owner.close))
+                globals()["layout_publications"] = None
             if paints is not None:
                 retirements.extend((
                     ("paint synchronization", lambda: window.afterSynchronizing.disconnect(paints.synchronized)),
@@ -1347,6 +1461,11 @@ def app_factory(argv):
 
 panes = [tuple(PANELS)] * int(sys.argv[1])
 with (
+    frozen_ops_clock(),
+    patch.object(QueuedCommandSender, "submit", observed_submit),
+    patch("pytrain_ui.qt.layout_controller.LayoutController", ObservedLayout),
+    patch("pytrain_ui.qt.layout_controller.LaunchPadController", ObservedLaunch),
+    patch("pytrain_ui.qt.ops_controller.OpsController", ObservedOps),
     patch.object(type(base_state), "base_name", layout_name_value),
     patch(
         "pytrain_ui.qt.tile_view_preferences.QSettings",
@@ -1426,11 +1545,11 @@ pane_qml.write_text(qml)""",
     .replace(
         "                    controller.openAccessory(key)",
         r"""                    pane.setProperty("diagnosticHoldAccessoryLoad", True)
-                    controller.openAccessory(key)
-                    wait_until(lambda: any(actual_revision > before_revision and actual_key == key
-                                           for actual_revision, actual_key in receipts))
-                    # Retain the old 100 ms sample only as a separate negative control.
-                    pump_events(100)
+                    with observed_signal(pane.diagnosticAccessoryLoadPendingChanged) as pending_load:
+                        controller.openAccessory(key)
+                        wait_until(lambda: any(actual_revision > before_revision and actual_key == key
+                                               for actual_revision, actual_key in receipts))
+                        pending_load.wait(timeout=2)
                     loader = named("diagnosticDetailLoader", pane)
                     assert pane.property("diagnosticAccessoryLoadPending")
                     assert pane.property("loadedAccessoryKey") != key
@@ -1480,7 +1599,13 @@ def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(p
     started_at = monotonic()
     try:
         result = subprocess.run(
-            [sys.executable, "-c", LAYOUT_CHILD, str(panes), *(["fullscreen"] if fullscreen else [])],
+            [
+                sys.executable,
+                "-c",
+                LAYOUT_CHILD,
+                str(panes),
+                *(["fullscreen"] if fullscreen else []),
+            ],
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
             capture_output=True,
             text=True,
@@ -1494,7 +1619,10 @@ def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(p
             output = output.decode(errors="replace")
         if isinstance(diagnostic, bytes):
             diagnostic = diagnostic.decode(errors="replace")
-        pytest.fail(f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}", pytrace=False)
+        pytest.fail(
+            f"Native child watchdog expired after {error.timeout}s\n{output}\n{diagnostic}",
+            pytrace=False,
+        )
     finally:
         record_native_elapsed(request.node.user_properties, started_at, reference_seconds=35)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1523,7 +1651,14 @@ def geometry_boundary(namespace: dict[str, Any]) -> Callable[..., None]:
         if isinstance(node, ast.FunctionDef) and node.name == "settle_geometry"
     )
     # Exercise the exact child helper, replacing only the graphics boundary.
-    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<geometry sequence>", "exec"), namespace)
+    exec(
+        compile(
+            ast.Module(body=[definition], type_ignores=[]),
+            "<geometry sequence>",
+            "exec",
+        ),
+        namespace,
+    )
     return namespace["settle_geometry"]
 
 
@@ -1557,7 +1692,12 @@ def test_geometry_boundary_preserves_unrelated_context_errors():
         resolve()
 
     boundary = geometry_boundary(
-        {"window": window, "pane": object(), "named": Mock(side_effect=error), "wait_for_native_layout": wait}
+        {
+            "window": window,
+            "pane": object(),
+            "named": Mock(side_effect=error),
+            "wait_for_native_layout": wait,
+        }
     )
     with pytest.raises(AttributeError) as caught:
         boundary("required")
@@ -1573,7 +1713,14 @@ def accessory_detail_boundary(namespace: dict[str, Any]) -> Callable[[str], Any]
     # Exercise the exact child orchestration with plain graphics observations.
     namespace.setdefault("failures", [])
     namespace["finish_layout_observers"] = layout_observer_cleanup()
-    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<accessory detail sequence>", "exec"), namespace)
+    exec(
+        compile(
+            ast.Module(body=[definition], type_ignores=[]),
+            "<accessory detail sequence>",
+            "exec",
+        ),
+        namespace,
+    )
     return namespace["open_accessory_detail"]
 
 
@@ -1586,7 +1733,9 @@ class DetailControllerDouble:
 
 
 @pytest.mark.parametrize("lose_view_after_paint", [False, True])
-def test_accessory_detail_boundary_reacquires_current_view_through_layout_and_paint(lose_view_after_paint):
+def test_accessory_detail_boundary_reacquires_current_view_through_layout_and_paint(
+    lose_view_after_paint,
+):
     from weakref import ref
 
     controller = DetailControllerDouble()
@@ -1665,7 +1814,10 @@ def test_accessory_detail_boundary_reacquires_current_view_through_layout_and_pa
         }
     )
     if lose_view_after_paint:
-        with pytest.raises(AssertionError, match="current accessory view changed during committed paint"):
+        with pytest.raises(
+            AssertionError,
+            match="current accessory view changed during committed paint",
+        ):
             boundary("configured:loader")
     else:
         assert boundary("configured:loader") is replacement
@@ -1856,7 +2008,12 @@ def test_actual_checks_finally_attempts_both_callbacks_and_exit_preserving_prima
                 cleanup()
     if not isinstance(expected, type):
         assert caught.value is expected
-    assert ledger == ["synchronization", "swap", ("application-exit-request", True), ("exit", 1)]
+    assert ledger == [
+        "synchronization",
+        "swap",
+        ("application-exit-request", True),
+        ("exit", 1),
+    ]
 
 
 def test_observer_cleanup_attempts_exit_after_second_callback_failure_and_keeps_cancellation():
@@ -1905,7 +2062,10 @@ def test_saved_body_failure_survives_cleanup_and_exit_when_except_has_returned()
     primary = AssertionError("original body")
     failures = [primary]
     later = Mock()
-    layout_observer_cleanup()((("disconnect", Mock(side_effect=RuntimeError("close"))), ("exit", later)), failures)
+    layout_observer_cleanup()(
+        (("disconnect", Mock(side_effect=RuntimeError("close"))), ("exit", later)),
+        failures,
+    )
     assert failures[0] is primary and len(failures) == 2
     assert primary.__notes__
     later.assert_called_once_with()

@@ -8,10 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui.native_input_timing import INPUT_SETUP
+
 
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
-DIALOG_CHILD = r"""
+DIALOG_CHILD = (
+    INPUT_SETUP
+    + r"""
 import json
 import sys
 from pathlib import Path
@@ -49,7 +53,7 @@ ApplicationWindow {
 assert component.status() == QQmlComponent.Ready, [error.toString() for error in component.errors()]
 created = component.create()
 assert isinstance(created, QQuickWindow)
-QTest.qWait(80)
+observe_scene(created)
 
 
 def window():
@@ -90,8 +94,12 @@ def button(label):
 
 
 def click(label):
-    QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label)))
-    QTest.qWait(30)
+    if bool(value(button(label) + ".enabled")):
+        popup_transition(window(), named_popup(window(), "stateValueDialog"),
+                         lambda: QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label))), opening=False)
+    else:
+        QTest.mouseClick(window(), Qt.LeftButton, pos=point(button(label)))
+        observe_scene(window())
 
 
 
@@ -100,8 +108,9 @@ for legacy in (True, False):
         if kind in ("Brake", "Effort", "RPM") and not legacy:
             continue
         def open_editor(current_value=current):
-            value("editor.openFor('" + kind + "'," + str(legacy).lower() + "," + str(current_value) + ",'ENGINE 31',5)")
-            QTest.qWait(30)
+            popup_transition(window(), named_popup(window(), "stateValueDialog"),
+                             lambda: value("editor.openFor('" + kind + "'," + str(legacy).lower() + ","
+                                           + str(current_value) + ",'ENGINE 31',5)"), opening=True)
         before = window().property("commits")
         open_editor()
         assert value("editor.draftValue") == current
@@ -173,8 +182,8 @@ for legacy in (True, False):
         QTest.mousePress(window(), Qt.LeftButton, pos=position)
         assert value("editor.visible")
         assert window().property("commits") == before
-        QTest.mouseRelease(window(), Qt.LeftButton, pos=position)
-        QTest.qWait(30)
+        popup_transition(window(), named_popup(window(), "stateValueDialog"),
+                         lambda: QTest.mouseRelease(window(), Qt.LeftButton, pos=position), opening=False)
         assert not value("editor.visible")
         assert window().property("saved") == chosen
         assert window().property("commits") == before + 1
@@ -192,6 +201,7 @@ for legacy in (True, False):
 window().close()
 print("STATE_DIALOG_OK")
 """
+)
 
 
 @pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test the dialog")

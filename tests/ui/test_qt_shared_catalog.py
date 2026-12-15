@@ -3,9 +3,7 @@
 import json
 
 import pytest
-
 from tests.ui.native_deck_support import run_native_program
-
 
 # Production Qt identifiers retain their spelling inside the native program.
 # noinspection SpellCheckingInspection
@@ -14,11 +12,10 @@ import json
 from threading import get_ident
 from time import perf_counter
 from unittest.mock import patch
-from PySide6.QtTest import QTest
 from pytrain.db.state_changes import StateChange
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.catalog_controller import EngineCatalogController
-from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until
+from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until, wait_for_native_layout
 
 store = populate_deck_store()
 for address in range(1,9):
@@ -55,7 +52,9 @@ def checks(app, window, deck):
     right.evaluate('window.changeScope("TRAIN", false); window.engineCatalogVisible=true; '
                    'engineCatalog.searchText="train"; engineCatalog.sortMode="road"')
     assert right.cab.selectAddress("TRAIN", 41)
-    QTest.qWait(40)
+    assert left.controllers["engineCatalogController"] is left_catalog
+    assert right.controllers["engineCatalogController"] is right_catalog
+    wait_for_native_layout(window, lambda: (left.workspace, right.workspace))
     left_ids = left.evaluate('engineCatalog.filteredTargets().map(row=>row.tmccId).join(",")')
     assert left_ids == "1", (left_ids,left.evaluate('engineCatalog.searchText'),
         left.evaluate('engineCatalog.scope'),left_catalog.engines)

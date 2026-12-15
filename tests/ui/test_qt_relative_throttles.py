@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from tests.ui.native_input_timing import INPUT_SETUP
 from tests.ui.test_qt_deck import DECK_CHILD
 
 
@@ -97,10 +98,10 @@ def assert_no_new_admissions(checkpoint):
     assert len(all_admissions) == checkpoint, ("A retired producer submitted new work", all_admissions[checkpoint:])
 
 
-def queued_router_tick(router):
+def queued_router_tick(router, clock=None):
     returned = Event()
     def tick():
-        router.tick(monotonic())
+        router.tick(monotonic() if clock is None else clock())
         returned.set()
     QTimer.singleShot(0, tick)
     wait_until(returned.is_set, "The deliberately queued old router tick did not return")
@@ -279,6 +280,7 @@ window.close()
 # noinspection SpellCheckingInspection
 RELATIVE_DELIVERY_CHILD = (
     DECK_CHILD[: DECK_CHILD.index("def factory(argv):")]
+    + INPUT_SETUP
     + RECORDED_SENDERS_SETUP
     + r"""
 from threading import Event
@@ -413,8 +415,8 @@ def factory(argv):
                                 finished = QSignalSpy(slider.gestureFinished)
                             assert finished.isValid()
                             assert isValid(slider) and isValid(thumb), "The signal observation retired a visual target"
-                            # This remains the real held-repeat interval, not a completion wait.
-                            QTest.qWait(220)
+                            with observed_signal(old_timer.triggered if key else old_timer.timeout) as repeat:
+                                repeat.wait()
                             assert isValid(slider) and isValid(thumb), (profile, key, tab, use_touch,
                                 "held target retired", isValid(slider), isValid(thumb))
                             if use_touch:
@@ -926,14 +928,14 @@ def factory(argv):
             pygame = SimpleNamespace(JOYAXISMOTION=1, JOYBUTTONDOWN=2, JOYBUTTONUP=3, JOYHATMOTION=6,
                                      JOYDEVICEADDED=4, JOYDEVICEREMOVED=5)
             pygame.event = SimpleNamespace(get=lambda: list(events))
-            provider = SteamDeckInputProvider(deck._profile, pygame_module=pygame)
+            provider = SteamDeckInputProvider(deck._profile, pygame_module=pygame, clock=lambda: logical_clock.read())
             touch = QTest.createTouchDevice()
             # Observe accepted requests without replacing the real queue or its worker.
             # noinspection PyProtectedMember
             sender = pane.controllers["accessoryCatalogController"]._command_sender
             records = admitted(sender)
             recorder = ordinary_recorders[sender]
-            with (patch.object(CommandReq, "send", send),
+            with (deck_clock() as logical_clock, patch.object(CommandReq, "send", send),
                   patch.object(deck._provider, "poll", side_effect=provider.poll)):
                 for tab, axis, name in (
                     ("operatingControlsTab", 3, "accessoryAnalogSlider-boom"),
@@ -1004,7 +1006,8 @@ def factory(argv):
                         old_timer = qml_timer(producer, repeats=True)
                         finished = QSignalSpy(producer.finished)
                         assert finished.isValid()
-                        QTest.qWait(140)
+                        with observed_signal(old_timer.triggered) as repeat:
+                            repeat.wait()
                         QTest.touchEvent(window,touch).release(0,end,window).commit()
                         wait_until(lambda: finished.count() > 0, "The current feedback pointer did not release")
                         assert not producer.property("active") and not old_timer.property("running")
@@ -1051,12 +1054,12 @@ def factory(argv):
                         assert not pane.cab.relativeControllerThrottleActive
                         finish_deliveries(tuple(cab_records))
                         global_checkpoint = len(all_admissions)
-                        queued_router_tick(deck._router)
+                        queued_router_tick(deck._router, logical_clock.read)
                         assert_no_new_admissions(global_checkpoint)
                         assert len(cab_records) == checkpoint
                     wait_for_native_layout(window, lambda: (slider,))
                     assert slider.property("value") == -5 * raw, "CAB-1 must accept each repeated negative stroke"
-                    QTest.qWait(110)
+                    logical_clock.advance(0.110)
                     deck.poll()
                     if raw:
                         finish_deliveries(current_deliveries(cab_records, checkpoint,

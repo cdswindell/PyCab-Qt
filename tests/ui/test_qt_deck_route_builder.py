@@ -77,6 +77,8 @@ EDITOR_CHILD = (
     DECK_SETUP
     + r"""
 import os
+from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.native_accessory_timing import observed_signal
 applications = []
 def factory(argv):
     app = QGuiApplication(argv)
@@ -112,13 +114,39 @@ def factory(argv):
                 pane = deck.left if side=="left" else deck.right
                 other = deck.right if side=="left" else deck.left
                 other.evaluate('window.changeScope("ENGINE",false); window.engineCatalogVisible=false')
-                pane.evaluate('window.navigateFromMenu("Route Builder")')
+                view = pane.evaluate("routeOpsView")
+                builder = view.findChild(QObject, "routeBuilder")
+                assert builder is not None
+                with observed_signal(builder.opened) as opened:
+                    pane.evaluate('window.navigateFromMenu("Route Builder")')
+                    opened.wait()
                 wait_until(lambda: pane.input_state.get("routeBuilder"))
                 controller = pane.controllers["routeOpsController"]
+                workspace = pane.workspace
+                def current_graph():
+                    if (pane.workspace is not workspace or view.property("controller") is not controller
+                            or not builder.property("opened")):
+                        return None
+                    elements = next((item for item in workspace.findChildren(QObject,"routeComponentList")
+                                     if item.isVisible()), None)
+                    if elements is None:
+                        return None
+                    model = elements.property("model")
+                    model = model.toVariant() if hasattr(model,"toVariant") else model
+                    if model != controller.routeComponents:
+                        return None
+                    return [workspace, builder.property("contentItem"), elements, *(
+                        item for item in elements.property("contentItem").childItems()
+                        if item.isVisible() and item.width() > 0 and item.height() > 0)]
+                def rendered_components():
+                    wait_until(lambda: current_graph() is not None,
+                               "Current Route Builder components must bind to this pane and controller")
+                    wait_for_native_layout(window, current_graph)
+                    assert current_graph() is not None
                 for address in range(1,8):
                     assert not controller.addRouteComponent("SWITCH",address)
                 controller.selectRouteComponent(0)
-                QTest.qWait(40)
+                rendered_components()
                 with patch.object(pane,"on_engine_command") as command, patch.object(pane.cab,"halt") as halt:
                     step(previous)
                     assert controller.routeComponentIndex==0
@@ -165,9 +193,9 @@ def factory(argv):
                     controller.selectRouteComponent(6)
                     step(following)
                     assert controller.routeComponentIndex==6
-                    QTest.qWait(30)
+                    rendered_components()
                     pane.evaluate('routeOpsView.controllerEditRoute("select",0)')
-                    QTest.qWait(30)
+                    rendered_components()
                     elements = next(item for item in pane.workspace.findChildren(QObject,"routeComponentList")
                                     if item.isVisible())
                     assert elements.property("contentX")>0, "Keep the selected tile in view"
@@ -184,7 +212,9 @@ def factory(argv):
                     tap("close")
                     assert pane.evaluate('discardChanges.visible'), "Cancel must preserve the shared discard guard"
                     assert controller.routeBuilderOpen
-                    pane.evaluate('discardChanges.close(); routeOpsView.discardRouteBuilder()')
+                    with observed_signal(builder.closed) as closed:
+                        pane.evaluate('discardChanges.close(); routeOpsView.discardRouteBuilder()')
+                        closed.wait()
                     assert not controller.routeBuilderOpen
                     command.assert_not_called()
             assert sender.call_count==0, "Draft navigation and editing must never deliver commands"

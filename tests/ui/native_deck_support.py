@@ -486,14 +486,36 @@ def run_native_program(source, *, arguments=(), environment=None, timeout=60):
             f"_native_scenario = {source!r}\n"
             "exec(compile(_native_scenario, '<native Qt scenario>', 'exec'))"
         )
-        return subprocess.run(
-            [sys.executable, "-c", bootstrap, *arguments],
-            env=child_environment,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            return subprocess.run(
+                [sys.executable, "-c", bootstrap, *arguments],
+                env=child_environment,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            # TimeoutExpired retains captured streams, but its ordinary message
+            # omits them. Attach diagnostics without replacing the original failure.
+            def captured(value):
+                if isinstance(value, bytes):
+                    return value.decode(errors="replace")
+                return value or "(no captured output)"
+
+            # Annotation is diagnostic only; preserve any original process timeout.
+            # noinspection PyBroadException
+            try:
+                error.add_note(
+                    "Native Qt child stdout:\n"
+                    + captured(error.stdout)
+                    + "\nNative Qt child stderr:\n"
+                    + captured(error.stderr)
+                )
+            except Exception:
+                # A reporting failure must not conceal the original timeout.
+                pass
+            raise
 
 
 # Named source sections keep existing large scenario bodies independent of other

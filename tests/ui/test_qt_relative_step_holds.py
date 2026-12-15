@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests.ui.native_input_timing import INPUT_SETUP
 from tests.ui.native_deck_support import DECK_RUN, DECK_SETUP, run_native_program
 from tests.ui.test_qt_relative_throttles import RECORDED_SENDERS_SETUP
 
@@ -10,6 +11,7 @@ from tests.ui.test_qt_relative_throttles import RECORDED_SENDERS_SETUP
 # noinspection SpellCheckingInspection
 RELATIVE_HOLD_CHILD = (
     DECK_SETUP
+    + INPUT_SETUP
     + RECORDED_SENDERS_SETUP
     + r"""
 from threading import Event
@@ -43,7 +45,7 @@ def factory(argv):
             def send(request, **_kwargs):
                 if request.command == TMCC1EngineCommandEnum.RELATIVE_SPEED:
                     requests.append(request.data)
-            with patch.object(CommandReq, "send", send):
+            with patch.object(CommandReq, "send", send), deck_clock() as clock:
                 for target, pane in (("left", deck.left), ("right", deck.right)):
                     pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
                     assert pane.cab.selectAddress("ENGINE", 1) and pane.cab.isCab1
@@ -82,9 +84,9 @@ def factory(argv):
                         checkpoint = len(records)
                         requests.clear()
                         deck._router.handle(DeckAction("throttle", target, 1., "changed"))
-                        deck._router.tick(monotonic())
-                        QTest.qWait(120)
-                        deck._router.tick(monotonic())
+                        deck._router.tick(clock.read())
+                        clock.advance(0.120)
+                        deck._router.tick(clock.read())
                         current = current_deliveries(records, checkpoint,
                             lambda request: request.scope == CommandScope.ENGINE and request.address == 1
                             and request.method == "set_speed" and request.args[0] == 5)
@@ -96,9 +98,10 @@ def factory(argv):
                         expected = pane.cab.relativeThrottleSpeed
                         assert expected * direction > 0, "The trough press must select its own position"
                         for _ in range(8):
-                            deck._router.handle(DeckAction("throttle", target, 0., "changed"))
-                            deck._router.tick(monotonic())
-                            QTest.qWait(150)
+                            with observed_signal(pane.cab._relative_throttle_timer.timeout) as repeat:
+                                deck._router.handle(DeckAction("throttle", target, 0., "changed"))
+                                deck._router.tick(clock.read())
+                                repeat.wait()
                             assert pane.cab.relativeThrottleSpeed == expected, (
                                 "Neutral joystick polls must not replace a finger")
                         held = current_deliveries(records, checkpoint,
@@ -111,7 +114,7 @@ def factory(argv):
                         pointer("release", point, touch, slider)
                         assert pane.cab.relativeThrottleSpeed == 0
                         assert not pane.cab.relativeControllerThrottleActive
-                        deck._router.tick(monotonic())
+                        deck._router.tick(clock.read())
                         released_center = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
                         assert (released_center - center).manhattanLength() <= 1
                         assert_cab_released(pane.cab)
@@ -128,32 +131,35 @@ def factory(argv):
                         point = key.mapToScene(key.boundingRect().center()).toPoint()
                         for taps in (0, 1, 2):
                             key.cancelInteraction()
-                            for _ in range(taps):
-                                pointer("press", point, touch, key)
-                                pointer("release", point, touch, key)
-                            finish_deliveries(tuple(records[checkpoint:]))
-                            requests.clear()
-                            checkpoint = len(records)
-                            pointer("press", point, touch, key)
-                            QTest.qWait(220)
-                            shifted = point + QPoint(15, 0)
-                            if touch:
-                                pointer("move", shifted, True)
-                            else:
-                                QTest.mouseMove(window, shifted)
-                            QTest.qWait(1100)
-                            expected = direction * (taps + 1)
-                            assert key.property("pressed") and pane.cab.relativeThrottleSpeed == expected
-                            assert slider.property("value") == expected
-                            held = current_deliveries(records, checkpoint,
-                                lambda request: request.scope == CommandScope.ENGINE and request.address == 1
-                                and request.method == "set_relative_speed" and request.args[0] != 0)
-                            assert len(held) >= 8 and held[-1].request.args[0] == expected, (
-                                "The original step hold window must itself admit the requested repetition")
-                            finish_deliveries(held)
-                            assert len(requests) >= 8 and requests[-1] == expected and 0 not in requests
-                            pointer("release", shifted, touch, key)
-                            assert pane.cab.relativeThrottleSpeed == 0
+                            steps = key.property("relativeInput")
+                            with controlled_clock(steps):
+                                for _ in range(taps):
+                                    tap_pair(window, key, point, device=device if touch else None)
+                                finish_deliveries(tuple(records[checkpoint:]))
+                                requests.clear()
+                                checkpoint = len(records)
+                                with observed_signal(step_timer(key).triggered) as held_phase:
+                                    with observed_signal(pane.cab._relative_throttle_timer.timeout) as repeats:
+                                        pointer("press", point, touch, key)
+                                        held_phase.wait()
+                                        shifted = point + QPoint(15, 0)
+                                        if touch:
+                                            pointer("move", shifted, True)
+                                        else:
+                                            QTest.mouseMove(window, shifted)
+                                        wait_count(repeats, 8)
+                                expected = direction * (taps + 1)
+                                assert key.property("pressed") and pane.cab.relativeThrottleSpeed == expected
+                                assert slider.property("value") == expected
+                                held = current_deliveries(records, checkpoint,
+                                    lambda request: request.scope == CommandScope.ENGINE and request.address == 1
+                                    and request.method == "set_relative_speed" and request.args[0] != 0)
+                                assert len(held) >= 8 and held[-1].request.args[0] == expected, (
+                                    "The original step hold window must itself admit the requested repetition")
+                                finish_deliveries(held)
+                                assert len(requests) >= 8 and requests[-1] == expected and 0 not in requests
+                                pointer("release", shifted, touch, key)
+                                assert pane.cab.relativeThrottleSpeed == 0
                             steps = key.property("relativeInput")
                             assert steps.property("owner") is None and not steps.property("active")
                             assert not qml_timer(steps, repeats=False).property("running")

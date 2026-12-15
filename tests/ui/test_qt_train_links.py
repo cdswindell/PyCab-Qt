@@ -1,15 +1,15 @@
 """Train Link tiles follow consist flags and completed state notifications."""
 
 import gc
-import os
 from pathlib import Path
-import subprocess
-import sys
 from threading import Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from typing import Any
+
+from tests.ui.native_deck_support import run_native_program
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
@@ -1069,22 +1069,289 @@ print("TRAIN_LINK_OK")
 """
 
 
+# Concrete Qt API names and source identifiers must retain their exact spelling.
+# noinspection SpellCheckingInspection
+def sequenced_train_link_program(source):
+    """Preserve the original integration program while replacing only its sampled waits."""
+    for token, count in {
+        "pump_events(5)": 2,
+        "pump_events(10)": 4,
+        "pump_events(20)": 7,
+        "pump_events(30)": 7,
+        "pump_events(230)": 2,
+        "pump_events(550)": 2,
+        "pump_events(1050)": 1,
+    }.items():
+        assert source.count(token) == count, (token, "The original integration seam changed")
+
+    def replace(expected, replacement):
+        nonlocal source
+        assert source.count(expected) == 1, "The current Train Link source seam must be unique"
+        source = source.replace(expected, replacement)
+
+    replace(
+        "from threading import Event, get_ident",
+        """from threading import Event, get_ident
+from contextlib import contextmanager
+from shiboken6 import isValid
+from tests.ui.native_accessory_timing import observe_scene, observed_signal, timer_at
+from tests.ui.native_input_timing import (wait_count, event_fence, retire_button, button_timers,
+    controlled_timers, verify_canceled_button)
+from tests.ui.sender_queue_receipts import finish_normal_queue, ExplicitReleaseGate
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.test_qt_state_info import InfoPublication, info_panel, admit_info_view
+from pytrain_ui.qt.command_sender import QueuedCommandSender""",
+    )
+    replace(
+        "relative_entered, relative_release = Event(), Event()",
+        "relative_entered, relative_release = Event(), ExplicitReleaseGate()",
+    )
+    replace(
+        """def pump_events(milliseconds):
+    deadline = monotonic() + milliseconds / 1000
+    while monotonic() < deadline:
+        QGuiApplication.processEvents()
+        sleep(.002)
+""",
+        """def poll_events():
+    QGuiApplication.processEvents()
+    sleep(.002)
+
+@contextmanager
+def input_lifetime(item):
+    retired=[]
+    def destroyed(*_arguments):
+        retired.append(True)
+    item.destroyed.connect(destroyed)
+    try:
+        yield retired
+    finally:
+        def disconnect():
+            if isValid(item):
+                assert item.destroyed.disconnect(destroyed) is not False
+            else:
+                assert retired, "A retired input requires its actual destroyed receipt"
+        cleanup_owned(disconnect)
+""",
+    )
+    replace(
+        """            cab = context.contextProperty("cabController")
+""",
+        """            cab = context.contextProperty("cabController")
+            normal_sender=cab.request_sender.__self__
+            assert isinstance(normal_sender,QueuedCommandSender) and not normal_sender._coalesce_throttles
+            info=context.contextProperty("stateInfoController")
+            info_observation=InfoPublication(info)
+            expected_info={("ENGINE",12):store.get_state(CommandScope.ENGINE,12),
+                           ("ENGINE",34):store.get_state(CommandScope.ENGINE,34),
+                           ("TRAIN",41):train}
+            def scene_receipt():
+                if workspace.property("stateInfoVisible"):
+                    scope,address=workspace.property("stateInfoScope"),workspace.property("stateInfoId")
+                    assert (scope,address) in expected_info
+                    def current_info():
+                        details=next((item for item in descendants(workspace)
+                            if item.isVisible() and item.objectName()=="stateInfoDetails"),None)
+                        return () if details is None else (info_panel(details,info),details)
+                    admit_info_view(info_observation,window,workspace,current_info,
+                                    scope,address,expected_info[scope,address])
+                else:
+                    observe_scene(window)
+            def finish_queue():
+                finish_normal_queue(normal_sender)
+""",
+    )
+    replace(
+        """            def wait_for_requests(count):
+                # Cab transport runs on a worker; retain the exact routing/count assertions.
+                for _ in range(100):
+                    if len(requests) >= count:
+                        return
+                    pump_events(10)
+                assert len(requests) >= count, "The queued cab command was not delivered"
+""",
+        """            def wait_for_requests(count):
+                # The original 100x10ms failure budget is one second, not a hardware SLA.
+                deadline=monotonic()+1
+                while len(requests)<count and monotonic()<deadline:
+                    poll_events()
+                assert len(requests) >= count, "The queued cab command was not delivered"
+                finish_queue()
+""",
+    )
+    replace(
+        """            QTest.mousePress(window, Qt.LeftButton, pos=point)
+            # An asynchronous icon arrival must not replace a key during its press.
+            # noinspection PyProtectedMember
+            links.selectedCab._on_asset_ready((("file", "car-lights-on.jpg"),))
+            pump_events(20)
+            assert visible("actionControl_car_lights_on") is key
+            QTest.mouseRelease(window, Qt.LeftButton, pos=point)""",
+        """            assert not key.property("distinguishDoubleClick")
+            with controlled_timers(button_timers(key)):
+                QTest.mousePress(window, Qt.LeftButton, pos=point)
+                # The original asset publication is real; unrelated hold scheduling is controlled.
+                links.selectedCab._on_asset_ready((("file", "car-lights-on.jpg"),))
+                scene_receipt()
+                assert visible("actionControl_car_lights_on") is key
+                QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                retire_button(key)""",
+    )
+    replace(
+        """                if volume_action["disabled"]:
+                    assert len(requests) == previous_requests""",
+        """                if volume_action["disabled"]:
+                    finish_queue()
+                    assert len(requests) == previous_requests""",
+    )
+    start = source.index(
+        "                before = len(requests)\n                QTest.mousePress",
+        source.index('for navigation in ("car", "tab", "scope"):'),
+    )
+    end = source.index('\n\n            assert cab.selectAddress("TRAIN", 41)', start)
+    old = source[start:end]
+    replace(
+        old,
+        '''                before = len(requests)
+                assert aux.property("repeatWhileHeld") and aux.property("repeatInterval")==100
+                repeat=timer_at(aux,100,repeat=True)
+                with input_lifetime(aux) as retired:
+                    with observed_signal(repeat.triggered) as ticks:
+                        QTest.mousePress(window, Qt.LeftButton, pos=point)
+                        wait_count(ticks,2)
+                    finish_queue()
+                    assert len(requests) >= before + 2
+                    assert all(r.scope == CommandScope.ENGINE and r.address == 12 for r in requests[before:])
+                    if navigation == "car":
+                        assert links.select(34)
+                    elif navigation == "tab":
+                        assert QMetaObject.invokeMethod(controls, "selectControlPage", Q_ARG("QVariant", 1))
+                    else:
+                        assert QMetaObject.invokeMethod(
+                            workspace, "changeScope", Q_ARG("QVariant", "ENGINE"), Q_ARG("QVariant", False)
+                        )
+                    scene_receipt()
+                    if isValid(aux): retire_button(aux)
+                    else: assert retired
+                    finish_queue()
+                    assert all(r.scope == CommandScope.ENGINE and r.address == 12 for r in requests[before:])
+                    stopped = len(requests)
+                    QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                    event_fence()
+                    finish_queue()
+                    assert len(requests) == stopped, "A navigation-canceled hold must not repeat or fire on release"''',
+    )
+    replace(
+        '''            QTest.mousePress(window, Qt.LeftButton, pos=point)
+            pump_events(550)
+            assert requests[-1].scope == CommandScope.TRAIN and requests[-1].address == 41
+            assert QMetaObject.invokeMethod(controls, "stateInfoTabRequested")
+            app.processEvents()
+            stopped = len(requests)
+            pump_events(550)
+            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+            assert len(requests) == stopped, "The train's analog horn must stop repeating when Info opens"''',
+        '''            horn=timer_at(analog.parent(),500,repeat=True)
+            with input_lifetime(analog) as retired_analog, input_lifetime(horn) as retired_horn:
+                with observed_signal(horn.triggered) as ticks:
+                    QTest.mousePress(window, Qt.LeftButton, pos=point)
+                    wait_count(ticks,1)
+                finish_queue()
+                assert requests[-1].scope == CommandScope.TRAIN and requests[-1].address == 41
+                assert QMetaObject.invokeMethod(controls, "stateInfoTabRequested")
+                scene_receipt()
+                if isValid(analog):
+                    assert analog.property("interactionCanceled") and not analog.property("dragging")
+                else: assert retired_analog
+                if isValid(horn): assert not horn.property("running")
+                else: assert retired_horn
+                event_fence()
+                finish_queue()
+                stopped = len(requests)
+                QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                event_fence()
+                finish_queue()
+                assert len(requests) == stopped, "The train's analog horn must stop repeating when Info opens"''',
+    )
+    replace(
+        """            QTest.mousePress(window, Qt.LeftButton, pos=point)
+            assert QMetaObject.invokeMethod(controls, "stateInfoTabRequested")
+            app.processEvents()
+            stopped = len(requests)
+            pump_events(1050)
+            QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+            assert len(requests) == stopped, "Canceled deferred presses must not fire on release or on the hold timer"
+""",
+        """            assert startup.property("holdThreshold")==1000 and startup.property("deferForHold")
+            with input_lifetime(startup) as retired:
+                with controlled_timers(button_timers(startup)):
+                    QTest.mousePress(window, Qt.LeftButton, pos=point)
+                    assert QMetaObject.invokeMethod(controls, "stateInfoTabRequested")
+                    scene_receipt()
+                    if isValid(startup): retire_button(startup)
+                    else: assert retired
+                if isValid(startup): retire_button(startup)
+                else: assert retired
+                finish_queue()
+                stopped = len(requests)
+                QTest.mouseRelease(window, Qt.LeftButton, pos=point)
+                event_fence()
+                finish_queue()
+                assert len(requests) == stopped, (
+                    "Canceled deferred presses must not fire on release or on the hold timer")
+""",
+    )
+    for value in (5, 10):
+        source = source.replace(f"pump_events({value})", "poll_events()")
+    for value in (20, 30):
+        source = source.replace(f"pump_events({value})", "scene_receipt()")
+    replace(
+        """            canceled_admissions = len(recorder.admitted)
+            canceled_receipts = len(repeat_receipts)""",
+        """            finish_queue()
+            stopped = len(requests)
+            canceled_admissions = len(recorder.admitted)
+            canceled_receipts = len(repeat_receipts)""",
+    )
+    replace(
+        """            assert len(recorder.admitted) == canceled_admissions
+            assert len(requests) == stopped""",
+        """            finish_queue()
+            assert len(recorder.admitted) == canceled_admissions
+            assert len(requests) == stopped""",
+    )
+    replace(
+        """    def checks():
+        try:""",
+        """    def checks():
+        info_observation=None
+        try:""",
+    )
+    replace(
+        """            relative_release.set()
+            app.quit()""",
+        """            def no_expiry():
+                assert not relative_release.expired, "The held relative transport expired before explicit release"
+            cleanup_owned(relative_release.set,no_expiry,
+                          lambda: info_observation.close() if info_observation is not None else None,app.quit)""",
+    )
+    assert "pump_events(" not in source, "No unclassified sampled wait may remain in the functional program"
+    compile(source, "<sequenced train link integration>", "exec")
+    return source
+
+
+LEGACY_TRAIN_LINK_TIMING_DIAGNOSTIC = TRAIN_LINK_CHILD
+TRAIN_LINK_CHILD = sequenced_train_link_program(TRAIN_LINK_CHILD)
+
+
 @pytest.mark.qt_gui
 def test_train_link_controls_target_car_while_sliders_keep_train_target(tmp_path: Path):
     # The diagnostic preamble uses Python's exact standard-library module name.
     # noinspection SpellCheckingInspection
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + TRAIN_LINK_CHILD,
-            str(tmp_path),
-        ],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
+    result = run_native_program(
+        "import faulthandler; faulthandler.dump_traceback_later(50)\n" + TRAIN_LINK_CHILD,
         timeout=60,
-        check=False,
+        arguments=(str(tmp_path),),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "TRAIN_LINK_OK" in result.stdout
@@ -1156,3 +1423,107 @@ def test_train_fixture_owns_failed_cleanup_cycles_until_gui_teardown(linked_trai
     cab.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert destroyed_threads == [gui_thread]
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_train_link_original_arrival_and_silence_samples_diagnostic(tmp_path):
+    from tests.ui.native_deck_support import run_native_program
+
+    result = run_native_program(LEGACY_TRAIN_LINK_TIMING_DIAGNOSTIC, arguments=(str(tmp_path),), timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TRAIN_LINK_OK" in result.stdout
+    assert "Error:" not in result.stderr, result.stderr
+
+
+def test_sequenced_train_link_program_preserves_every_original_runtime_assertion():
+    import ast
+    from collections import Counter
+
+    def assertions(program):
+        return Counter(
+            ast.dump(node, include_attributes=False)
+            for node in ast.walk(ast.parse(program))
+            if isinstance(node, ast.Assert)
+        )
+
+    before = assertions(LEGACY_TRAIN_LINK_TIMING_DIAGNOSTIC)
+    after = assertions(TRAIN_LINK_CHILD)
+    assert not before - after
+    assert "pump_events(" not in TRAIN_LINK_CHILD
+
+
+@pytest.mark.parametrize("mutation", ["timing-seam", "factory-seam"])
+def test_train_link_sequence_builder_rejects_changed_original_seams(mutation):
+    original = LEGACY_TRAIN_LINK_TIMING_DIAGNOSTIC
+    changed = (
+        original.replace("pump_events(550)", "pump_events(551)", 1)
+        if mutation == "timing-seam"
+        else original.replace("def checks():", "def checks_changed():", 1)
+    )
+    with pytest.raises(AssertionError):
+        sequenced_train_link_program(changed)
+
+
+def actual_train_input_lifetime():
+    import ast
+    from contextlib import contextmanager
+    from shiboken6 import isValid
+    from tests.ui.worker_return_receipts import cleanup_owned
+
+    function = next(
+        node
+        for node in ast.parse(TRAIN_LINK_CHILD).body
+        if isinstance(node, ast.FunctionDef) and node.name == "input_lifetime"
+    )
+    namespace: dict[str, Any] = {"contextmanager": contextmanager, "isValid": isValid, "cleanup_owned": cleanup_owned}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "<actual train input lifetime>", "exec"), namespace)
+    return namespace["input_lifetime"]
+
+
+def test_actual_train_input_lifetime_observes_real_object_retirement():
+    from shiboken6 import delete
+
+    item = QObject()
+    with actual_train_input_lifetime()(item) as retired:
+        assert retired == []
+        delete(item)
+        assert retired == [True]
+
+
+@pytest.mark.parametrize(
+    "primary_kind,cleanup_kind",
+    [
+        (AssertionError, KeyboardInterrupt),
+        (AssertionError, SystemExit),
+        (KeyboardInterrupt, SystemExit),
+        (SystemExit, KeyboardInterrupt),
+    ],
+)
+def test_actual_train_input_cleanup_preserves_selected_cancellation(primary_kind, cleanup_kind):
+    import ast
+    from contextlib import contextmanager
+    from tests.ui.worker_return_receipts import cleanup_owned
+
+    primary, cleanup = primary_kind("body failure"), cleanup_kind("disconnect cancellation")
+    signal = SimpleNamespace(connect=Mock(), disconnect=Mock(side_effect=cleanup))
+    item = SimpleNamespace(destroyed=signal)
+    function = next(
+        node
+        for node in ast.parse(TRAIN_LINK_CHILD).body
+        if isinstance(node, ast.FunctionDef) and node.name == "input_lifetime"
+    )
+    namespace: dict[str, Any] = {
+        "contextmanager": contextmanager,
+        "isValid": lambda _item: True,
+        "cleanup_owned": cleanup_owned,
+    }
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "<actual train cancellation cleanup>", "exec"), namespace
+    )
+    selected = primary if primary_kind in (KeyboardInterrupt, SystemExit) else cleanup
+    with pytest.raises(type(selected)) as caught:
+        with namespace["input_lifetime"](item):
+            Mock(side_effect=primary)()
+    assert caught.value is selected
+    signal.disconnect.assert_called_once()

@@ -21,6 +21,7 @@ from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
 
 from pytrain_ui.panels import panel_actions, panel_title
+from tests.ui.native_deck_support import wait_for_native_layout
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -79,7 +80,6 @@ profile = sys.argv[1]
 window.resize(639 if profile == "deck" else 720, 500 if profile == "deck" else 900)
 panel = window.findChild(QObject, "testedCabDialog")
 panel.setProperty("deckLayout", profile == "deck")
-QTest.qWait(60)
 
 
 def descendants(item):
@@ -94,7 +94,11 @@ def buttons(item):
 
 
 def settle():
-    QTest.qWait(55)
+    wait_for_native_layout(window, lambda: [
+        window.contentItem(), *(item for item in descendants(panel)
+            if item.isVisible() and item.width() > 0 and item.height() > 0)])
+
+settle()
 
 
 def check_page(key, category):
@@ -164,6 +168,8 @@ def check_page(key, category):
             QTest.touchEvent(window, touch).move(0, position, window).commit()
             QTest.qWait(20)
         QTest.touchEvent(window, touch).release(0, position, window).commit()
+        # Finish the actual drag producer before measuring the retained viewport.
+        flick.cancelFlick()
         settle()
         assert flick.property("contentY") > 1, "Finger scrolling must move the dialog body"
         assert len(cab.calls) == before and panel.property("category") == ""
@@ -203,12 +209,16 @@ print("CAB_DIALOG_LAYOUT_OK", flush=True)
 '''
 
 
+REAL_TIME_DIALOG_LAYOUT_CHILD = DIALOG_LAYOUT_CHILD
+DIALOG_LAYOUT_CHILD = "\n".join(line for line in DIALOG_LAYOUT_CHILD.split("\n") if line.strip() != "QTest.qWait(20)")
+
+
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("profile", ["deck", "pi"])
-def test_cab_dialog_choices_keep_rows_scroll_gutters_hints_and_actions(profile):
+def test_cab_dialog_choices_keep_rows_scroll_gutters_hints_and_actions(profile, source=DIALOG_LAYOUT_CHILD):
     pytest.importorskip("PySide6")
     qml = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
-    result = run_native_program(DIALOG_LAYOUT_CHILD, arguments=(profile, str(qml)), timeout=30)
+    result = run_native_program(source, arguments=(profile, str(qml)), timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "CAB_DIALOG_LAYOUT_OK" in result.stdout
     for diagnostic in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to assign"):
@@ -223,7 +233,9 @@ from PySide6.QtTest import QTest
 
 from pytrain_ui.controls.steam_deck_input import DeckAction
 from pytrain.protocol.constants import CommandScope
-from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, visual_named, wait_until
+from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, visual_named, wait_for_native_layout
+from tests.ui.native_cab_readiness import observe_selected_cab
+from tests.ui.native_accessory_timing import observed_signal
 
 store = populate_deck_store()
 for address in (1, 2):
@@ -256,7 +268,8 @@ def checks(_app, window, deck):
         deck.focusPane(side)
         assert pane.cab.selectAddress("ENGINE", 1)
         pane.evaluate('window.changeScope("ENGINE",false);window.engineCatalogVisible=false')
-        wait_until(lambda: pane.cab.property("isLegacy"))
+        observe_selected_cab(window, pane, "ENGINE", 1, lambda: [pane.workspace])
+        assert pane.cab.property("isLegacy")
         view = pane.evaluate("operatingCabView")
         panel = next(child for child in descendants(view)
                      if child.metaObject().className().startswith("CabDialogPanel"))
@@ -265,7 +278,7 @@ def checks(_app, window, deck):
                               ("crew", "Station"), ("tower", "Speed")):
             panel.openFor(key)
             panel.setProperty("category", category)
-            QTest.qWait(35)
+            wait_for_native_layout(window, lambda: [pane.workspace, panel])
             assert panel.isVisible(), (side, key, category, "Dialog closed before physical Back")
             press(1)
             assert panel.isVisible() and panel.property("panelKey") == key, (
@@ -276,7 +289,7 @@ def checks(_app, window, deck):
             assert not panel.isVisible(), "B on the main panel must return to the cab"
             panel.openFor(key)
             panel.setProperty("category", category)
-            QTest.qWait(35)
+            wait_for_native_layout(window, lambda: [pane.workspace, panel])
             press(2)
             assert not panel.isVisible(), "X must close both the category and main dialog"
             assert pane.evaluate("window.activeScope") == "ENGINE"
@@ -294,12 +307,17 @@ def checks(_app, window, deck):
         assert horn.property("additionalHoldAction"), "Horn must show the alternate-action plus decorator"
         assert not bell.property("additionalHoldAction"), "Bell retains its panel decorator"
         view.setProperty("selectedAnalogMode", "Brake")
-        QTest.qWait(35)
+        wait_for_native_layout(window, lambda: [pane.workspace, view, horn])
         horn.setProperty("holdThreshold", 40)
         position = horn.mapToScene(horn.boundingRect().center()).toPoint()
-        QTest.mousePress(window, Qt.LeftButton, pos=position)
-        QTest.qWait(100)
-        QTest.mouseRelease(window, Qt.LeftButton, pos=position)
+        assert not horn.property("holdTriggered")
+        with observed_signal(horn.held) as held:
+            QTest.mousePress(window, Qt.LeftButton, pos=position)
+            try:
+                assert horn.property("pressed")
+                held.wait()
+            finally:
+                QTest.mouseRelease(window, Qt.LeftButton, pos=position)
         assert view.property("selectedAnalogMode") == "Horn", "Changing the decorator must preserve Horn's hold action"
 
 
@@ -316,3 +334,9 @@ def test_deck_sub_dialog_back_cancel_horn_hold_and_other_pane_remain_independent
     assert "CAB_DIALOG_NAVIGATION_OK" in result.stdout
     for diagnostic in ("TypeError:", "ReferenceError:", "Binding loop detected", "Unable to assign"):
         assert diagnostic not in result.stderr, result.stderr
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+def test_cab_dialog_retains_real_time_window_system_finger_scroll():
+    test_cab_dialog_choices_keep_rows_scroll_gutters_hints_and_actions("deck", source=REAL_TIME_DIALOG_LAYOUT_CHILD)

@@ -14,12 +14,15 @@ import pytest
 POINTER_CHILD = r'''from pathlib import Path
 import sys
 
-from PySide6.QtCore import QPointF, QUrl, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QUrl, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import wait_for_native_layout, wait_until
+from tests.ui.native_accessory_timing import observed_signal
+from tests.ui.native_pointer_timing import pointer_event
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -40,6 +43,7 @@ ApplicationWindow {
     MouseArea { anchors.fill: parent; onClicked: window.underlyingClicks += 1 }
     TmccKeypad {
         id: keypad
+        objectName: "testedTmccKeypad"
         title: "Engine TMCC ID"
         maximumId: 9999
         showSetAddress: true
@@ -59,7 +63,6 @@ assert component.status() == QQmlComponent.Ready, [error.toString() for error in
 window = component.create()
 assert isinstance(window, QQuickWindow)
 window.requestActivate()
-QTest.qWait(80)
 
 
 def items(parent):
@@ -70,6 +73,16 @@ def items(parent):
 
 def root_window():
     return next(surface for surface in app.allWindows() if surface.property("selectedId") is not None)
+
+
+keypad = window.findChild(QObject, "testedTmccKeypad")
+assert keypad is not None
+wait_until(lambda: keypad.property("opened"), "The originating keypad must finish opening")
+
+def settle():
+    wait_for_native_layout(window, lambda: [item for item in items(window.contentItem())
+        if item.isVisible() and item.width() > 0 and item.height() > 0])
+settle()
 
 
 def key(label):
@@ -89,10 +102,12 @@ def key(label):
 def click(item):
     surface = item.window()
     position = item.mapToScene(item.boundingRect().center()).toPoint()
-    QTest.mousePress(surface, Qt.LeftButton, pos=position)
-    QTest.qWait(30)
-    QTest.mouseRelease(surface, Qt.LeftButton, pos=position)
-    QTest.qWait(30)
+    with observed_signal(item.clicked) as clicked:
+        pointer_event(surface, QPointF(position), "press")
+        assert item.property("pressed")
+        pointer_event(surface, QPointF(position), "release")
+        clicked.wait()
+    settle()
 
 
 for label in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "↵"):
@@ -108,10 +123,14 @@ if sys.argv[2] == "submit":
     assert root_window().property("keypadText") == "12"
     delete_key = key("⌫")
     position = delete_key.mapToScene(delete_key.boundingRect().center()).toPoint()
-    QTest.mousePress(delete_key.window(), Qt.LeftButton, pos=position)
-    QTest.qWait(1000)
-    assert root_window().property("keypadText") == ""
-    QTest.mouseRelease(delete_key.window(), Qt.LeftButton, pos=position)
+    with observed_signal(delete_key.gestureHeld) as held:
+        pointer_event(delete_key.window(), QPointF(position), "press")
+        try:
+            assert delete_key.property("pressed")
+            held.wait()
+            assert root_window().property("keypadText") == ""
+        finally:
+            pointer_event(delete_key.window(), QPointF(position), "release")
     assert root_window().property("keypadVisible")
 
 for digit in "3233":
@@ -136,13 +155,18 @@ assert key("Close").width() == key("Set").width()
 left = key("Close").mapToScene(QPointF(0, 0)).x()
 right = key("Set").mapToScene(QPointF(key("Set").width(), 0)).x()
 assert abs((left + right) / 2 - surface.width() / 2) < 1, "Footer actions must be centered together"
-QTest.mousePress(surface, Qt.LeftButton, pos=position)
-QTest.qWait(80)
+pointer_event(surface, QPointF(position), "press")
+assert button.property("pressed")
+# Exercise deferred close/selection callbacks while the real pointer stays held.
+# Deliver selected posted work without admitting a long-press timer deadline.
+QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
 assert root_window().property("keypadVisible"), "Keypad closed before the click was released"
 assert root_window().property("selectedId") == 0, "Selection changed while Enter was still held"
 assert root_window().property("programmedId") == 0
-QTest.mouseRelease(surface, Qt.LeftButton, pos=position)
-QTest.qWait(80)
+with observed_signal(keypad.closed) as closed:
+    pointer_event(surface, QPointF(position), "release")
+    closed.wait()
+settle()
 assert not root_window().property("keypadVisible")
 assert root_window().property("selectedId") == (3233 if sys.argv[2] == "submit" else 0)
 assert root_window().property("submissions") == (1 if sys.argv[2] == "submit" else 0)

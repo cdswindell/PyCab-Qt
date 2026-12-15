@@ -13,14 +13,16 @@ def test_prior_or_wrong_publication_cannot_acknowledge_the_current_request():
     values = [object(), object()]
     receipts = SnapshotReadReceipts(lambda: values.pop(0), pending.append, Event())
     receipts.submit(lambda: receipts.published(receipts.read()))
-    pending.pop(0)()
+    receipts.run_inline(pending.pop(0))
     prior = receipts.requests[0]
     assert receipts.worker_complete(prior) and receipts.delivered(prior)
+    assert receipts.worker_returned(prior)
     receipts.submit(receipts.read)
     selected = receipts.requests[1]
     assert selected is not prior and not receipts.worker_complete(selected)
-    pending.pop(0)()
+    receipts.run_inline(pending.pop(0))
     assert receipts.worker_complete(selected) and not receipts.delivered(selected)
+    assert receipts.worker_returned(selected)
     receipts.published(object())
     assert not receipts.delivered(selected)
     receipts.published(selected.result)
@@ -109,7 +111,7 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
     holder=None
     try:
         loader.refresh()
-        wait(lambda:len(receipts.requests)==1 and receipts.worker_complete(receipts.requests[0])
+        wait(lambda:len(receipts.requests)==1 and receipts.worker_returned(receipts.requests[0])
              and receipts.delivered(receipts.requests[0]))
         prior=receipts.requests[0]
         def hold():
@@ -137,7 +139,7 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
             closed_at.append(get_ident())
             assert loader._closed.is_set() and not receipts.worker_complete(selected)
         last_release.set()
-        wait(lambda:receipts.worker_complete(selected))
+        wait(lambda:receipts.worker_returned(selected))
         # Drain only this loader's already-posted completion calls, after the
         # selected worker returned; no global/unrelated-job quiescence is used.
         QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
@@ -151,9 +153,11 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
         print('WHOLE_CURRENT_SNAPSHOT_OK',mode,flush=True)
     finally:
         release.set();last_release.set()
-        if holder is not None:holder.join(1)
+        if holder is not None:
+            holder.join(1)
+            assert not holder.is_alive(), "The controlled state-lock holder must return"
         loader.close()
-        wait(lambda:all(request.worker_finished.is_set() for request in receipts.requests))
+        wait(lambda:all(receipts.worker_returned(request) for request in receipts.requests))
         destroyed=[]
         loader.destroyed.connect(lambda:destroyed.append(get_ident()))
         loader.deleteLater()
@@ -168,3 +172,120 @@ def test_real_snapshot_whole_request_requires_exact_delivery_or_closed_discard(m
     result = run_native_program(WHOLE_REQUEST_CHILD, arguments=(mode,), timeout=12)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "WHOLE_CURRENT_SNAPSHOT_OK" in result.stdout
+
+
+def test_synchronous_submitter_cannot_acknowledge_return_from_its_inner_finally():
+    before_return = []
+
+    def submit(work):
+        work()
+        before_return.append(receipts.worker_returned(receipts.requests[0]))
+
+    receipts = SnapshotReadReceipts(object, submit, Event())
+    receipts.submit(receipts.read)
+    assert before_return == [False]
+    assert receipts.worker_returned(receipts.requests[0])
+
+
+def test_unobserved_manual_call_is_not_mistaken_for_a_returned_inline_executor():
+    pending = []
+    receipts = SnapshotReadReceipts(object, pending.append, Event())
+    receipts.submit(receipts.read)
+    pending.pop(0)()
+    assert receipts.worker_complete(receipts.requests[0])
+    assert not receipts.worker_returned(receipts.requests[0])
+    receipts.submit(receipts.read)
+    receipts.run_inline(pending.pop(0))
+    assert receipts.worker_returned(receipts.requests[1])
+
+
+@pytest.mark.parametrize("executor_kind", ["thread", "future"])
+def test_whole_thread_or_future_return_excludes_its_completed_inner_body(executor_kind):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Thread
+
+    after_body, release = Event(), Event()
+    threads, futures = [], []
+    executor = ThreadPoolExecutor(max_workers=1) if executor_kind == "future" else None
+
+    def submit(work):
+        def target():
+            work()
+            after_body.set()
+            assert release.wait(2), "The selected outer executor must be explicitly released"
+
+        if executor is not None:
+            future = executor.submit(target)
+            futures.append(future)
+            return future
+        submitted_worker = Thread(target=target)
+        threads.append(submitted_worker)
+        submitted_worker.start()
+        return None
+
+    receipts = SnapshotReadReceipts(object, submit, Event())
+    receipts.submit(receipts.read)
+    try:
+        assert after_body.wait(1)
+        selected = receipts.requests[0]
+        assert receipts.worker_complete(selected)
+        assert not receipts.worker_returned(selected)
+        release.set()
+        if executor is not None:
+            futures[0].result(timeout=1)
+            assert selected.worker_thread.is_alive(), "The executor thread remains reusable after this job"
+            assert receipts.worker_returned(selected), "Future return must not require pool-thread exit"
+    finally:
+        release.set()
+        if executor is not None:
+            executor.shutdown(wait=False)
+            # Retain and reap the real pool workers without an unbounded shutdown join.
+            # noinspection PyProtectedMember
+            threads.extend(executor._threads)
+        for owned_worker in threads:
+            owned_worker.join(1)
+            assert not owned_worker.is_alive()
+    assert receipts.worker_returned(receipts.requests[0])
+    assert all(future.done() for future in futures)
+
+
+def test_inline_executor_rejects_a_foreign_or_replayed_job():
+    pending = []
+    receipts = SnapshotReadReceipts(object, pending.append, Event())
+    with pytest.raises(AssertionError, match="belong"):
+        receipts.run_inline(lambda: None)
+    receipts.submit(receipts.read)
+    work = pending.pop(0)
+    receipts.run_inline(work)
+    with pytest.raises(AssertionError, match="already started"):
+        receipts.run_inline(work)
+
+
+def test_failed_inline_work_retires_its_lifetime_without_becoming_successful_data():
+    from unittest.mock import Mock
+
+    failure = OSError("selected read failed")
+    pending = []
+    receipts = SnapshotReadReceipts(Mock(side_effect=failure), pending.append, Event())
+    receipts.submit(receipts.read)
+    with pytest.raises(OSError) as caught:
+        receipts.run_inline(pending.pop(0))
+    assert caught.value is failure
+    assert receipts.worker_returned(receipts.requests[0])
+    with pytest.raises(AssertionError, match="Observed snapshot request failed: OSError"):
+        receipts.worker_complete(receipts.requests[0])
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_completed_or_cancelled_noop_future_does_not_prove_selected_call_return(cancelled):
+    from concurrent.futures import Future
+
+    future = Future()
+    if cancelled:
+        assert future.cancel()
+    else:
+        future.set_result(None)
+    receipts = SnapshotReadReceipts(object, lambda _work: future, Event())
+    receipts.submit(receipts.read)
+    assert not receipts.worker_returned(receipts.requests[0])
+    assert not receipts.worker_complete(receipts.requests[0])

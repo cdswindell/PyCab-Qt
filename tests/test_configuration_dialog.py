@@ -29,6 +29,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from src.pytrain_ui.qt.configure import ConfigurationDialog
 from src.pytrain_ui.launch_config import paths
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 directory = Path.cwd()
 # A saved profile must not silently select a stale directory or Python environment.
@@ -39,7 +40,7 @@ saved.write_text(json.dumps({"launch": {"panels": ["power,routes"],
 with patch("src.pytrain_ui.qt.configure.sys.platform", sys.argv[1]):
     dialog = ConfigurationDialog(touch_mode=False)
 dialog.show()
-app.processEvents()
+wait_for_widget_layout(dialog)
 config = dialog.configuration()
 assert config.directory == directory
 assert "use_base" not in dialog.fields
@@ -129,7 +130,7 @@ assert advanced.isAncestorOf(dialog.fields["interpreter"])
 assert not installation.isAncestorOf(dialog.fields["interpreter"])
 assert not dialog.fields["interpreter"].isVisible()
 dialog.tabs.setCurrentIndex(2)
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert dialog.fields["interpreter"].isVisible()
 assert dialog.interpreter_note.text() == (
     f"Running Python {sys.version.split()[0]}; the active interpreter is the default.")
@@ -154,7 +155,7 @@ assert dialog.custom_buttons_note.alignment() & Qt.AlignmentFlag.AlignVCenter
 assert not dialog.custom_buttons_note.isVisible()
 mode.setCurrentIndex(mode.findData("cab"))
 assert dialog.custom_buttons_note.isVisible()
-app.processEvents()
+wait_for_widget_layout(dialog)
 buttons_label = next(label for label in advanced.findChildren(QLabel) if label.text() == "Run at launch")
 buttons_row, _ = advanced.widget().layout().getWidgetPosition(buttons_label)
 buttons_row_layout = advanced_form.itemAt(buttons_row, advanced_form.ItemRole.FieldRole).layout()
@@ -164,7 +165,7 @@ assert dialog.custom_buttons_note.x() == dialog.fields["custom_buttons"].x()
 assert 0 <= dialog.custom_buttons_note.y() - dialog.fields["custom_buttons"].geometry().bottom() - 1 <= 1
 mode.setCurrentIndex(mode.findData("controls"))
 assert not dialog.custom_buttons_note.isVisible()
-app.processEvents()
+wait_for_widget_layout(dialog)
 echo, debug = dialog.fields["echo"], dialog.fields["debug"]
 assert echo.y() < debug.y()
 assert not echo.isChecked() and not debug.isEnabled() and not debug.isChecked()
@@ -244,7 +245,7 @@ assert installation.isAncestorOf(dialog.fields["address"])
 assert installation.isAncestorOf(dialog.fields["port"])
 assert [connection.itemText(i) for i in range(connection.count())] == ["PyTrain Client", "PyTrain Server"]
 assert dialog.fields["ser2"].isEnabled()
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert dialog.discovery_note.font().italic()
 assert dialog.discovery_note.indent() > 0
 note_gap = dialog.discovery_note.y() - dialog.fields["address"].geometry().bottom() - 1
@@ -252,7 +253,7 @@ assert 0 <= note_gap <= 4
 setup_keys = ("mode", "connection", "address", "port", "baudrate")
 server_offsets = {key: dialog.fields[key].x() for key in setup_keys}
 connection.setCurrentIndex(0)
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert {key: dialog.fields[key].x() for key in setup_keys} == server_offsets
 assert dialog.discovery_note.font().italic()
 assert dialog.discovery_note.text() == "Leave blank to discover the PyTrain Server."
@@ -266,7 +267,7 @@ dialog.fields["address"].setText("192.0.2.1")
 assert "Run as: PyTrain Client (192.0.2.1)" in dialog.output.toPlainText()
 assert dialog.configuration().connection_args() == ["-server", "192.0.2.1"]
 connection.setCurrentIndex(1)
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert {key: dialog.fields[key].x() for key in setup_keys} == server_offsets
 assert dialog.discovery_note.font().italic()
 assert dialog.discovery_note.text() == "Leave blank to discover the Base 3."
@@ -289,7 +290,7 @@ assert "Run as: PyTrain Server (Auto-discover)" in dialog.output.toPlainText()
 dialog.fields["ser2"].setChecked(True)
 dialog.fields["mode"].setCurrentIndex(1)
 dialog.tabs.setCurrentIndex(1)
-app.processEvents()
+wait_for_widget_layout(dialog)
 cab_keys = ("initial_scope", "startup_mode", "tmcc_id", "row_height")
 controls_keys = ("columns", "launch_id", "track_id")
 assert dialog.fields["show_tabs"].isVisible()
@@ -319,7 +320,7 @@ assert dialog.panel_configuration.isVisible()
 assert all(dialog.fields[key].isVisible() for key in shared_keys)
 controls_panels = dialog.panel_configuration.assignments()
 dialog.fields["mode"].setCurrentIndex(0)
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert all(dialog.fields[key].isVisible() for key in cab_keys)
 assert not dialog.fields["show_tabs"].isVisible()
 assert dialog.cab_options_note.isVisible()
@@ -378,7 +379,7 @@ dialog.perform("Preview")
 assert dialog.configuration().source_install
 dialog.grab().save(str(directory / "configuration-preview.png"))
 dialog.tabs.setCurrentIndex(1)
-app.processEvents()
+wait_for_widget_layout(dialog)
 dialog.grab().save(str(directory / "options-preview.png"))
 dialog.close()
 print("CONFIGURATION_DIALOG_OK")
@@ -416,6 +417,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 from src.pytrain_ui.qt.configure import ConfigurationDialog
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 with patch("src.pytrain_ui.qt.configure.sys.platform", "linux"), \
      patch("pytrain.utils.host_info.HostInfo", return_value=SimpleNamespace(is_pi=True)):
@@ -426,7 +428,7 @@ assert dialog.autostart.isChecked()
 assert dialog.desktop.isEnabled() and dialog.autostart.isEnabled()
 dialog.resize(720, 1180)
 dialog.show()
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert dialog.width() == 720
 assert dialog.font().pixelSize() >= 24
 assert dialog.fields["interpreter"].font().pixelSize() >= 24
@@ -434,7 +436,7 @@ assert dialog.output.font().pixelSize() >= 24
 assert dialog.fields["mode"].isVisible()
 assert dialog.fields["mode"].height() >= 64
 dialog.tabs.setCurrentIndex(2)
-app.processEvents()
+wait_for_widget_layout(dialog)
 assert dialog.fields["interpreter"].isVisible()
 assert "installation" not in dialog.fields
 assert "Execution environment: Installed Python package" in dialog.output.toPlainText()
@@ -448,7 +450,7 @@ for button in dialog.action_buttons:
 assert len({button.y() for button in dialog.action_buttons}) == 2
 for index in range(dialog.tabs.count()):
     dialog.tabs.setCurrentIndex(index)
-    app.processEvents()
+    wait_for_widget_layout(dialog)
     dialog.grab().save(str(Path.cwd() / f"pi-tab-{index}.png"))
 dialog.close()
 print("TOUCH_CONFIGURATION_OK")
@@ -485,12 +487,13 @@ import sys
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication, QRadioButton
 from src.pytrain_ui.qt import configure
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 platform_name = sys.argv[1]
 with patch.object(configure.sys, "platform", platform_name):
     dialog = configure.ConfigurationDialog(touch_mode=False)
 dialog.show()
-app.processEvents()
+wait_for_widget_layout(dialog)
 advanced = dialog.tabs.widget(next(i for i in range(dialog.tabs.count()) if dialog.tabs.tabText(i) == "Advanced"))
 windowed = dialog.fields["windowed"]
 options = dialog.tabs.widget(next(i for i in range(dialog.tabs.count()) if dialog.tabs.tabText(i) == "Options"))
@@ -568,6 +571,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QWidget
 from src.pytrain_ui.launch_config import paths
 from src.pytrain_ui.qt.configure import ConfigurationDialog
 from src.pytrain_ui.qt.panel_configuration import PanelConfiguration
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 paths()["config"].write_text(json.dumps({"launch": {"mode": "controls",
     "panels": ["routes,switches", "power,operating"], "first_screen": "Switches"}}))
@@ -575,7 +579,7 @@ dialog = ConfigurationDialog(touch_mode=sys.argv[1] == "True")
 dialog.resize(720, 1180)
 dialog.show()
 dialog.tabs.setCurrentIndex(1)
-app.processEvents()
+wait_for_widget_layout(dialog)
 editor = dialog.panel_configuration
 count = editor.count_selector
 assert count.currentData() == 2
@@ -687,6 +691,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QRect, QSize
 from PySide6.QtWidgets import QApplication
 from src.pytrain_ui.qt import configure
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 screen = SimpleNamespace(size=lambda: QSize(1024, 768), availableGeometry=lambda: QRect(0, 0, 1024, 720))
 cases = [
@@ -779,6 +784,7 @@ locations["launcher"].write_text(
     + " -m src.pytrain_ui.qt.pycab -layout -panels routes,power -columns 3"
     + " -launch-id 52 -width 920 -height 660 -windowed -scale-by 1.5"
     + " -server 192.0.2.9 -buttons_file gpio.py -echo -debug -unrecognized value\n")
+from tests.ui.widget_readiness import wait_for_widget_layout
 app = QApplication([])
 dialog = ConfigurationDialog(touch_mode=False)
 assert dialog.working_directory == work

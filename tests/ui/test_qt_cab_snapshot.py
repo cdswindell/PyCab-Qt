@@ -1,9 +1,6 @@
 """Cab presentation and intent capture stay usable while Core work is blocked."""
 
 import gc
-import os
-import subprocess
-import sys
 from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,23 +8,25 @@ from weakref import ref
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 pytest.importorskip("PySide6")
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.state_changes import StateChange
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.adapters.state import snapshot_from_state
-from pytrain_ui.qt import cab_controller
 from pytrain_ui.qt import cab_commands as commands_module
+from pytrain_ui.qt import cab_controller
 from pytrain_ui.qt import cab_snapshot as snapshot_module
 from pytrain_ui.qt.cab_commands import CabIntent, CabThrottleIntent
 from pytrain_ui.qt.cab_controller import CabController
 from pytrain_ui.qt.command_sender import QueuedCommandSender
-from tests.ui.test_qt_cab_selection import DelayedStateAdapter
 from tests.ui.delivery_support import DeliveryRecorder
+from tests.ui.test_qt_cab_selection import DelayedStateAdapter
+from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
 from tests.ui.test_qt_record_transactions import records as records
-from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 
 
 @pytest.fixture
@@ -55,7 +54,7 @@ def test_captured_cab_matches_live_view_and_owns_computed_inputs(captured_cab):
 @pytest.mark.parametrize("close_pending", [False, True])
 @pytest.mark.parametrize("close_phase", ["read", "delivery"])
 def test_cab_queries_navigation_car_setup_and_close_do_not_wait_for_component(
-    captured_cab, monkeypatch, close_pending, close_phase
+    captured_cab, monkeypatch, close_pending: bool, close_phase: str
 ):
     app, states, cab, _sender = captured_cab
     # Keep this cache's worker return and owner application independently controlled.
@@ -101,7 +100,12 @@ def test_cab_queries_navigation_car_setup_and_close_do_not_wait_for_component(
             assert metadata.property(index).read(cab) is not None or metadata.property(index).name() == "parent"
         assert cab.selectAddress("ENGINE", 9) and cab.tmccId == 9
         assert cab.restoreScope("ENGINE")
-        car = CabController(CommandScope.ENGINE, 8, request_sender=Mock(), presentation_cache=cab.presentation_cache)
+        car = CabController(
+            CommandScope.ENGINE,
+            8,
+            request_sender=Mock(),
+            presentation_cache=cab.presentation_cache,
+        )
         assert car.tmccId == 8 and car.property("infoModel")
         car.close()
         assert not pending.receipts.worker_complete(selected)
@@ -219,7 +223,10 @@ def test_throttle_preparation_failure_does_not_abandon_target_worker(captured_ca
         sender.submit(CabThrottleIntent(CommandScope.ENGINE, 8, 11, object()))
         wait_for(app, lambda: "Unable to prepare Deck throttle intent" in caplog.text)
         sender.submit(CabThrottleIntent(CommandScope.ENGINE, 8, 12, states[CommandScope.ENGINE][8]))
-        wait_for(app, lambda: delivered.is_set() and not sender.throttle_pending(CommandScope.ENGINE, 8))
+        wait_for(
+            app,
+            lambda: delivered.is_set() and not sender.throttle_pending(CommandScope.ENGINE, 8),
+        )
         assert threads and all(thread != get_ident() for thread in threads)
     finally:
         sender.close()
@@ -335,7 +342,7 @@ def factory(argv):
                 assert not receipts.worker_complete(selected)
                 closed_before_release=loader._closed.is_set()
                 release.set()
-                wait_until(lambda:receipts.worker_complete(selected))
+                wait_until(lambda:receipts.worker_returned(selected))
                 QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
                 if loader._closed.is_set():
                     receipts.assert_discarded(selected)
@@ -354,28 +361,22 @@ def factory(argv):
                 assert not holder.is_alive()
                 assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(item.worker_finished.is_set() for item in receipts.requests))
+                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
             window.close()
             app.quit()
     when_native_ready(app,checks,window_query=lambda:native_window(app,'deck'),on_failure=failures.append)
     return app
 """
     + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(
-        "assert result == 0", 'assert result == 0\nassert completed == [True], "Cab capture checks did not complete"'
+        "assert result == 0",
+        'assert result == 0\nassert completed == [True], "Cab capture checks did not complete"',
     )
 )
 
 
 @pytest.mark.qt_gui
 def test_cab_capture_keeps_real_deck_input_painting_and_close_responsive():
-    result = subprocess.run(
-        [sys.executable, "-c", CAB_CAPTURE_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(CAB_CAPTURE_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

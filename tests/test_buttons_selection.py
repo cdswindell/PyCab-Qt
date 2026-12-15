@@ -39,7 +39,9 @@ def test_buttons_script_retains_imports_and_helper_globals_for_later_callbacks(t
     )
     observed = []
     with patch.object(cab_selection, "seen", observed, create=True):
-        CabButtonsFileLoader(str(path), Mock()).join(timeout=5)
+        loader = CabButtonsFileLoader(str(path), Mock())
+        loader.join(timeout=5)
+        assert not loader.is_alive(), "The buttons script must finish before callbacks are exercised"
         cab_selection.report_selection("ENGINE", 37)
         cab_selection.report_selection("TRAIN", 8)
     assert observed == [37, None]
@@ -47,10 +49,14 @@ def test_buttons_script_retains_imports_and_helper_globals_for_later_callbacks(t
 
 def test_loader_logs_missing_files_and_script_errors_without_stopping_startup(tmp_path, caplog):
     path = tmp_path / "buttons.py"
-    CabButtonsFileLoader(str(path), Mock()).join(timeout=5)
+    loader = CabButtonsFileLoader(str(path), Mock())
+    loader.join(timeout=5)
+    assert not loader.is_alive(), "The loader must finish before its result is checked"
     assert "not found" in caplog.text
     path.write_text("raise ValueError('bad buttons script')\n")
-    CabButtonsFileLoader(str(path), Mock()).join(timeout=5)
+    loader = CabButtonsFileLoader(str(path), Mock())
+    loader.join(timeout=5)
+    assert not loader.is_alive(), "The loader must finish before its result is checked"
     assert "bad buttons script" in caplog.text
 
 

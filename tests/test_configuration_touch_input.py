@@ -56,17 +56,36 @@ from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 from src.pytrain_ui.qt.configure import ConfigurationDialog
+from tests.ui.widget_readiness import wait_for_widget_layout
+from tests.ui.native_deck_support import wait_until
 app = QApplication([])
 dialog = ConfigurationDialog(touch_mode=True)
 dialog.resize(720,1180)
 dialog.show()
+def settle():
+    wait_for_widget_layout(dialog.touch_input or dialog)
 dialog.tabs.setCurrentIndex(1)
 startup = dialog.fields["startup_mode"]
 startup.setCurrentIndex(startup.findData("target"))
-app.processEvents()
+settle()
 def tap(widget):
-    QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
-    app.processEvents()
+    entry_filter = next((item for item in dialog.input_filters if item.parent() is widget), None)
+    requested = []
+    def received():
+        requested.append(entry_filter)
+    if entry_filter is not None:
+        assert dialog.touch_input is None, "A new field gesture must not reuse a previous keyboard"
+        entry_filter.requested.connect(received)
+    try:
+        QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+        if entry_filter is not None:
+            wait_until(lambda: requested == [entry_filter] and dialog.touch_input is not None
+                       and dialog.touch_input.parentWidget() is dialog and dialog.touch_input.isVisible(),
+                       "The originating field did not open its owned keyboard")
+        settle()
+    finally:
+        if entry_filter is not None:
+            entry_filter.requested.disconnect(received)
 def key(caption):
     button = dialog.touch_input.findChild(QPushButton, "touchKey-"+caption)
     assert button is not None and button.isVisible(), caption
@@ -105,19 +124,38 @@ key("Cancel")
 assert width.text() == ""
 touch = QTest.createTouchDevice()
 point = target.rect().center()
-QTest.touchEvent(target, touch).press(0, point, target).commit()
-QTest.touchEvent(target, touch).release(0, point, target).commit()
-app.processEvents()
+entry_filter = next(item for item in dialog.input_filters if item.parent() is target)
+touch_requests = []
+def touch_requested():
+    touch_requests.append(entry_filter)
+entry_filter.requested.connect(touch_requested)
+try:
+    QTest.touchEvent(target, touch).press(0, point, target).commit()
+    QTest.touchEvent(target, touch).release(0, point, target).commit()
+    wait_until(lambda: touch_requests == [entry_filter] and dialog.touch_input is not None
+               and dialog.touch_input.parentWidget() is dialog and dialog.touch_input.isVisible(),
+               "The touchscreen field did not open its owned keyboard")
+    settle()
+finally:
+    entry_filter.requested.disconnect(touch_requested)
 assert dialog.touch_input is not None, "A touchscreen tap must open the keypad"
 key("Cancel")
 # A drag across the field must not be mistaken for an edit tap.
-QTest.mousePress(target,Qt.MouseButton.LeftButton,pos=QPoint(10,10))
-QTest.mouseMove(target,QPoint(100,10))
-QTest.mouseRelease(target,Qt.MouseButton.LeftButton,pos=QPoint(100,10))
-app.processEvents()
+drag_requests = []
+def drag_requested():
+    drag_requests.append(entry_filter)
+entry_filter.requested.connect(drag_requested)
+try:
+    QTest.mousePress(target,Qt.MouseButton.LeftButton,pos=QPoint(10,10))
+    QTest.mouseMove(target,QPoint(100,10))
+    QTest.mouseRelease(target,Qt.MouseButton.LeftButton,pos=QPoint(100,10))
+    settle()
+    assert drag_requests == [], "A drag must not request a deferred keyboard"
+finally:
+    entry_filter.requested.disconnect(drag_requested)
 assert dialog.touch_input is None
 dialog.tabs.setCurrentIndex(0)
-app.processEvents()
+settle()
 tap(dialog.fields["address"])
 assert dialog.touch_input.kind == "address"
 key("Clear")
@@ -125,7 +163,7 @@ for character in "192.0.2.10": key(character)
 key("Done")
 assert dialog.fields["address"].text() == "192.0.2.10"
 dialog.tabs.setCurrentIndex(2)
-app.processEvents()
+settle()
 tap(dialog.fields["display_fallback"])
 assert dialog.touch_input.kind == "text"
 key("Clear")

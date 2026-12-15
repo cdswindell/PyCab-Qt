@@ -8,10 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
-KEYBOARD_CHILD = r"""
+KEYBOARD_CHILD = (
+    VIEW_SETUP
+    + r"""
 import json
 import sys
 from pathlib import Path
@@ -53,7 +57,7 @@ assert component.status() == QQmlComponent.Ready, [error.toString() for error in
 created = component.create()
 assert isinstance(created, QQuickWindow)
 created.setWidth(int(sys.argv[2]))
-QTest.qWait(80)
+observe_scene(created)
 
 
 def window():
@@ -90,8 +94,16 @@ def point(item):
 
 
 def click(item):
-    QTest.mouseClick(window(), Qt.LeftButton, pos=point(item))
-    QTest.qWait(30)
+    popup = value("window.keyboardPopup()")
+    if item == "field" and value("field.touchKeyboardEnabled") and not popup.property("opened"):
+        popup_transition(window(), popup,
+            lambda: QTest.mouseClick(window(), Qt.LeftButton, pos=point(item)), opening=True)
+    elif item in (button("Done"), button("×")) and popup.property("opened"):
+        popup_transition(window(), popup,
+            lambda: QTest.mouseClick(window(), Qt.LeftButton, pos=point(item)), opening=False)
+    else:
+        QTest.mouseClick(window(), Qt.LeftButton, pos=point(item))
+        observe_scene(window())
 
 
 click("field")
@@ -119,12 +131,14 @@ assert value("field.text") == "csx1A/ ,-"
 click(button("Done"))
 assert not value("window.keyboardPopup().visible")
 assert window().property("selections") == 0
-QTest.qWait(80)
+event_fence()
+observe_scene(window())
 assert not value("window.keyboardPopup().visible"), "Closing must not immediately reopen the keyboard"
 click("field")
 position = point(button("⌫"))
-QTest.mousePress(window(), Qt.LeftButton, pos=position)
-QTest.qWait(1000)
+with observed_signal(value(button("⌫")).gestureHeld) as held:
+    QTest.mousePress(window(), Qt.LeftButton, pos=position)
+    held.wait()
 assert value("field.text") == ""
 QTest.mouseRelease(window(), Qt.LeftButton, pos=position)
 assert value("window.keyboardPopup().visible")
@@ -142,6 +156,7 @@ assert not value("window.keyboardPopup().visible"), "Desktop text entry must rem
 window().close()
 print("SEARCH_KEYBOARD_OK")
 """
+)
 
 
 @pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test the keyboard")

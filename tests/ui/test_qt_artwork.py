@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 pytest.importorskip("PySide6")
 # PySide6 is supplied by the optional qt-gui extra and guarded by importorskip.
 # noinspection PyPackageRequirements
@@ -112,8 +114,6 @@ def test_deleted_display_copy_is_rebuilt(tmp_path: Path) -> None:
 
 @pytest.mark.qt_gui
 def test_artwork_worker_keeps_preparation_and_shutdown_off_the_gui_path(tmp_path: Path) -> None:
-    import subprocess
-    import sys
 
     source = tmp_path / "worker.png"
     write_artwork(source)
@@ -124,10 +124,13 @@ import time
 from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
 from pytrain_ui.qt.artwork import ArtworkLoader, cached_artwork
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
+from tests.ui.test_qt_command_sender import sender_thread_returned
+from tests.ui.worker_return_receipts import cleanup_owned
 
 app = QCoreApplication([])
 owner = threading.get_ident()
-started, release = threading.Event(), threading.Event()
+started, release = threading.Event(), ExplicitReleaseGate()
 calls, completions = [], []
 
 
@@ -139,38 +142,55 @@ def prepare(path):
     return cached_artwork(path, directory=sys.argv[2])
 
 
+owned_loaders=[]
 with patch("pytrain_ui.qt.artwork.cached_artwork", side_effect=prepare):
-    loader = ArtworkLoader()
-    loader.artworkReady.connect(lambda path: completions.append((path, threading.get_ident())))
-    assert loader.request(sys.argv[1]) == sys.argv[1]
-    assert started.wait(2)
-    assert not release.is_set(), "The GUI request must return before the trim finishes"
-    assert loader.request(sys.argv[1]) == sys.argv[1]
-    release.set()
-    deadline = time.monotonic() + 3
-    while not completions and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.005)
-    assert completions == [(sys.argv[1], owner)], "Completion must return to the GUI owner thread"
-    assert len(calls) == 1, "Repeated requests must share pending image work"
-    assert loader.request(sys.argv[1]) != sys.argv[1]
-    loader.close()
-    started.clear()
-    release.clear()
-    closing_loader = ArtworkLoader()
-    closing_loader.request(sys.argv[1])
-    assert started.wait(2)
-    closing_loader.close()
-    assert not release.is_set(), "Shutdown must not wait for the image worker"
-    release.set()
+    try:
+        loader = ArtworkLoader()
+        owned_loaders.append(loader)
+        loader.artworkReady.connect(lambda path: completions.append((path, threading.get_ident())))
+        assert loader.request(sys.argv[1]) == sys.argv[1]
+        assert started.wait(2)
+        assert not release.is_set(), "The GUI request must return before the trim finishes"
+        assert loader.request(sys.argv[1]) == sys.argv[1]
+        release.set()
+        deadline = time.monotonic() + 3
+        while not completions and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        assert completions == [(sys.argv[1], owner)], "Completion must return to the GUI owner thread"
+        assert len(calls) == 1, "Repeated requests must share pending image work"
+        assert loader.request(sys.argv[1]) != sys.argv[1]
+        selected_worker=loader._worker
+        loader.close()
+        sender_thread_returned(selected_worker)
+        started.clear()
+        release.clear()
+        closing_loader = ArtworkLoader()
+        owned_loaders.append(closing_loader)
+        closing_loader.request(sys.argv[1])
+        assert started.wait(2)
+        closing_loader.close()
+        assert not release.is_set(), "Shutdown must not wait for the image worker"
+        release.set()
+        sender_thread_returned(closing_loader._worker)
+        assert not release.expired
+    finally:
+        def retire_owned():
+            cleanup_owned(*(lambda loader=loader: sender_thread_returned(loader._worker)
+                            for loader in owned_loaders if loader._worker is not None))
+        def no_expiry():
+            assert not release.expired
+        cleanup_owned(release.set,*(lambda loader=loader: loader.close() for loader in owned_loaders),
+                      retire_owned,no_expiry)
 print("ARTWORK_WORKER_OK")
 """
-    result = subprocess.run(
-        [sys.executable, "-c", child, str(source), str(tmp_path / "display")],
-        capture_output=True,
-        text=True,
+    result = run_native_program(
+        child,
         timeout=15,
-        check=False,
+        arguments=(
+            str(source),
+            str(tmp_path / "display"),
+        ),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ARTWORK_WORKER_OK" in result.stdout

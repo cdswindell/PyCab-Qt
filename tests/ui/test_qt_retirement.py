@@ -1,8 +1,5 @@
 """State retirement never makes Qt wait for a state lock or another cleanup."""
 
-import os
-import subprocess
-import sys
 from threading import Event, Thread, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -10,15 +7,41 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 pytest.importorskip("PySide6")
 
 from pytrain.protocol.constants import CommandScope
+from pytrain_ui.qt import retirement as retirement_module
 from pytrain_ui.qt import selection_controller as selection_module
 from pytrain_ui.qt.retirement import RetirementWorkers
 from pytrain_ui.qt.selection_controller import SelectedEngineController
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.test_qt_train_links import TrainCab
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.test_qt_command_sender import held_gate as held_gate
+
+
+@pytest.fixture(autouse=True)
+def retirement_threads(monkeypatch, held_gate):
+    # The dependency keeps authoritative expiry checks after actual worker retirement.
+    assert callable(held_gate)
+    workers = []
+
+    def create(*args, **kwargs):
+        worker = Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(retirement_module, "Thread", create)
+    yield workers
+
+    def returned(worker):
+        worker.join(1)
+        assert not worker.is_alive(), "The actual retirement worker must return"
+
+    cleanup_owned(*(lambda worker=worker: returned(worker) for worker in workers))
 
 
 def wait_for(predicate):
@@ -28,8 +51,12 @@ def wait_for(predicate):
     assert predicate()
 
 
-def test_retirement_is_independent_nonjoining_and_keeps_failed_ownership_for_retry(caplog):
+def test_retirement_is_independent_nonjoining_and_keeps_failed_ownership_for_retry(
+    held_gate,
+    caplog,
+):
     entered, release, unblocked, retried = Event(), Event(), Event(), Event()
+    release = held_gate()
     attempts, threads = [], []
     workers = RetirementWorkers()
 
@@ -131,9 +158,20 @@ RETIREMENT_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event, Thread
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
+from tests.ui.worker_return_receipts import cleanup_owned
+from tests.ui.test_qt_command_sender import held_gate as held_gate
+from pytrain_ui.qt import retirement as retirement_module
 from time import monotonic, sleep
 from PySide6.QtQml import QQmlEngine
 applications=[]
+retirement_workers=[]
+original_retirement_thread=retirement_module.Thread
+def observed_retirement_thread(*args,**kwargs):
+    selected=original_retirement_thread(*args,**kwargs)
+    retirement_workers.append(selected)
+    return selected
+retirement_module.Thread=observed_retirement_thread
 def wait_until(predicate):
     deadline=monotonic()+3
     while not predicate() and monotonic()<deadline:
@@ -143,7 +181,7 @@ def wait_until(predicate):
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
-    entered,release=Event(),Event()
+    entered,release=Event(),ExplicitReleaseGate()
     def checks():
         window=native_window(app, 'deck')
         def hold():
@@ -165,14 +203,20 @@ def factory(argv):
             assert not release.is_set() and not window.grabWindow().isNull()
             window.close()
             assert not release.is_set(), "Closing must not acquire the old engine's held state lock"
+            assert not release.expired
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
-            release.set()
-            worker.join(1)
-            window.close()
-            app.quit()
+            def retire_holder():
+                worker.join(1)
+                assert not worker.is_alive()
+                assert not release.expired
+            def retire_selected():
+                for selected in retirement_workers:
+                    selected.join(1)
+                    assert not selected.is_alive(), "The actual selected retirement must return"
+            cleanup_owned(release.set,retire_holder,window.close,retire_selected,app.quit)
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
                       on_failure=failures.append)
@@ -184,14 +228,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_switching_and_closing_real_deck_do_not_wait_for_retired_state_lock():
-    result = subprocess.run(
-        [sys.executable, "-c", RETIREMENT_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(RETIREMENT_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

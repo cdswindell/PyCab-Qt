@@ -1,25 +1,25 @@
 """Layout power snapshots coalesce reads and never wait for live state on Qt."""
 
-import os
-import subprocess
-import sys
-from threading import Event, get_ident
 from textwrap import indent
+from threading import Event, get_ident
 from unittest.mock import Mock, call
 
 import pytest
 
+from tests.ui.native_deck_support import run_native_program
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication
-
-from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.command_req import CommandReq
+from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum
 from pytrain_ui.qt.layout_controller import LayoutController
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
-from tests.ui.test_qt_layout_controller import create_layout as create_layout, layout as layout, power_state
-from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
+from tests.ui.test_qt_layout_controller import create_layout as create_layout
+from tests.ui.test_qt_layout_controller import layout as layout
+from tests.ui.test_qt_layout_controller import power_state
+from tests.ui.test_qt_layout_native import LAYOUT_CHILD
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def test_layout_follow_up_requires_actual_scheduling_before_capture(application,
     try:
         loader.refresh()
         selected = pending.start()
-        queued.pop(0)()
+        pending.receipts.run_inline(queued.pop(0))
         assert pending.receipts.worker_complete(selected)
         loader.refresh()
         if schedule_follow_up:
@@ -63,7 +63,7 @@ def test_layout_follow_up_requires_actual_scheduling_before_capture(application,
         else:
             follow_up = start_scheduled_follow_up(pending)
             assert follow_up is not selected
-            queued.pop(0)()
+            pending.receipts.run_inline(queued.pop(0))
             assert pending.receipts.worker_complete(follow_up)
             pending.deliver(follow_up)
             assert pending.receipts.delivered(follow_up)
@@ -76,7 +76,7 @@ def test_layout_follow_up_requires_actual_scheduling_before_capture(application,
 @pytest.mark.parametrize("close_pending", [False, True])
 @pytest.mark.parametrize("close_phase", ["read", "delivery"])
 def test_layout_live_read_is_coalesced_and_close_ignores_blocked_reader(
-    layout, monkeypatch, close_pending, close_phase, create_layout
+    layout, monkeypatch, close_pending: bool, close_phase: str, create_layout
 ):
     old, bundle, states = layout
     old.close()
@@ -226,7 +226,7 @@ def app_factory(argv):
             window.close()
             assert not expired.is_set() and not receipts.worker_complete(selected)
             release.set()
-            wait_until(lambda:receipts.worker_complete(selected))
+            wait_until(lambda:receipts.worker_returned(selected))
             QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
             if loader._closed.is_set():
                 receipts.assert_discarded(selected)
@@ -245,7 +245,7 @@ def app_factory(argv):
                 assert not holder.is_alive()
             assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(item.worker_finished.is_set() for item in receipts.requests))
+                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
             window.close()
             app.quit()
     when_native_ready(app, checks,
@@ -266,14 +266,7 @@ def test_real_layout_keeps_header_other_pane_and_close_responsive_during_state_l
         + indent(LAYOUT_CHILD[LAYOUT_CHILD.index("panes = [tuple(PANELS)]") :], "    ")
         + '\nassert completed == [True], "Layout snapshot checks did not complete"\n'
     )
-    result = subprocess.run(
-        [sys.executable, "-c", child, "2"],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(child, timeout=25, arguments=("2",))
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr

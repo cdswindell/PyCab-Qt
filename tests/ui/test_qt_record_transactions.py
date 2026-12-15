@@ -1,8 +1,5 @@
 """Record transactions preserve targets and drafts without waiting on Qt."""
 
-import os
-import subprocess
-import sys
 from threading import Event, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -27,6 +24,8 @@ from pytrain_ui.qt.background_tasks import BackgroundTasks
 from pytrain_ui.qt.ops_controller import OpsController
 from pytrain_ui.qt.state_info_controller import StateInfoController
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
+from tests.ui.worker_return_receipts import TaskResultReceipt
+from tests.ui.native_deck_support import run_native_program
 
 
 def wait_for(app, predicate):
@@ -101,6 +100,8 @@ def test_background_transactions_keep_fifo_and_deliver_results_on_owner_thread(r
     finally:
         release.set()
         tasks.close()
+        tasks._worker.join(1)
+        assert not tasks._worker.is_alive()
 
 
 @pytest.mark.parametrize("action", ["field", "identity", "create", "add", "address", "read"])
@@ -120,6 +121,7 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
     monkeypatch.setattr(CommandReq, "send", transport)
     monkeypatch.setattr(PdiReq, "send", transport)
     controller = StateInfoController()
+    receipt = None
     controller.actionFinished.connect(lambda *args: completed.append(args))
     try:
         if action == "field":
@@ -142,6 +144,7 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
             states[CommandScope.ACC][8].comp_data.road_number = ""
             controller.openFor("ACC", 8, False, "TMCC")
         assert entered.wait(1)
+        receipt = TaskResultReceipt(controller._tasks)
         controller.refresh(False)
         assert controller.property("model")["busy"] and not sent.is_set()
         controller.close()
@@ -149,8 +152,8 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
         assert controller.property("model")["tmccId"] == 9
         assert not controller.property("model")["busy"]
         release.set()
-        wait_for(app, sent.is_set)
-        app.processEvents()
+        wait_for(app, receipt.retired)
+        assert sent.is_set()
         assert controller.property("model")["tmccId"] == 9 and not completed
         assert threads and all(thread != get_ident() for thread in threads)
         captured = requests[0]
@@ -161,6 +164,8 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
     finally:
         release.set()
         controller.shutdown()
+        if receipt is not None:
+            receipt.close(lambda predicate: wait_for(app, predicate))
 
 
 def test_info_save_failure_preserves_fields_and_allows_retry(records, monkeypatch):
@@ -203,6 +208,7 @@ def test_ops_transactions_return_while_delivery_is_blocked_and_close_does_not_jo
     monkeypatch.setattr(CommandReq, "send", transport)
     scope = CommandScope.ROUTE if action == "route" else CommandScope.SWITCH
     controller = OpsController(scope)
+    receipt = None
     controller.editFinished.connect(lambda *args: completions.append(args))
     try:
         if action == "route":
@@ -216,18 +222,21 @@ def test_ops_transactions_return_while_delivery_is_blocked_and_close_does_not_jo
         else:
             assert controller.programSwitchAddress(8) == ""
         assert entered.wait(1) and controller.editBusy
+        receipt = TaskResultReceipt(controller._tasks)
         app.processEvents()
         assert not sent.is_set()
         controller.close()
         assert not sent.is_set()
         release.set()
-        wait_for(app, sent.is_set)
-        app.processEvents()
+        wait_for(app, receipt.retired)
+        assert sent.is_set()
         assert not completions
         assert all(thread != get_ident() for thread in threads)
     finally:
         release.set()
         controller.close()
+        if receipt is not None:
+            receipt.close(lambda predicate: wait_for(app, predicate))
 
 
 # Verify a real editor's close and the other pane while identity writes are blocked.
@@ -239,6 +248,8 @@ from threading import Event
 from time import monotonic, sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain.pdi.base_req import BaseReq
+from tests.ui.native_deck_support import wait_for_native_target
+from tests.ui.worker_return_receipts import TaskResultReceipt, cleanup_owned
 def wait_until(predicate):
     deadline=monotonic()+3
     while not predicate() and monotonic()<deadline:
@@ -251,6 +262,7 @@ def factory(argv):
     applications.append(app)
     entered,release,done=Event(),Event(),Event()
     def checks():
+        receipt = None
         window=native_window(app, 'deck')
         try:
             deck=QQmlEngine.contextForObject(window).contextProperty("deckController")
@@ -258,8 +270,24 @@ def factory(argv):
             pane=deck.left
             info=pane.controllers["stateInfoController"]
             pane.evaluate('window.openStateInfo("ENGINE",1,false,"",false)')
-            QTest.qWait(40)
+            workspace = pane.workspace
+            def current_info_close():
+                if pane.workspace is not workspace or pane.controllers["stateInfoController"] is not info:
+                    return None
+                if (not workspace.property("stateInfoVisible")
+                        or workspace.property("stateInfoScope") != "ENGINE"
+                        or workspace.property("stateInfoId") != 1
+                        or info.model.get("tmccId") != 1 or info.model.get("scopeTitle") != "Engine"):
+                    return None
+                close = visual_named(workspace, "closeStateInfoButton")
+                owner = close.parentItem() if close is not None else None
+                while owner is not None:
+                    if owner.metaObject().indexOfProperty("controller") >= 0 and owner.property("controller") is info:
+                        return close
+                    owner = owner.parentItem()
+                return None
             wait_until(lambda: bool(info.model.get("editable")))
+            wait_for_native_target(window, current_info_close)
             def transport(*_args,**_kwargs):
                 entered.set()
                 assert release.wait(8)
@@ -268,7 +296,8 @@ def factory(argv):
                 assert info.edit("name","Queued locomotive")
                 wait_until(entered.is_set)
                 assert info.model["busy"]
-                close=visual_named(pane.workspace,"closeStateInfoButton")
+                receipt = TaskResultReceipt(info._tasks)
+                close, _point = wait_for_native_target(window, current_info_close)
                 assert close is not None and close.isVisible() and close.isEnabled()
                 QTest.mouseClick(window,Qt.LeftButton,pos=close.mapToScene(close.boundingRect().center()).toPoint())
                 assert not pane.workspace.property("stateInfoVisible")
@@ -277,15 +306,15 @@ def factory(argv):
                 assert deck.right.workspace.property("activeScope")=="ROUTE"
                 assert not done.is_set() and not window.grabWindow().isNull()
                 release.set()
-                wait_until(done.is_set)
+                wait_until(receipt.retired)
+                assert done.is_set()
                 assert not pane.workspace.property("stateInfoVisible") and info.model=={}
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
-            release.set()
-            window.close()
-            app.quit()
+            cleanup_owned(release.set, lambda: receipt.close(wait_until) if receipt is not None else None,
+                          window.close, app.quit)
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
                       on_failure=failures.append)
@@ -297,14 +326,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_real_info_editor_and_opposite_pane_work_during_blocked_save():
-    result = subprocess.run(
-        [sys.executable, "-c", TRANSACTION_CHILD],
-        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-        capture_output=True,
-        text=True,
-        timeout=25,
-        check=False,
-    )
+    result = run_native_program(TRANSACTION_CHILD, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected"):
         assert error not in result.stderr, result.stderr
@@ -338,3 +360,34 @@ def test_route_completion_does_not_discard_later_draft_changes(records, monkeypa
     finally:
         release.set()
         controller.close()
+
+
+@pytest.mark.parametrize("mismatch", [None, "workspace", "controller", "record", "view_owner", "closed"])
+def test_actual_editor_admission_rejects_stale_graph_or_unbound_body(mismatch):
+    import ast
+
+    tree = ast.parse(TRANSACTION_CHILD)
+    selected = next(
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "current_info_close"
+    )
+    info = SimpleNamespace(model={"tmccId": 1, "scopeTitle": "Engine"})
+    properties = {"stateInfoVisible": True, "stateInfoScope": "ENGINE", "stateInfoId": 1}
+    workspace = SimpleNamespace(property=properties.get)
+    pane = SimpleNamespace(workspace=workspace, controllers={"stateInfoController": info})
+    owner = SimpleNamespace(
+        metaObject=lambda: SimpleNamespace(indexOfProperty=lambda _name: 0),
+        property=lambda _name: object() if mismatch == "view_owner" else info,
+        parentItem=lambda: None,
+    )
+    close = SimpleNamespace(parentItem=lambda: owner)
+    if mismatch == "workspace":
+        pane.workspace = object()
+    elif mismatch == "controller":
+        pane.controllers["stateInfoController"] = object()
+    elif mismatch == "record":
+        info.model["tmccId"] = 9
+    elif mismatch == "closed":
+        properties["stateInfoVisible"] = False
+    namespace = {"pane": pane, "workspace": workspace, "info": info, "visual_named": lambda *_args: close}
+    exec(compile(ast.Module(body=[selected], type_ignores=[]), "<actual editor admission>", "exec"), namespace)
+    assert namespace["current_info_close"]() is (close if mismatch is None else None)

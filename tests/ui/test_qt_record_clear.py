@@ -18,6 +18,7 @@ from pytrain.db.component_state import ComponentStateDict
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.state_info_controller import StateInfoController
+from tests.ui.worker_return_receipts import WorkerReturns, owner_waits_forbidden, release_and_return
 
 
 class PendingClears:
@@ -181,7 +182,10 @@ def test_deletion_broadcast_and_completion_notify_once(setup_clear, monkeypatch)
     cleared.assert_called_once_with("ENGINE", 8)
 
 
-def test_shutdown_does_not_wait_for_worker_or_deliver_late_results(records, app, monkeypatch):
+@pytest.mark.parametrize(
+    "measure_latency", [False, pytest.param(True, marks=[pytest.mark.qt_gui, pytest.mark.qt_performance])]
+)
+def test_shutdown_does_not_wait_for_worker_or_deliver_late_results(records, app, monkeypatch, measure_latency):
     started, release, finished = Event(), Event(), Event()
     owner = get_ident()
     calls = []
@@ -196,7 +200,8 @@ def test_shutdown_does_not_wait_for_worker_or_deliver_late_results(records, app,
             finished.set()
 
     monkeypatch.setattr(records[8], "clear", clear)
-    controller = StateInfoController()
+    workers = WorkerReturns()
+    controller = StateInfoController(submit=workers.submit)
     cleared = Mock()
     controller.recordCleared.connect(cleared)
     controller.openFor("ENGINE", 8, False)
@@ -205,12 +210,15 @@ def test_shutdown_does_not_wait_for_worker_or_deliver_late_results(records, app,
         assert started.wait(1)
         assert calls[0][0] != owner
         begin = monotonic()
-        controller.shutdown()
-        assert monotonic() - begin < 0.2
+        with owner_waits_forbidden(events=(release,), workers=tuple(workers.workers)):
+            controller.shutdown()
+        elapsed = monotonic() - begin
+        if measure_latency:
+            assert elapsed < 0.2
         assert not finished.is_set()
     finally:
-        release.set()
-    assert finished.wait(1)
+        release_and_return(release, workers)
+    assert finished.is_set()
     app.processEvents()
     cleared.assert_not_called()
     assert controller.model == {}
@@ -233,6 +241,17 @@ from PySide6.QtTest import QTest
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.state_info_controller import StateInfoController
+from tests.ui.native_deck_support import wait_for_native_layout, wait_for_native_target
+from tests.ui.worker_return_receipts import WorkerReturns, cleanup_owned
+
+def wait_until(predicate, timeout):
+    deadline = monotonic() + timeout
+    while not predicate() and monotonic() < deadline:
+        QTest.qWait(1)
+    assert predicate(), "The selected native completion did not arrive"
+
+workers = WorkerReturns()
+
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -263,7 +282,7 @@ def blocking_clear(self, *, notify, clear_db):
 
 
 with patch.object(type(state), "clear", blocking_clear):
-    controller = StateInfoController()
+    controller = StateInfoController(submit=workers.submit)
     controller.recordCleared.connect(lambda scope, address: cleared.append((scope, address, get_ident())))
     controller.openFor(scope.name, 8, False)
     engine = QQmlEngine()
@@ -277,16 +296,20 @@ with patch.object(type(state), "clear", blocking_clear):
     panel.setWidth(720)
     panel.setHeight(1100)
     window.show()
-    QTest.qWait(100)
+    wait_for_native_layout(window, lambda: (panel,))
     button = next(item for item in panel.findChildren(QObject)
                   if item.property("text") == "Clear" and item.property("delay") == 3000)
+    button, position = wait_for_native_target(window, lambda: button)
     assert button.property("enabled")
     caption = button.property("contentItem")
     geometry = (button.property("width"), button.property("height"), caption.x(), caption.y(),
                 caption.width(), caption.height(), button.property("topPadding"), button.property("bottomPadding"))
     position = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+    progress_changes = []
+    button.progressChanged.connect(lambda: progress_changes.append(True))
     QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, position)
-    QTest.qWait(100)
+    wait_until(lambda: bool(progress_changes), 0.1)
+    wait_for_native_layout(window, lambda: (panel, button))
     progress = button.findChild(QQuickItem, "clearHoldProgressBar")
     assert progress is not None and progress.isVisible() and progress.width() > 0
     assert progress.mapToItem(button, QPointF(0, 0)).y() == 2, "Clear progress must stay at the top inside the border"
@@ -301,16 +324,19 @@ with patch.object(type(state), "clear", blocking_clear):
     timer.setInterval(10)
     timer.timeout.connect(lambda: ticks.append(get_ident()))
     timer.start()
+    activations = []
+    button.activated.connect(lambda: activations.append(True))
+    assert button.property("delay") == 3000
     try:
         QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, position)
-        QTest.qWait(3200)
+        wait_until(lambda: bool(activations) and started.is_set(), 3.2)
         assert started.is_set(), "The three-second hold did not start record cleanup"
         assert len(calls) == 1
         assert controller.model["busy"]
         assert not controller.model["canClear"]
         before = len(ticks)
         controller.refresh(False)
-        QTest.qWait(100)
+        wait_until(lambda: len(ticks) >= before + 2, 0.1)
         assert len(ticks) >= before + 2, "The GUI event loop stalled while clear held the state lock"
         assert all(thread == owner for thread in ticks)
         assert not finished.is_set()
@@ -323,10 +349,7 @@ with patch.object(type(state), "clear", blocking_clear):
         assert calls[0][1:] == (True, True)
         assert not controller.model["busy"]
     finally:
-        release.set()
-        timer.stop()
-        controller.shutdown()
-        window.close()
+        cleanup_owned(release.set, workers.returned, timer.stop, controller.shutdown, window.close)
 print("CLEAR_HOLD_WORKER_OK")
 """
 

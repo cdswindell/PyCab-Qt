@@ -8,10 +8,14 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # The native scenario uses exact Qt API names and existing QML component identifiers.
 # noinspection SpellCheckingInspection
-ACTION_SKINS_CHILD = r'''
+ACTION_SKINS_CHILD = (
+    VIEW_SETUP
+    + r'''
 import json
 import sys
 import faulthandler
@@ -120,7 +124,7 @@ assert isinstance(window, QQuickWindow)
 window.setWidth(width)
 window.setHeight(height)
 phase('initial-paint-wait')
-QTest.qWait(80)
+observe_scene(window)
 device = QTest.createTouchDevice(QInputDevice.DeviceType.TouchScreen)
 
 def value(expression):
@@ -137,21 +141,21 @@ def press(position, touch):
         QTest.touchEvent(window, device).press(0, position, window).commit()
     else:
         QTest.mousePress(window, Qt.LeftButton, pos=position)
-    QTest.qWait(20)
+    observe_scene(window)
 
 def release(position, touch):
     if touch:
         QTest.touchEvent(window, device).release(0, position, window).commit()
     else:
         QTest.mouseRelease(window, Qt.LeftButton, pos=position)
-    QTest.qWait(20)
+    observe_scene(window)
 
 def move(position, touch):
     if touch:
         QTest.touchEvent(window, device).move(0, position, window).commit()
     else:
         QTest.mouseMove(window, position)
-    QTest.qWait(20)
+    observe_scene(window)
 
 def find(editor, label):
     return (
@@ -244,12 +248,16 @@ phase('scroll-checks-enter')
 scroll_control = window.findChild(QObject, "scrollAction")
 scroller = window.findChild(QObject, "scroller")
 position = center(scroll_control)
-press(position, True)
-for offset in range(15, 151, 15):
-    QTest.touchEvent(window, device).move(0, position - QPoint(0, offset), window).commit()
-    QTest.qWait(10)
-release(position - QPoint(0, 150), True)
-QTest.qWait(60)
+with observed_signal(scroller.movementEnded) as movement_finished:
+    with controlled_timers(button_timers(scroll_control)):
+        press(position, True)
+        for offset in range(15, 151, 15):
+            QTest.touchEvent(window, device).move(0, position - QPoint(0, offset), window).commit()
+            observe_scene(window)
+        release(position - QPoint(0, 150), True)
+    if scroller.property("moving") or movement_finished.events:
+        movement_finished.wait()
+retire_button(scroll_control)
 assert scroller.property("contentY") > 0
 assert window.property("scrollActions") == 0
 
@@ -260,14 +268,15 @@ for editor, opening in (
     ("stateEditor", "stateEditor.openFor('Brake',true,4,'ENGINE 31',5)"),
     ("speedEditor", "speedEditor.openFor(10,199,'ENGINE 31')"),
 ):
-    value(opening)
-    QTest.qWait(40)
+    popup_transition(window, value(editor), lambda: value(opening), opening=True)
     position = expression_center(find(editor, "Set"))
     before_submissions, before_feedback = window.property("submissions"), feedback.calls
     press(position, False)
     assert value(editor + ".visible")
     assert window.property("submissions") == before_submissions
-    release(position, False)
+    with observed_signal(value(editor).closed) as closed:
+        release(position, False)
+        closed.wait()
     assert not value(editor + ".visible")
     assert window.property("submissions") == before_submissions + 1
     assert feedback.calls == before_feedback + 1
@@ -280,13 +289,13 @@ for editor, opening, initial in (
     ("searchEditor", "searchEditor.openWithText('Freight')", "Freight"),
 ):
     for touch in (False, True):
-        value(opening)
-        QTest.qWait(40)
+        popup_transition(window, value(editor), lambda: value(opening), opening=True)
         assert value(editor + ".entryText") == initial
         position = expression_center(find(editor, "⌫"))
         before_feedback = feedback.calls
-        press(position, touch)
-        QTest.qWait(170)
+        with observed_signal(value(find(editor, "⌫")).gestureHeld) as held:
+            press(position, touch)
+            held.wait()
         assert value(editor + ".entryText") == "", (editor, touch)
         release(position, touch)
         assert value(editor + ".entryText") == ""
@@ -295,7 +304,7 @@ for editor, opening, initial in (
         QTest.keyClick(window, Qt.Key_7)
         assert value(editor + ".entryText") == "7", "Touch keys must leave the entry focused"
         value(editor + ".close()")
-        QTest.qWait(20)
+        observe_scene(window)
 
 assert window.property("underlyingClicks") == 0
 phase('window-close-enter')
@@ -304,8 +313,11 @@ phase("window-close-return")
 print("ACTION_SKINS_OK", profile)
 phase("python-tail")
 '''
+)
 
 
+# Exact production profile keys intentionally retain their API spelling.
+# noinspection SpellCheckingInspection
 @pytest.mark.skipif(importlib.util.find_spec("PySide6") is None, reason="Install the qt-gui extra to test action skins")
 @pytest.mark.parametrize("profile", ["pi", "deck", "pycab"])
 @pytest.mark.qt_gui

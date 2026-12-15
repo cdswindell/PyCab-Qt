@@ -1,7 +1,8 @@
 """Plain per-submission receipts for real snapshot reads and GUI publication."""
 
+from concurrent.futures import Future
 from dataclasses import dataclass, field
-from threading import Event, local
+from threading import Event, Thread, current_thread, local
 
 
 @dataclass(eq=False)
@@ -12,6 +13,10 @@ class SnapshotReadReceipt:
     worker_finished: Event = field(default_factory=Event)
     result: object = None
     error: str | None = None
+    submitting_thread: Thread | None = None
+    worker_thread: Thread | None = None
+    submission: object = None
+    inline_returned: bool = False
 
 
 class SnapshotReadReceipts:
@@ -21,7 +26,7 @@ class SnapshotReadReceipts:
         self._submit = submit
         self._closed = closed
         self._current = local()
-        self.requests = []
+        self.requests: list[SnapshotReadReceipt] = []
         self.publications = []
 
     @property
@@ -41,10 +46,11 @@ class SnapshotReadReceipts:
         return result
 
     def submit(self, work):
-        request = SnapshotReadReceipt()
+        request = SnapshotReadReceipt(submitting_thread=current_thread())
         self.requests.append(request)
 
         def execute():
+            request.worker_thread = current_thread()
             self._current.request = request
             try:
                 work()
@@ -55,11 +61,44 @@ class SnapshotReadReceipts:
                 del self._current.request
                 request.worker_finished.set()
 
+        setattr(execute, "_snapshot_request", request)
         try:
-            self._submit(execute)
+            request.submission = self._submit(execute)
+            if request.worker_thread is request.submitting_thread and request.worker_finished.is_set():
+                request.inline_returned = True
         except BaseException as error:
             request.error = type(error).__name__
+            if request.worker_thread is request.submitting_thread and request.worker_finished.is_set():
+                request.inline_returned = True
             raise
+
+    def run_inline(self, work):
+        """Execute a manually queued job, witnessing return outside its finally block."""
+        request = getattr(work, "_snapshot_request", None)
+        assert isinstance(request, SnapshotReadReceipt) and request in self.requests, (
+            "The inline job must belong to this observer"
+        )
+        assert current_thread() is request.submitting_thread, "Execute inline jobs on their submitting owner"
+        assert request.worker_thread is None, "The selected inline job was already started"
+        try:
+            result = work()
+        except BaseException:
+            request.inline_returned = request.worker_finished.is_set()
+            raise
+        request.inline_returned = request.worker_finished.is_set()
+        assert request.inline_returned, "The inline work did not execute the selected job"
+        return result
+
+    @staticmethod
+    def worker_returned(request):
+        """Whole submitted call return is distinct from its final body marker."""
+        if not request.worker_finished.is_set():
+            return False
+        if isinstance(request.submission, Future):
+            return request.submission.done()
+        if request.worker_thread is request.submitting_thread:
+            return request.inline_returned
+        return request.worker_thread is not None and not request.worker_thread.is_alive()
 
     def published(self, snapshot):
         self.publications.append((snapshot, self._closed.is_set()))

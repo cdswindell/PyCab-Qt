@@ -1,7 +1,8 @@
-import os
+import hashlib
+import json
 from pathlib import Path
-import subprocess
-import sys
+
+from tests.ui.native_deck_support import run_native_program
 
 import pytest
 
@@ -29,6 +30,11 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from pytrain_ui.qt.row_height_preferences import RowHeightPreferences
 from tests.ui.native_row_size_steps import finish_component_row_size
+from tests.ui.native_accessory_timing import observed_signal, pointer_handler, classifier, objects
+from tests.ui.native_input_timing import raw_pointer, event_fence
+from tests.ui.test_qt_deck import SEQUENTIAL_DOUBLE_TAP
+from PySide6.QtCore import QMetaObject
+exec(SEQUENTIAL_DOUBLE_TAP, globals())
 
 from pytrain_ui.qt.qml_runtime import configure_qml_memory
 configure_qml_memory()
@@ -298,15 +304,14 @@ def exercise():
             cleanup()
 
     backend = catalog.property("controller")
-
     def check_hold_feedback(device):
         window.setProperty("powerState", 0)
         row = row_for("ASC2")
         hold = relay_button(row,"HOLD")
         point = scene_center(hold)
         window.setProperty("calls", "")
-        QTest.touchEvent(window,device).press(0,point,window).commit()
-        QTest.qWait(220)  # Preserve the shared scroll-versus-press guard.
+        fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", True),
+                       lambda: raw_pointer(window, "press", point, device=device))
         assert window.property("calls") == "12+", window.property("calls")
         assert_power_preview(row,True)
         window.setProperty("powerState",1)
@@ -314,7 +319,8 @@ def exercise():
         assert named(viewport,"accessoryRosterRow-ASC2") is row, "Feedback must preserve the pressed row"
         assert relay_button(row,"HOLD") is hold and hold.property("heldAddress") == 12
         assert_power_preview(row,True)
-        QTest.qWait(600)
+        event_fence()
+        observe_preserved_row(row)
         fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", False),
                        lambda: QTest.touchEvent(window,device).release(0,point,window).commit())
         assert window.property("calls") == "12+12-", "Release the original momentary owner once"
@@ -514,8 +520,10 @@ def exercise():
             button = next(item for item in descendants(row) if item.property("action") == action or
                           (action == "EDIT" and item.objectName() == "accessoryEditButton"))
             point = scene_center(button)
-            QTest.touchEvent(window, device).press(0, point, window).commit()
-            QTest.qWait(650)
+            raw_pointer(window, "press", point, device=device)
+            assert button.property("pressed")
+            event_fence()
+            observe_preserved_row(row)
             assert window.property("calls") == ("12+" if action == "HOLD" else ""), action
             response_owner = catalog if action == "EDIT" else backend
             response_signal = "editRequested" if action == "EDIT" else "actionObserved"
@@ -527,8 +535,12 @@ def exercise():
         row = row_for("ASC2")
         point = scene_center(named(row,"accessoryIdBadge"))
         window.setProperty("calls", "")
-        QTest.mousePress(window, Qt.LeftButton, pos=point)
-        QTest.qWait(650)
+        handler, _doubled = pointer_handler(row)
+        assert handler.property("holdEnabled") and handler.property("longPressThreshold") == 0.55
+        with observed_signal(handler.heldGesture) as held:
+            fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", True),
+                           lambda: raw_pointer(window, "press", point))
+            assert held.events == ((),)
         assert window.property("calls") == "12+", "ASC2 row-body hold must remain available"
         assert_power_preview(row,True)
         fixture_action(backend, "actionObserved", ("HOLD", 12, "ASC2", False),
@@ -537,19 +549,24 @@ def exercise():
         row = row_for("ASC2")
         point = scene_center(named(row,"accessoryIdBadge"))
         window.setProperty("calls", "")
-        QTest.mouseClick(window, Qt.LeftButton, pos=point)
-        QTest.qWait(60)
-        QTest.mouseClick(window, Qt.LeftButton, pos=point + QPoint(8,0))
-        QTest.qWait(450)
+        handler, doubled = pointer_handler(row)
+        fixture_action(backend, "actionObserved", ("TOGGLE", 12, "ASC2", False), lambda:
+            sequential_double_tap(window,row,handler,classifier(handler),doubled,
+                (QPointF(point),QPointF(point + QPoint(8,0))),
+                current=lambda: row if row.isVisible() and window.property("filterKey") == "ASC2" else None))
         assert window.property("calls") == "TOGGLE12ASC2", "Two taps on the row body must still toggle once"
 
         row = row_for("ASC2")
         point = scene_center(named(row,"accessoryIdBadge"))
         window.setProperty("calls", "")
-        QTest.touchEvent(window, device).press(0, point, window).commit()
-        QTest.touchEvent(window, device).move(0, point + QPoint(0,100), window).commit()
-        QTest.touchEvent(window, device).release(0, point + QPoint(0,100), window).commit()
-        QTest.qWait(650)
+        handler, _doubled = pointer_handler(row)
+        with observed_signal(handler.canceled) as canceled:
+            raw_pointer(window,"press",point,device=device)
+            raw_pointer(window,"move",point + QPoint(0,100),device=device)
+            raw_pointer(window,"release",point + QPoint(0,100),device=device)
+            assert canceled.events and not handler.property("pressed")
+            assert not classifier(handler).property("running")
+        event_fence()
         assert window.property("calls") == "", "A scroll must not start an ASC2 hold or toggle"
 
         row = row_for("TMCC")
@@ -686,9 +703,15 @@ def exercise():
     row_for("ASC2")
     catalog = named(window.contentItem(),"accessoryCatalogPanel")
     evaluate(catalog,'previewMomentary("ASC2", "old", true); previewMomentary("ASC2", "old", false)')
-    QTest.qWait(400)
+    preview_timer = next(child for child in catalog.children()
+        if child.property("interval") == 100 and child.property("repeat") is True
+        and child.metaObject().indexOfSignal("triggered()") >= 0)
+    assert preview_timer.property("running")
     evaluate(catalog,'previewMomentary("ASC2", "new", true)')
-    QTest.qWait(1250)
+    assert not preview_timer.property("running")
+    # The old timer callback scans the new active owner. Its real guarded handler
+    # must preserve that owner even if an already-retired callback is delivered.
+    assert QMetaObject.invokeMethod(preview_timer,"triggered",Qt.DirectConnection)
     assert_power_preview(row_for("ASC2"),True)
     evaluate(catalog,'previewMomentary("ASC2", "old", false)')
     assert_power_preview(row_for("ASC2"),True)
@@ -754,18 +777,11 @@ else:
 
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("profile", ["deck", "pi"])
-def test_compact_accessory_rows_preserve_touch_targets_gestures_colors_and_mac_layout(profile):
+def test_compact_accessory_rows_preserve_touch_targets_gestures_colors_and_mac_layout(
+    profile, source=DECK_ROSTER_CHILD
+):
     qml_directory = Path(__file__).resolve().parents[2] / "src" / "pytrain_ui" / "qt" / "qml"
-    environment = dict(os.environ)
-    environment.setdefault("QT_QPA_PLATFORM", "offscreen")
-    result = subprocess.run(
-        [sys.executable, "-c", DECK_ROSTER_CHILD, str(qml_directory), profile],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=40,
-        check=False,
-    )
+    result = run_native_program(source, arguments=(str(qml_directory), profile), timeout=40)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Error:" not in result.stderr, result.stderr
     assert "Binding loop" not in result.stderr, result.stderr
@@ -810,3 +826,13 @@ def test_accessory_roster_matching_backend_value_cannot_replace_current_response
     assert "ACCESSORY_FIXTURE_RETIRED_ON_GUI" in result.stdout
     assert "ACCESSORY_ROSTER_CHECKS_COMPLETED" not in result.stdout
     assert "retirement failed" not in result.stderr
+
+
+@pytest.mark.qt_gui
+@pytest.mark.qt_performance
+@pytest.mark.parametrize("profile", ["deck", "pi"])
+def test_accessory_roster_retains_real_time_hold_double_tap_and_preview_policy(profile):
+    record = json.loads(Path(__file__).with_name("accessory_roster_realtime_source.json").read_text())
+    source = record["source"]
+    assert hashlib.sha256(source.encode()).hexdigest() == record["source_sha256"]
+    test_compact_accessory_rows_preserve_touch_targets_gestures_colors_and_mac_layout(profile, source=source)

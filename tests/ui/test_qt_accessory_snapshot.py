@@ -1,24 +1,21 @@
 """Accessory operating feedback uses detached state without blocking Qt."""
 
-import os
 import subprocess
-import sys
-from typing import NoReturn
 from threading import Event, Thread, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
+from typing import NoReturn
 from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication
-
 from pytrain.comm.command_listener import CommandDispatcher
-from pytrain.db.component_state import ComponentStateDict
-from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.controls.lcs_device_registry import AMC2, ASC2
 from pytrain.controls.lcs_id_map import LcsOccupant
+from pytrain.db.component_state import ComponentStateDict
+from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.pdi.amc2_req import Amc2Req
 from pytrain.pdi.asc2_req import Asc2Req
 from pytrain.pdi.constants import Amc2Action, Asc2Action, PdiCommand
@@ -31,8 +28,8 @@ from pytrain_ui.qt import accessory_controller as module
 from pytrain_ui.qt import accessory_snapshot as reads_module
 from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
 from pytrain_ui.qt.state_snapshot import detached_state
-from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.native_deck_support import run_native_program
+from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD, SEQUENTIAL_DOUBLE_TAP
 from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
 
 
@@ -66,7 +63,11 @@ def operating(monkeypatch):
         "get_state",
         lambda scope, address, **_kwargs: states.get(address) if scope == CommandScope.ACC else None,
     )
-    monkeypatch.setattr(module.ConfiguredAccessorySet, "from_file", lambda: SimpleNamespace(configured_all=list))
+    monkeypatch.setattr(
+        module.ConfiguredAccessorySet,
+        "from_file",
+        lambda: SimpleNamespace(configured_all=list),
+    )
     monkeypatch.setitem(vars(module), "find_file", lambda _name: None)
     monkeypatch.setitem(vars(module), "occupants", lambda **_kwargs: list(devices))
     monkeypatch.setitem(vars(reads_module), "occupants", lambda **_kwargs: list(devices))
@@ -97,7 +98,7 @@ def test_motor_snapshot_owns_mutable_feedback(operating):
 @pytest.mark.parametrize("close_pending", [False, True])
 @pytest.mark.parametrize("close_phase", ["read", "delivery"])
 def test_operating_controls_and_close_use_cached_feedback_during_state_lock(
-    operating, monkeypatch, close_pending, close_phase
+    operating, monkeypatch, close_pending: bool, close_phase: str
 ):
     app, controller, states, sender = operating
     motor_key = next(row["key"] for row in controller.property("rows") if row["kind"] == "AMC2")
@@ -223,11 +224,12 @@ def test_motor_feedback_never_invalidates_the_roster(operating, monkeypatch):
 # noinspection SpellCheckingInspection
 OPERATING_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
+    + SEQUENTIAL_DOUBLE_TAP
     + r"""
 import faulthandler
 faulthandler.enable()
 faulthandler.dump_traceback_later(5, repeat=True)
-from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
 from threading import Event,Thread,get_ident
 from PySide6.QtCore import QCoreApplication,QEvent
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
@@ -266,7 +268,7 @@ def factory(argv):
             key=next(row["key"] for row in catalog.rows if row["kind"]=="AMC2")
             pane.evaluate('window.changeScope("ACCESSORY", false)')
             pane.evaluate('accessoryCatalog.accessoryRequested("'+key+'")')
-            on=visual_named(pane.workspace,"amc2On1")
+            on,_=wait_for_native_target(window,lambda: visual_named(pane.workspace,"amc2On1"))
             assert on.isVisible()
             operating_loader=catalog._operating_loader
             relevant_loaders=(catalog._loader,operating_loader)
@@ -306,9 +308,11 @@ def factory(argv):
                 view=catalog.operatingView(key)
                 assert len(view["motors"])==2
                 point=on.mapToScene(on.boundingRect().center()).toPoint()
-                QTest.mouseClick(window,Qt.LeftButton,pos=point)
-                sleep(.03)
-                QTest.mouseClick(window,Qt.LeftButton,pos=point)
+                timer=next(child for child in on.children()
+                           if child.metaObject().indexOfProperty("firstTapTime")>=0)
+                sequential_double_tap(window,on,on,timer,on.doubleClicked,
+                                      (QPointF(point),QPointF(point)),
+                                      current=lambda: visual_named(pane.workspace,"amc2On1"))
                 wait_until(lambda: catalog.operatingView(key)["motors"][0]["level"]==100)
                 sync=visual_named(pane.workspace,"amc2SynchronizeMotors")
                 QTest.mouseClick(window,Qt.LeftButton,pos=sync.mapToScene(sync.boundingRect().center()).toPoint())
@@ -324,7 +328,7 @@ def factory(argv):
                 closed_before_release=operating_loader._closed.is_set()
                 print("ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED", flush=True)
                 release.set()
-                wait_until(lambda: receipts.worker_complete(selected))
+                wait_until(lambda: receipts.worker_returned(selected))
                 # The selected worker returned after posting any completion;
                 # drain only this loader's already-queued calls before checking
                 # publication versus its legitimate closed-owner discard path.
@@ -367,14 +371,7 @@ def factory(argv):
 @pytest.mark.qt_gui
 def test_native_deck_operating_snapshot_does_not_block_both_panes():
     try:
-        result = subprocess.run(
-            [sys.executable, "-c", OPERATING_CHILD],
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
+        result = run_native_program(OPERATING_CHILD, timeout=20)
     except subprocess.TimeoutExpired as error:
         _fail_child_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr

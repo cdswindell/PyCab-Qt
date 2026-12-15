@@ -4,10 +4,14 @@ import pytest
 
 from tests.ui.native_deck_support import run_native_program
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Framework identifiers and production QML names retain their existing spelling.
 # noinspection SpellCheckingInspection
-POINTER_SELECTION_CHILD = r"""
+POINTER_SELECTION_CHILD = (
+    VIEW_SETUP
+    + r"""
 import sys
 import traceback
 from tempfile import TemporaryDirectory
@@ -77,7 +81,7 @@ def factory(argv):
             def click(item, point=None):
                 QTest.mouseClick(window, Qt.LeftButton,
                                  pos=item.mapToScene(point or item.boundingRect().center()).toPoint())
-                QTest.qWait(40)
+                observe_scene(window)
 
             seen = []
             unsubscribe = cab_selection.subscribe(seen.append)
@@ -179,6 +183,7 @@ with patch("PySide6.QtGui.QGuiApplication", side_effect=factory), \
 assert result == 0 and not failures
 print("ROSTER_POINTER_SELECTION_OK", flush=True)
 """
+)
 
 
 @pytest.mark.qt_gui

@@ -39,7 +39,9 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.components import ConsistComponent
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import QtCabGui
-from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_layout
+from tests.ui.native_cab_readiness import current_cab_frame
+from tests.ui.native_deck_support import wait_until
 from tests.ui.native_liveness_support import guard_selected_mainloop
 
 phase("qt-imports-complete")
@@ -108,10 +110,25 @@ def check_all_stop(button):
     assert text_bottom <= surface.y() + surface.height() + 1, "Both lines must stay on the main button face"
 
 
-def check_cab_keys(workspace):
+def admit_scene(workspace, cab=None):
+    # Observe current scene layout independently of every bounds/font assertion.
+    window = workspace.window()
+    if cab is not None:
+        pane = SimpleNamespace(workspace=workspace, cab=cab)
+        wait_until(lambda: current_cab_frame(pane, workspace, "ENGINE", 37) is not None,
+                   "The selected startup engine must reach its current QML owner")
+    def items():
+        return [workspace, *(item for item in descendants(workspace)
+                             if item.isVisible() and item.width() > 0 and item.height() > 0)]
+    wait_for_native_layout(window, items)
+    if cab is not None:
+        assert current_cab_frame(pane, workspace, "ENGINE", 37) is not None
+
+
+def check_cab_keys(workspace, cab):
     phase("cab-keys-enter")
     workspace.setProperty("engineCatalogVisible", False)
-    QTest.qWait(80)
+    admit_scene(workspace, cab)
     view = named("operatingCabView", workspace)
     assert view.isVisible()
     assert not view.property("compact")
@@ -176,7 +193,7 @@ def check_cab_keys(workspace):
     assert named("functionButtonLabel", reset).property("perspectiveTilt") == 0
     check_all_stop(named("allStopButton", view))
     view.setProperty("effectsVisible", True)
-    QTest.qWait(80)
+    admit_scene(workspace)
     master = named("actionControl_master_volume_up", view)
     assert master.isVisible()
     assert abs(master.property("lowerBevelHeight") - band_heights[0]) <= 1
@@ -187,7 +204,7 @@ def check_cab_keys(workspace):
     address_key = named("actionControl_set_address", view)
     assert named("functionButtonLabel", address_key).property("perspectiveTilt") == 0
     view.setProperty("effectsVisible", False)
-    QTest.qWait(30)
+    admit_scene(workspace)
 
 
 def factory(argv):
@@ -231,14 +248,14 @@ def factory(argv):
                 workspace.setProperty("activeScope", "ENGINE")
                 app.processEvents()
                 assert (gui.scope, gui.tmcc_id) == (CommandScope.ENGINE, 37), gui.selection
-                check_cab_keys(workspace)
+                check_cab_keys(workspace, cab)
                 window.setHeight(800)
-                QTest.qWait(80)
+                admit_scene(workspace)
                 retained_view = named("operatingCabView", workspace)
                 retained_stop = named("allStopButton", retained_view)
                 check_all_stop(retained_stop)
                 window.setHeight(1280)
-                QTest.qWait(80)
+                admit_scene(workspace)
                 switches = context.contextProperty("switchOpsController")
                 switches.select(4)
                 workspace.setProperty("activeScope", "SWITCH")
@@ -252,7 +269,7 @@ def factory(argv):
                     workspace.setProperty("activeScope", scope_name)
                     for height, expected_font in ((800, 18), (1280, 22)):
                         window.setHeight(height)
-                        QTest.qWait(80)
+                        admit_scene(workspace)
                         header_buttons = [
                             item
                             for item in descendants(workspace)
@@ -276,7 +293,7 @@ def factory(argv):
                     workspace.setProperty("activeScope", "ENGINE")
                     workspace.setProperty("engineCatalogVisible", False)
                     window.resize(width, height)
-                    QTest.qWait(80)
+                    admit_scene(workspace)
                     operating_view = named("operatingCabView", workspace)
                     operating_stop = named("allStopButton", operating_view)
                     expected_position = operating_stop.mapToScene(QPointF(0, 0))
@@ -288,7 +305,7 @@ def factory(argv):
                     for scope_name in ("SWITCH", "ROUTE", "ACCESSORY", "ENGINE", "TRAIN"):
                         workspace.setProperty("activeScope", scope_name)
                         workspace.setProperty("engineCatalogVisible", scope_name in ("ENGINE", "TRAIN"))
-                        QTest.qWait(60)
+                        admit_scene(workspace)
                         stops = [
                             item
                             for item in workspace.findChildren(QQuickItem, "allStopButton")
@@ -336,7 +353,7 @@ def factory(argv):
                         previous_profile = workspace.property("previewProfile")
                         workspace.setProperty("activeScope", scope_name)
                         workspace.setProperty("engineCatalogVisible", scope_name in ("ENGINE", "TRAIN"))
-                        QTest.qWait(60)
+                        admit_scene(workspace)
                         assert preview_bar.isVisible() and preview_bar.isEnabled()
                         assert workspace.property("previewProfile") == previous_profile
                         assert (window.width(), window.height()) == previous_size
@@ -344,7 +361,7 @@ def factory(argv):
                             button = named("previewProfile-" + key, preview_bar)
                             point = button.mapToScene(button.boundingRect().center()).toPoint()
                             QTest.mouseClick(window, Qt.LeftButton, pos=point)
-                            QTest.qWait(80)
+                            admit_scene(workspace)
                             assert workspace.property("previewProfile") == key
                             assert button.property("checked")
                             assert workspace.property("devicePreviewActive")
@@ -365,17 +382,17 @@ def factory(argv):
                                 key,
                             )
                     workspace.setProperty("manageVisible", True)
-                    QTest.qWait(60)
+                    admit_scene(workspace)
                     button = named("previewProfile-pi", preview_bar)
                     QTest.mouseClick(
                         window, Qt.LeftButton, pos=button.mapToScene(button.boundingRect().center()).toPoint()
                     )
-                    QTest.qWait(80)
+                    admit_scene(workspace)
                     assert preview_bar.isVisible() and workspace.property("previewProfile") == "pi"
                     assert (viewport.width(), viewport.height()) == (720, 1280)
                     workspace.setProperty("manageVisible", False)
                     workspace.setProperty("activeScope", "SWITCH")
-                    QTest.qWait(60)
+                    admit_scene(workspace)
                     options = next(
                         item
                         for item in descendants(workspace)
@@ -384,13 +401,13 @@ def factory(argv):
                     QTest.mouseClick(
                         window, Qt.LeftButton, pos=options.mapToScene(options.boundingRect().center()).toPoint()
                     )
-                    QTest.qWait(60)
+                    admit_scene(workspace)
                     assert options.property("optionsOpen")
                     button = named("previewProfile-pycab", preview_bar)
                     QTest.mouseClick(
                         window, Qt.LeftButton, pos=button.mapToScene(button.boundingRect().center()).toPoint()
                     )
-                    QTest.qWait(80)
+                    admit_scene(workspace)
                     assert preview_bar.isVisible() and workspace.property("previewProfile") == "pycab", (
                         "Preview controls must remain usable while a modal panel is open"
                     )

@@ -8,10 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
-SEARCH_CHILD = r"""
+SEARCH_CHILD = (
+    VIEW_SETUP
+    + r"""
 import json
 import sys
 from pathlib import Path
@@ -64,7 +68,7 @@ ApplicationWindow {
 assert component.status() == QQmlComponent.Ready, [error.toString() for error in component.errors()]
 created = component.create()
 assert isinstance(created, QQuickWindow)
-QTest.qWait(80)
+observe_scene(created)
 
 
 def window():
@@ -106,8 +110,9 @@ assert window().property("edits") == 2
 assert not value("backspace.enabled")
 value("field.text='Pennsylvania';field.cursorPosition=12")
 position = point("backspace")
-QTest.mousePress(window(), Qt.LeftButton, pos=position)
-QTest.qWait(1000)
+with observed_signal(value("backspace").pressAndHold) as held:
+    QTest.mousePress(window(), Qt.LeftButton, pos=position)
+    held.wait()
 assert value("field.text") == ""
 QTest.mouseRelease(window(), Qt.LeftButton, pos=position)
 assert window().property("edits") == 3
@@ -129,6 +134,7 @@ assert window().property("selections") == 2
 window().close()
 print("ROSTER_SEARCH_OK")
 """
+)
 
 
 @pytest.mark.skipif(

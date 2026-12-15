@@ -20,7 +20,7 @@ from PySide6.QtGui import QFontMetricsF, QGuiApplication, QTextLayout, QTextOpti
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
-from PySide6.QtTest import QTest
+from tests.ui.native_deck_support import wait_for_native_layout
 
 QQuickStyle.setStyle("Basic")
 app = QGuiApplication([])
@@ -46,7 +46,7 @@ assert isinstance(window, QQuickWindow)
 title = window.findChild(QQuickItem, "title")
 title.setProperty("compact", sys.argv[2] == "compact")
 label = title.findChild(QQuickItem, "cabMenuTitleLabel")
-QTest.qWait(30)
+wait_for_native_layout(window, lambda: [title, label])
 metrics = QFontMetricsF(label.property("font"))
 
 
@@ -73,21 +73,21 @@ def wrapped_lines():
 for menu_enabled in (True, False):
     title.setProperty("menuEnabled", menu_enabled)
     window.setWidth(math.ceil(metrics.horizontalAdvance("Middle Fork Railroad")) + 2)
-    QTest.qWait(30)
+    wait_for_native_layout(window, lambda: [title, label])
     assert wrapped_lines() == ["Middle Fork Railroad", "Heisler #7" + ("  ▾" if menu_enabled else "")]
     assert title.property("title") == "Middle Fork Railroad Heisler  #7"
     window.setWidth(math.ceil(metrics.horizontalAdvance("Middle Fork Railroad Heisler  #7  ▾")) + 4)
-    QTest.qWait(30)
+    wait_for_native_layout(window, lambda: [title, label])
     assert len(wrapped_lines()) == 1
 
 title.setProperty("menuEnabled", True)
 title.setProperty("title", "Heisler #7603")
 window.setWidth(math.ceil(max(metrics.horizontalAdvance("Heisler"), metrics.horizontalAdvance("#7603  ▾"))) + 2)
-QTest.qWait(30)
+wait_for_native_layout(window, lambda: [title, label])
 assert wrapped_lines() == ["Heisler", "#7603  ▾"], "Separate the number only when the pair cannot fit"
 
 title.setProperty("title", "Middle Fork Railroad")
-QTest.qWait(30)
+wait_for_native_layout(window, lambda: [title, label])
 assert label.property("text") == "Middle Fork Railroad  ▾", "Titles without road numbers must stay unchanged"
 window.close()
 print("CAB_TITLE_OK")

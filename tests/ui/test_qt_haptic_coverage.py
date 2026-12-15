@@ -4,10 +4,14 @@ import pytest
 
 from tests.ui.native_deck_support import run_native_program
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # The native scenario retains exact public Qt and QML identifiers.
 # noinspection SpellCheckingInspection
-WIDGET_COVERAGE = r'''
+WIDGET_COVERAGE = (
+    VIEW_SETUP
+    + r'''
 import json
 import os
 from pathlib import Path
@@ -255,16 +259,20 @@ for name in ("combo", "coverageRowHeightPicker"):
 tab = named("tab")
 position = point(tab)
 before, actions = feedback.calls, window.property("actions")
+haptics = [child for child in tab.children() if child.metaObject().className().startswith("ButtonHaptics")]
+assert len(haptics) == 1 and haptics[0].property("holdEnabled") is False
+assert value("heldAction.target === null", haptics[0]) is True
 event("press", position, False)
-QTest.qWait(160)
+event_fence()
 assert feedback.calls == before
 event("release", position, False)
 assert feedback.calls == before + 1 and window.property("actions") == actions + 1
 
 position = point(named("backspace"))
 before = feedback.calls
-event("press", position, True)
-QTest.qWait(160)
+with observed_signal(named("backspace").pressAndHold) as held:
+    event("press", position, True)
+    held.wait()
 assert value("nativeEntry.text") == ""
 assert feedback.calls == before + 1
 event("release", position, True)
@@ -305,6 +313,7 @@ assert feedback.calls == before, "Keyboard and programmatic actions must remain 
 window.close()
 print("HAPTIC_COVERAGE_OK", profile)
 '''
+)
 
 
 # This real application scenario uses public controls and an output-only fake.

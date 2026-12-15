@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from textwrap import indent
 from unittest.mock import patch
 
 import pytest
@@ -26,6 +27,81 @@ def test_deck_rejects_invalid_window_dimensions(width: int, height: int) -> None
         run_deck(CommandScope.ENGINE, 1, width=width, height=height)
 
 
+# This source is shared by the actual full-app mouse and touch scenarios.
+# noinspection SpellCheckingInspection
+SEQUENTIAL_DOUBLE_TAP = r"""
+def sequential_double_tap(window, item, pointer, timer, signal, points, *, current, device=None, before_press=None):
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtQml import QQmlEngine, QQmlExpression
+    import sys
+    assert current() is item, 'The gesture must start on the current target'
+    assert timer.property('interval') == 400
+    assert not timer.property('running'), 'A previous tap must not contribute to this gesture'
+    original_clock = timer.property('timeSource')
+    receipts, queued_work = [], []
+    def received():
+        receipts.append(current() is item)
+    signal.connect(received)
+    try:
+        QTimer.singleShot(0, lambda: queued_work.append(True))
+        for logical_time, point in zip((10000, 10100), points, strict=True):
+            assert current() is item, 'The gesture target was replaced'
+            expression = QQmlExpression(QQmlEngine.contextForObject(timer), timer,
+                                       'timeSource = () => ' + str(logical_time))
+            expression.evaluate()
+            assert not expression.hasError(), expression.error().toString()
+            if before_press is not None:
+                before_press()
+            for pressed in (True, False):
+                if device is None:
+                    event_type = QEvent.Type.MouseButtonPress if pressed else QEvent.Type.MouseButtonRelease
+                    buttons = Qt.MouseButton.LeftButton if pressed else Qt.MouseButton.NoButton
+                    event = QMouseEvent(event_type, QPointF(point), QPointF(window.mapToGlobal(point.toPoint())),
+                                        Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier)
+                    QCoreApplication.sendEvent(window, event)
+                else:
+                    sequence = QTest.touchEvent(window, device, False)
+                    if pressed:
+                        sequence.press(0, point.toPoint(), window)
+                    else:
+                        sequence.release(0, point.toPoint(), window)
+                    sequence.commit(False)
+                assert pointer.property('pressed') is pressed, 'Actual pointer state must follow each event'
+                assert queued_work == [], 'No event pump may consume the inter-tap interval'
+        assert current() is item, 'The completed gesture must retain its current target'
+        assert receipts == [True], 'Exactly one double gesture must originate on the current control'
+    finally:
+        primary = sys.exception()
+        errors = []
+        for cleanup in (lambda: signal.disconnect(received), lambda: timer.setProperty('timeSource', original_clock)):
+            try:
+                if cleanup() is False:
+                    raise AssertionError('Gesture observer cleanup was not acknowledged')
+            except BaseException as error:
+                errors.append(error)
+        if errors:
+            if primary is None:
+                primary = next((error for error in errors if not isinstance(error, Exception)), errors[0])
+                raise primary
+            cleanup_cancel = next((error for error in errors if not isinstance(error, Exception)), None)
+            if isinstance(primary, Exception) and cleanup_cancel is not None:
+                try:
+                    cleanup_cancel.add_note('Original gesture failure: ' + repr(primary))
+                except BaseException:
+                    # Secondary reporting must not replace the selected cancellation.
+                    pass
+                raise cleanup_cancel
+            for error in errors:
+                try:
+                    primary.add_note('Secondary gesture cleanup error: ' + repr(error))
+                except BaseException:
+                    # Secondary reporting must preserve the active primary exception.
+                    pass
+"""
+
+
 # Exercise real Qt component contexts and native input routing in a separate process:
 # Qt owns a process-wide application and must not share it with unrelated UI tests.
 # noinspection SpellCheckingInspection
@@ -34,6 +110,11 @@ DECK_CHILD = (
     + r"""
 from tests.ui.native_deck_support import wait_for_native_target as ready_sort_target
 from tests.ui.native_sort_activation import click_native_sort_and_wait
+from tests.ui.native_accessory_timing import observe_scene, observed_signal, classifier, timer_at
+from tests.ui.native_pointer_timing import pointer_event
+from tests.ui.native_deck_timing import fire_single_shot, fire_scope_hold
+from tests.ui.native_cab_readiness import observe_selected_cab
+from PySide6.QtCore import QMetaObject
 
 
 def factory(argv):
@@ -53,7 +134,7 @@ def factory(argv):
             assert left.width() < 640
             assert left.property("compactRosterTabs") and right.property("compactRosterTabs")
             # The controller is held by QML's host context, not by a cab.
-            from PySide6.QtQml import QQmlEngine
+            from PySide6.QtQml import QQmlEngine, QQmlExpression
             deck = QQmlEngine.contextForObject(window).contextProperty("deckController")
             assert deck.focusedPane == "right"
             # The Deck keeps search and sorting in a pane-sized popup and remembers edits on close.
@@ -78,9 +159,63 @@ def factory(argv):
                     raise
 
             def click_control(control):
-                point = control.mapToScene(control.boundingRect().center()).toPoint()
-                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
-                QTest.qWait(50)
+                point = control.mapToScene(control.boundingRect().center())
+                def input_pair():
+                    pointer_event(window, point, "press")
+                    pointer_event(window, point, "release")
+                name = control.objectName()
+                if name.endswith(("SearchSortKey", "SearchFilter", "SearchSortDone")):
+                    signal = tools.closed if name.endswith("SearchSortDone") else tools.opened
+                    with observed_signal(signal) as phase:
+                        input_pair()
+                        phase.wait()
+                elif (control.metaObject().indexOfSignal("keyboardOpenChanged()") >= 0
+                        and control.property("touchKeyboardEnabled") and not control.property("keyboardOpen")):
+                    with observed_signal(control.keyboardOpenChanged) as keyboard:
+                        input_pair()
+                        keyboard.wait()
+                else:
+                    input_pair()
+                observe_scene(window)
+
+            def observe_current_roster(pane):
+                workspace = pane.workspace
+                def queried(item, expression):
+                    query = QQmlExpression(QQmlEngine.contextForObject(item),item,expression)
+                    result = query.evaluate()
+                    assert not query.hasError(), query.error().toString()
+                    result = result[0] if isinstance(result,tuple) else result
+                    return json.loads(result)
+                def current():
+                    if pane.workspace is not workspace:
+                        return None
+                    scope = workspace.property("activeScope")
+                    owner = pane.evaluate("window.controllerRoster")
+                    if owner is None or not owner.isVisible():
+                        return None
+                    if scope in ("ENGINE","TRAIN"):
+                        controller = pane.controllers["engineCatalogController"]
+                        if owner.property("catalog") is not controller or owner.property("scope") != scope:
+                            return None
+                        records = controller.engines if scope == "ENGINE" else controller.trains
+                    else:
+                        controller = pane.controllers[{"SWITCH":"switchOpsController", "ROUTE":"routeOpsController",
+                                                       "ACCESSORY":"accessoryCatalogController"}[scope]]
+                        if owner.property("controller") is not controller:
+                            return None
+                        records = controller.rows
+                    view = owner.property("inputRoster")
+                    rows = queried(owner,"JSON.stringify(rosterRows)")
+                    model = queried(view,"JSON.stringify(typeof model.get === 'function' ? "
+                                         "Array.from({length:model.count},(_,i)=>model.get(i).rowData) : model)")
+                    if rows != model or any(row not in records for row in rows):
+                        return None
+                    item = view.property("currentItem")
+                    if rows and item is None:
+                        return None
+                    return [workspace,owner,view,*([item] if item is not None else [])]
+                observe_roster_layout(window,current)
+                assert current() is not None, "The current roster must retain its owning controller/model"
 
             def check_roster_gaps(workspace, roster, tabs):
                 viewport = workspace.findChild(QObject, "cabPreviewViewport")
@@ -151,7 +286,7 @@ def factory(argv):
                 deck._router.handle(DeckAction("throttle", target, -1.0, "changed"))
                 deck._router.tick(100.0)
                 deck._router.tick(100.25)
-                QTest.qWait(20)
+                observe_current_roster(pane)
                 assert pane.evaluate('window.controllerRoster.inputRoster.currentIndex') == 1
                 assert other.evaluate('window.controllerRoster.inputRoster.currentIndex') == other_index
                 assert pane.evaluate('window.controllerRoster.inputRoster.currentItem.controllerHighlighted')
@@ -162,7 +297,7 @@ def factory(argv):
                 deck._router.clear()
                 deck._router.handle(DeckAction("dpad_up", target, 1.0, "pressed"))
                 deck._router.handle(DeckAction("dpad_up", target, 0.0, "released"))
-                QTest.qWait(20)
+                observe_current_roster(pane)
                 assert pane.evaluate('window.controllerRoster.inputRoster.currentIndex') == 0
                 assert pane.evaluate('window.controllerRoster.inputRoster.currentItem.controllerHighlighted')
                 deck._timer.start()
@@ -201,8 +336,11 @@ def factory(argv):
                 assert not search_field.property("keyboardOpen")
                 search_field.setProperty("touchKeyboardEnabled", False)
                 click_control(filter_key)
-                pane.evaluate('engineCatalog.openTmccKeypad()')
-                QTest.qWait(30)
+                keypad = workspace.findChild(QObject,"engineTmccKeypad")
+                with observed_signal(keypad.opened) as opened:
+                    pane.evaluate('engineCatalog.openTmccKeypad()')
+                    opened.wait()
+                observe_scene(window)
                 assert tools.property("visible"), "The address keypad must not dismiss Search/Sort"
                 pane.evaluate('engineCatalog.cancelTransientPanels()')
                 assert not tools.property("visible")
@@ -211,13 +349,18 @@ def factory(argv):
                 assert not pane.evaluate('cabMenu.visible'), "The clear key must not activate the title menu"
                 assert pane.evaluate('engineCatalog.sortMode') == "name", "Clearing search must retain sorting"
                 click_control(tools_key)
-                QTest.keyClick(window, Qt.Key_Escape)
-                QTest.qWait(30)
+                with observed_signal(tools.closed) as closed:
+                    QTest.keyClick(window, Qt.Key_Escape)
+                    closed.wait()
+                observe_scene(window)
                 assert not tools.property("visible")
                 click_control(tools_key)
                 outside = roster.mapToScene(QPointF(roster.width() / 2, roster.height() - 10)).toPoint()
-                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, outside)
-                QTest.qWait(30)
+                with observed_signal(tools.closed) as closed:
+                    pointer_event(window,QPointF(outside),"press")
+                    pointer_event(window,QPointF(outside),"release")
+                    closed.wait()
+                observe_scene(window)
                 assert not tools.property("visible") and workspace.property("engineCatalogVisible")
                 pane.evaluate('engineCatalog.sortMode = "tmcc"')
                 for info_scope, address in (("ENGINE", 1), ("TRAIN", 41)):
@@ -231,7 +374,7 @@ def factory(argv):
                         + str(address)
                         + ', false, "", true)'
                     )
-                    QTest.qWait(50)
+                    ready_sort_target(window,lambda: visual_named(workspace,"closeStateInfoButton"))
                     info_view = workspace.findChild(QObject, "operatingCabView")
                     close_info = info_view.findChild(QObject, "closeStateInfoButton")
                     assert close_info.isVisible() and close_info.property("text") == "Close"
@@ -240,7 +383,7 @@ def factory(argv):
                     assert not workspace.property("engineCatalogVisible")
                     assert info_view.property("currentPageIndex") == 0, "Close must return to Controls on Deck"
                 pane.evaluate('window.changeScope("TRAIN", false); window.engineCatalogVisible = true')
-                QTest.qWait(40)
+                observe_current_roster(pane)
                 click_control(tools_key)
                 assert tools.property("visible") and pane.evaluate('engineCatalog.scope') == "TRAIN"
                 pane.evaluate('window.changeScope("ENGINE", false)')
@@ -288,7 +431,7 @@ def factory(argv):
                     assert tools_key.isVisible() and not search_controls.isVisible() and not sort_controls.isVisible()
                     roster = roster_root.property("inputRoster")
                     pane.evaluate('window.controllerNavigate(0, -1)')
-                    QTest.qWait(20)
+                    observe_current_roster(pane)
                     assert pane.list_scroll_panel is pane
                     assert pane.evaluate('window.controllerRoster.inputRoster.currentItem.controllerHighlighted'), scope
                     assert pane.evaluate('window.controllerRoster.inputRoster.currentItem.border.width') == 3, scope
@@ -320,15 +463,25 @@ def factory(argv):
                     filter_key = workspace.findChild(QObject, prefix + "SearchFilter")
                     assert filter_key.isVisible() and filter_key.property("text") == "12"
                     click_control(filter_key)
-                    pane.evaluate(view_name + '.openTmccKeypad()')
-                    QTest.qWait(30)
+                    query = QQmlExpression(QQmlEngine.contextForObject(roster),roster,"tmccKeypad")
+                    keypad = query.evaluate()
+                    assert not query.hasError(), query.error().toString()
+                    keypad = keypad[0] if isinstance(keypad,tuple) else keypad
+                    assert isinstance(keypad,QObject) and keypad.property("popupOwner") is roster_root, (
+                        "The lexical address keypad must belong to the current roster")
+                    with observed_signal(keypad.opened) as opened:
+                        pane.evaluate(view_name + '.openTmccKeypad()')
+                        opened.wait()
+                    observe_scene(window)
                     assert tools.property("visible"), scope + " keypad must retain Search/Sort"
                     pane.evaluate(view_name + '.cancelTransientPanels()')
                     click_control(workspace.findChild(QObject, prefix + "ClearSearch"))
                     assert not filter_key.isVisible()
                     click_control(tools_key)
-                    QTest.keyClick(window, Qt.Key_Escape)
-                    QTest.qWait(30)
+                    with observed_signal(tools.closed) as closed:
+                        QTest.keyClick(window, Qt.Key_Escape)
+                        closed.wait()
+                    observe_scene(window)
                     assert not tools.property("visible")
                 pane.evaluate('window.changeScope("ENGINE", false)')
             deck.focusPane("right")
@@ -467,7 +620,7 @@ def factory(argv):
                 center = throttle.mapToScene(QPointF(throttle.width() / 2, throttle.height() / 2)).toPoint()
                 end = throttle.mapToScene(QPointF(throttle.width() / 2, 10)).toPoint()
                 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, center)
-                QTest.mouseMove(window, end, 30)
+                QTest.mouseMove(window, end, 0)
                 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
                 assert committed and committed[-1] > 0
                 throttle.valueCommitted.disconnect(committed.append)
@@ -625,21 +778,21 @@ def factory(argv):
                 assert 0 <= gap <= 3, gap_diagnostic
             target_list.setProperty("contentY", original_content_y)
             window.requestUpdate()
-            QTest.qWait(20)
+            observe_scene(window)
             assert target_list.height() >= 4 * 106, "At least four complete target tiles should fit"
             target_list.setProperty("contentY", max(0, target_list.property("contentHeight") - target_list.height()))
             assert target_list.property("contentY") > 0
             target_list.setProperty("contentY", 0)
-            QTest.qWait(20)
+            observe_scene(window)
             dismiss = visual_named(left, "deckDismiss-ENGINE-7")
             assert dismiss is not None, "The first active target must be available to dismiss"
             point = dismiss.mapToScene(dismiss.boundingRect().center()).toPoint()
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
-            QTest.qWait(30)
+            observe_scene(window)
             assert deck.left.cab.tmccId == 8, "Dismissing a target must not select its row"
             assert not any(row["tmccId"] == 7 for row in selection.selectedEngines)
             deck.left.evaluate('operatingCabView.sidebarTrainRequested(41)')
-            QTest.qWait(30)
+            observe_selected_cab(window,deck.left,"TRAIN",41,lambda:[left])
             assert left.property("activeScope") == "TRAIN" and deck.left.cab.tmccId == 41
             check_state_tiles(left, expected_scope="TRAIN")
             assert left.findChild(QObject, "deckTargetSidebar").isVisible()
@@ -651,12 +804,12 @@ def factory(argv):
                 "The selected train's cars must precede only other active trains")
             assert selection.count >= 2, "Unrelated engines remain active outside the train's car list"
             target_list.setProperty("contentY", max(0, target_list.property("contentHeight") - target_list.height()))
-            QTest.qWait(20)
+            observe_scene(window)
             car = visual_named(left, "deckTarget-CAR-8")
             assert car is not None, "The linked-car tile must appear in the target column"
             point = car.mapToScene(car.boundingRect().center()).toPoint()
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
-            QTest.qWait(30)
+            observe_scene(window)
             assert links.selectedId == 8, "Train-linked cars must remain selectable from the Deck column"
             deck.left.evaluate('operatingCabView.sidebarEngineRequested(1)')
             assert left.property("activeScope") == "ENGINE" and deck.left.cab.tmccId == 1
@@ -665,9 +818,12 @@ def factory(argv):
             scope_bar.scopePressed.connect(lambda scope, keypad: scope_events.append((scope, keypad)))
             switch_key = visual_named(left, "scopeButton-SWITCH")
             point = switch_key.mapToScene(switch_key.boundingRect().center()).toPoint()
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            scope_timer = classifier(switch_key)
+            assert not scope_timer.property("running")
+            pointer_event(window,QPointF(point),"press")
+            pointer_event(window,QPointF(point),"release")
             assert scope_events[-1] == ("SWITCH", False), "Deck scope switches on release without a tap-window delay"
-            QTest.qWait(430)
+            fire_single_shot(scope_timer)
             assert len(scope_events) == 1, "The tap timer must not repeat navigation"
             # Establish the roster before the timed gesture. First-navigation latency
             # has its own unchanged benchmark; it must not consume the double-tap window.
@@ -676,15 +832,22 @@ def factory(argv):
             engine_key, _ = wait_for_native_target(window, lambda: visual_named(left, "scopeButton-ENGINE"))
             first = engine_key.mapToScene(QPointF(10, engine_key.height() / 2)).toPoint()
             second = engine_key.mapToScene(QPointF(engine_key.width() - 10, engine_key.height() / 2)).toPoint()
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, first, delay=0)
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, second, delay=0)
+"""
+    + indent(SEQUENTIAL_DOUBLE_TAP, "            ")
+    + r"""
+            timer = next(child for child in engine_key.children()
+                         if child.metaObject().indexOfProperty("firstTapTime") >= 0)
+            sequential_double_tap(window, engine_key, engine_key, timer, engine_key.doubleClicked,
+                                  (QPointF(first), QPointF(second)),
+                                  current=lambda: visual_named(left, "scopeButton-ENGINE"))
             assert scope_events[-2:] == [("ENGINE", False), ("ENGINE", True)]
             wait_until(lambda: left.findChild(QObject, "engineTmccKeypad").property("visible"),
                        "A physical double tap must open the Engine keypad in the full Deck")
             deck.left.evaluate('engineCatalog.cancelTransientPanels()')
-            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, first)
-            QTest.qWait(650)
-            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, first)
+            pointer_event(window,QPointF(first),"press")
+            fire_scope_hold(engine_key)
+            pointer_event(window,QPointF(first),"release")
+            assert not timer.property("running")
             assert scope_events[-1] == ("ENGINE", True)
             assert len(scope_events) == 4, "Immediate singles must retain double-tap and hold keypad gestures"
             deck.left.evaluate('engineCatalog.cancelTransientPanels()')
@@ -725,7 +888,7 @@ def factory(argv):
                 assert right_command.call_count <= 1
             # Both panes have the same current widgets, while help blocks train commands.
             deck.showControls()
-            QTest.qWait(30)
+            observe_scene(window)
             assert deck.controlsVisible and deck.left.controls_visible
             with patch.object(deck.left, "on_engine_command") as command:
                 deck._router.handle(DeckAction("bell", "focused", 1.0, "pressed"))
@@ -735,23 +898,29 @@ def factory(argv):
             # Admin chords use the existing on-screen hold guard, including cancellation.
             deck.focusPane("right")
             deck.right.evaluate('window.manageVisible = true')
-            QTest.qWait(50)
+            observe_scene(window)
             admin = deck.right.controllers["managePyTrainController"]
             with patch.object(admin, "canRun", return_value=True), patch.object(admin, "run") as run:
                 admin.changed.emit()
-                QTest.qWait(30)
+                observe_scene(window)
+                key = right.findChild(QObject,"adminCommand-QUIT")
+                guard = timer_at(key,3000)
                 deck.right.on_admin_command("QUIT", True)
-                QTest.qWait(100)
+                assert key.property("pressed") and guard.property("running")
                 deck.right.on_admin_command("QUIT", False)
+                assert not key.property("pressed") and not guard.property("running")
+                assert QMetaObject.invokeMethod(guard,"triggered",Qt.DirectConnection)
                 run.assert_not_called()
                 deck.right.on_admin_command("QUIT", True)
                 disconnect = DeckAction("disconnect", "global", 0.0, "disconnected")
                 with patch.object(deck._provider, "poll", return_value=[disconnect]):
                     deck.poll()
-                QTest.qWait(100)
+                assert not guard.property("running") and not key.property("pressed")
+                assert QMetaObject.invokeMethod(guard,"triggered",Qt.DirectConnection)
                 run.assert_not_called()
                 deck.right.on_admin_command("QUIT", True)
-                QTest.qWait(3150)
+                assert key.property("pressed")
+                fire_single_shot(guard)
                 run.assert_called_once_with("QUIT", False)
                 deck.right.on_admin_command("QUIT", False)
             deck.right.evaluate('window.manageVisible = false')
@@ -779,6 +948,8 @@ def factory(argv):
 BUTTON_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_accessory_timing import observe_scene
+from tests.ui.native_input_timing import deck_clock
 from pytrain.pdi.pdi_state_store import PdiStateStore
 from pytrain.pdi.pdi_req import PdiReq
 pdi_store = PdiStateStore()
@@ -832,9 +1003,9 @@ def factory(argv):
                         + scope
                         + '", false); window.engineCatalogVisible = true; window.controllerNavigate(0, -1)'
                     )
-                    QTest.qWait(30)
+                    observe_scene(window)
                     pane.evaluate(view + '.openSearchSort()')
-                    QTest.qWait(30)
+                    observe_scene(window)
                     assert pane.popup_visible and not pane.catalog_visible, scope
                     before = pane.evaluate('window.controllerRoster.inputRoster.currentIndex')
                     with ExitStack() as mocks:
@@ -863,12 +1034,12 @@ def factory(argv):
                             operation.assert_not_called()
                     # X dismisses the nested address keypad, then its Search/Sort parent.
                     pane.evaluate(view + '.openTmccKeypad()')
-                    QTest.qWait(20)
+                    observe_scene(window)
                     assert pane.popup_visible
                     for remaining in (True, False):
                         deck._router.handle(DeckAction("reset", target, 1.0, "pressed", 2))
                         deck._router.handle(DeckAction("reset", target, 0.0, "released", 2))
-                        QTest.qWait(20)
+                        observe_scene(window)
                         assert pane.evaluate(view + '.searchSortOpen') == remaining, scope
                     assert not pane.popup_visible, scope
                     # A standalone address keypad is also modal and closes with X.
@@ -878,7 +1049,7 @@ def factory(argv):
                     deck._router.handle(DeckAction("reset", target, 0.0, "released", 2))
                     assert not pane.popup_visible
                     pane.evaluate(view + '.openSearchSort()')
-                    QTest.qWait(20)
+                    observe_scene(window)
                     field_name = (
                         "engineRosterSearchField"
                         if scope in ("ENGINE", "TRAIN")
@@ -891,7 +1062,7 @@ def factory(argv):
                     QTest.mouseClick(
                         window, Qt.LeftButton, Qt.NoModifier, field.mapToScene(field.boundingRect().center()).toPoint()
                     )
-                    QTest.qWait(30)
+                    observe_scene(window)
                     assert field.property("keyboardOpen"), scope
                     deck._router.handle(DeckAction("reset", target, 1.0, "pressed", 2))
                     deck._router.handle(DeckAction("reset", target, 0.0, "released", 2))
@@ -927,16 +1098,16 @@ def factory(argv):
                 deck._tokens = None
                 with (
                     patch.object(deck._provider, "poll", return_value=[]),
-                    patch(
-                        "pytrain_ui.qt.deck.time.monotonic", side_effect=[100.0 + 0.25 * index for index in range(9)]
-                    ),
+                    deck_clock(100.0) as navigation_clock,
                 ):
                     deck.poll()
                     deck._router.handle(DeckAction("throttle", target, -1.0, "changed"))
                     for _ in range(4):
+                        navigation_clock.advance(.25)
                         deck.poll()
                     first = pane.evaluate("window.controllerRoster.inputRoster.currentIndex")
                     for _ in range(4):
+                        navigation_clock.advance(.25)
                         deck.poll()
                     assert first > 0
                     assert pane.evaluate("window.controllerRoster.inputRoster.currentIndex") > first, (
@@ -946,7 +1117,7 @@ def factory(argv):
                 for scope, controller_name, method in (("SWITCH", "switchOpsController", "operateSwitch"),
                                                         ("ROUTE", "routeOpsController", "fireRoute")):
                     pane.evaluate('window.changeScope("' + scope + '", false); window.controllerNavigate(0, -1)')
-                    QTest.qWait(20)
+                    observe_scene(window)
                     with patch.object(pane.controllers[controller_name], method) as operate:
                         deck._router.handle(DeckAction("sequence_control", target, 1.0, "pressed", 0))
                         deck._router.handle(DeckAction("sequence_control", target, 0.0, "released", 0))
@@ -975,14 +1146,14 @@ def factory(argv):
                         'window.accessoryOperatingVisible = true'
                     )
                 )
-                QTest.qWait(40)
+                observe_scene(window)
                 assert pane.accessory["kind"] == "SENSOR"
                 assert pane.accessory["sequence"] == 5
                 sensor_list = visual_named(pane.workspace, "sensorSequenceList")
                 with patch.object(pane.controllers["accessoryCatalogController"], "setSensorSequence") as write:
                     deck._router.handle(DeckAction("dpad_down", target, 1.0, "pressed"))
                     deck._router.handle(DeckAction("dpad_down", target, 0.0, "released"))
-                    QTest.qWait(30)
+                    observe_scene(window)
                     assert sensor_list.property("currentIndex") == 6
                     assert visual_named(pane.workspace, "sensorSequence-6").property("selected")
                     write.assert_not_called()
@@ -1008,17 +1179,17 @@ def factory(argv):
                     pane.evaluate('window.accessoryOperatingVisible = false')
                     assert pane.evaluate('window.controllerSensorChoice') == -1
                     pane.evaluate('window.accessoryOperatingVisible = true')
-                    QTest.qWait(30)
+                    observe_scene(window)
                     assert pane.evaluate('window.controllerSensorApplied') == -1
                     assert sensor_list.property("currentIndex") == 5
                 # Roster keys operate the highlighted relay without navigating to its device image.
                 pane.evaluate('window.changeScope("ACCESSORY", false); window.accessoryOperatingVisible = false; '
                               'accessoryCatalog.showUnnamedAccessories = true; accessoryCatalog.clearSearch()')
-                QTest.qWait(60)  # Complete the previous panel's queued roster-position restoration.
+                observe_scene(window)  # Complete the previous panel's queued roster-position restoration.
                 relay_controller = pane.controllers["accessoryCatalogController"]
                 for kind in ("BPC2", "ASC2"):
                     pane.evaluate('accessoryCatalog.typeFilter = "ALL"')
-                    QTest.qWait(30)
+                    observe_scene(window)
                     pane.evaluate('window.controllerNavigate(0, -1); window.controllerNavigate('
                                   'window.controllerRows.findIndex(row => row.kind === "' + kind + '" && '
                                   'row.quickActions.some(action => action.key === "ON")))')
@@ -1069,7 +1240,7 @@ def factory(argv):
                     assert any(row["kind"] == kind for row in rows), (kind, rows)
                     key = next(row["key"] for row in rows if row["kind"] == kind)
                     pane.workspace.setProperty("activeAccessoryKey", key)
-                    QTest.qWait(20)
+                    observe_scene(window)
                     assert pane.trigger_commands_immediate
                     events = []
                     pygame = SimpleNamespace(
@@ -1391,14 +1562,16 @@ def factory(argv):
                                 QTest.touchEvent(window, touch).press(0, point, window).commit()
                             else:
                                 QTest.mousePress(window, Qt.LeftButton, pos=point)
-                            QTest.qWait(20)
+
+                            from tests.ui.native_accessory_timing import observe_scene
+                            observe_scene(window)
                             for distance in (25, 55, 90):
                                 if use_touch:
                                     QTest.touchEvent(window, touch).move(
                                     0, point - QPoint(0, distance), window).commit()
                                 else:
                                     QTest.mouseMove(window, point - QPoint(0, distance))
-                                QTest.qWait(20)
+                                observe_scene(window)
                             if use_touch:
                                 QTest.touchEvent(window, touch).release(0, point - QPoint(0, 90), window).commit()
                             else:
@@ -1496,6 +1669,8 @@ with patch.object(admin_module, "check_gui_update", return_value=ADMIN_UPDATE), 
 THROTTLE_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_cab_readiness import observe_selected_cab
+from tests.ui.native_accessory_timing import observe_scene
 from pytrain.db.comp_data import encode_tmcc_speed
 from pytrain.protocol.constants import LEGACY_CONTROL_TYPE
 for address, legacy in ((1, False), (2, True)):
@@ -1522,7 +1697,8 @@ def factory(argv):
             for target, pane, address, maximum in (("left", deck.left, 1, 31), ("right", deck.right, 2, 199)):
                 assert pane.cab.selectAddress("ENGINE", address)
                 pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-                QTest.qWait(30)
+                observe_selected_cab(window, pane, "ENGINE", address,
+                                     lambda: [pane.workspace.findChild(QObject, "targetSpeedThrottle")])
                 assert pane.cab.speedMax == maximum
                 pane.release()
                 assert pane.workspace.findChild(QObject, "targetSpeedThrottle").property("value") == 3, (
@@ -1634,6 +1810,8 @@ def factory(argv):
 RELEASE_STOP_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_cab_readiness import observe_selected_cab
+from tests.ui.native_accessory_timing import observe_scene
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReq
 real_ramp_send = RampSpeedReq.send
 from pytrain.protocol.constants import LEGACY_CONTROL_TYPE
@@ -1665,7 +1843,7 @@ def factory(argv):
             pane = deck.right
             assert pane.cab.selectAddress("ENGINE", 3233)
             pane.evaluate('window.engineCatalogVisible = false')
-            QTest.qWait(40)
+            observe_scene(window)
             sent = []
             def capture(request, *args, **kwargs):
                 sent.append(request)
@@ -1700,7 +1878,7 @@ def factory(argv):
                 assert pane.cab.controllerThrottleSpeed == 17
                 wait_until(lambda: bool(targets))
                 assert targets == [17], "Dwell must start a real ramp while the stick is held"
-                QTest.qWait(100)
+                wait_until(lambda: state.speed > 3)
                 assert state.speed > 3, "The locomotive must begin accelerating before release"
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(.42)
@@ -1730,7 +1908,7 @@ def factory(argv):
                 for index in range(1, 21): deck._router.tick(2. + index / 50)
                 wait_until(lambda: targets[-1] == 2)
                 assert targets[-1] == 2
-                QTest.qWait(100)
+                wait_until(lambda: state.speed < 16)
                 assert state.speed < 16
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(2.42)
@@ -1757,7 +1935,7 @@ def factory(argv):
                 inset = thumb.findChild(QObject, "throttleValueInset")
                 caption = thumb.findChild(QObject, "throttleTargetCaption")
                 value = thumb.findChild(QObject, "throttleTargetValue")
-                QTest.qWait(40)
+                observe_scene(window)
                 caption_top = caption.mapToItem(inset, QPointF(0, 0)).y()
                 value_top = value.mapToItem(inset, QPointF(0, 0)).y()
                 assert 0 <= caption_top and caption_top + caption.height() <= value_top + .01
@@ -2190,6 +2368,10 @@ def factory(argv):
 SUSTAINED_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_input_timing import deck_clock
+from PySide6.QtCore import QCoreApplication
+from tests.ui.native_deck_timing import finish_throttle_delivery
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 from contextlib import ExitStack
 from threading import Event
 import time
@@ -2222,7 +2404,7 @@ def factory(argv):
             registry = RampRegistry.build()
             start_ramp = registry.ramp_to
             targets, packets = [], []
-            startup_blocked, allow_startup = Event(), Event()
+            startup_blocked, allow_startup = Event(), ExplicitReleaseGate()
             stall_startup = False
             peer = RampPeer("127.0.0.1", publisher=lambda request: None)
             release_claim = peer._release_claim
@@ -2246,15 +2428,19 @@ def factory(argv):
                 observations.admitted(state.tmcc_id, ramp)
                 return ramp
             def poll_for(milliseconds):
-                end = time.monotonic() + milliseconds / 1000
-                while time.monotonic() < end:
+                for _ in range(milliseconds // 20):
+                    logical.advance(.02)
                     deck.poll()
-                    QTest.qWait(20)
+                    QCoreApplication.processEvents()
             def poll_until(predicate):
                 end = time.monotonic() + 3
                 while not predicate() and time.monotonic() < end:
                     deck.poll()
                     QTest.qWait(20)
+                if not predicate():
+                    print("RAMP_WAIT_STATE", {"speed": state.speed, "claim": str(state.ramp_claim),
+                          "targets": list(targets), "preview": pane.cab.controllerThrottleSpeed,
+                          "pending": pane._pending_speed, "selected": locals().get("selected")}, flush=True)
                 assert predicate(), "The production ramp and claim release must complete"
 
             def stick(target, value):
@@ -2262,9 +2448,11 @@ def factory(argv):
                 # Legacy retains full input to cross the reported 19/50 freeze points.
                 if target == "left":
                     value *= .3
+                logical.advance(.001)
                 queue.append(DeckAction("throttle", target, value, "changed"))
                 deck.poll()
             with ExitStack() as stack:
+                logical = stack.enter_context(deck_clock())
                 stack.callback(peer.close)
                 stack.callback(allow_release.set)
                 stack.callback(allow_startup.set)
@@ -2306,6 +2494,12 @@ def factory(argv):
                         "Final intent must remain visible beyond the old preview timeout during blocked startup"
                     )
                     assert pane.cab.controller_throttle_pending()
+                    preview = pane.cab._controller_throttle_preview_timer
+                    assert preview.interval() == 1500 and preview.isSingleShot() and preview.isActive()
+                    preview.stop()
+                    preview.timeout.emit()
+                    assert pane.cab.controllerThrottleSpeed == held_selection
+                    assert preview.isActive(), "The actual pending-intent expiry callback must rearm"
                     stick(target, -1.)
                     poll_for(200)
                     assert pane.cab.controllerThrottleSpeed < held_selection, (
@@ -2319,9 +2513,13 @@ def factory(argv):
                     poll_until(lambda: observations.completed_after(address, checkpoint) is not None)
                     assert observations.completed_after(address, checkpoint) is not None, (
                         "Observe this admitted local ramp completing with its release still pending")
+                    assert not allow_startup.expired, "A startup watchdog is not an intended release"
                     assert state.is_remote_ramping, "The unchanged core guard must remain locked until release"
                     assert not pane.throttle_remote_owner
                     assert pane._pending_speed is not None and target not in deck._router._blocked_throttles
+                    # Exercise a fresh logical input interval after actual ramp completion;
+                    # worker scheduling must not supply implicit joystick elapsed time.
+                    poll_for(200)
                     if address == 2:
                         poll_for(1800)  # Cross both reported Legacy freeze points during one hold.
                     selected = pane.cab.controllerThrottleSpeed
@@ -2381,6 +2579,7 @@ def factory(argv):
                     allow_release.clear()
                     checkpoint = observations.checkpoint(address)
                     stick(target, 1.)
+                    poll_for(500)  # Explicit logical dwell, independent of the worker wait.
                     poll_until(lambda: observations.completed_after(address, checkpoint) is not None)
                     assert observations.completed_after(address, checkpoint) is not None, (
                         "A prior ramp's repeated release must not acknowledge this new admission")
@@ -2389,7 +2588,8 @@ def factory(argv):
                     before = len(targets)
                     allow_release.set()
                     peer._work.set()
-                    poll_for(200)
+                    finish_throttle_delivery(pane.cab.request_sender.__self__, CommandScope.ENGINE, address)
+                    poll_until(lambda: state.ramp_claim is None)
                     assert len(targets) == before
                     deck.release()
         except BaseException:
@@ -2413,6 +2613,8 @@ DISABLED_THROTTLE_CHILD = (
     DECK_SETUP
     + r"""
 from pytrain.protocol.constants import CAB1_CONTROL_TYPE, EngineType, LEGACY_CONTROL_TYPE
+from tests.ui.native_cab_readiness import observe_selected_cab
+from tests.ui.native_accessory_timing import observe_scene
 for address, control in ((8, LEGACY_CONTROL_TYPE), (9, CAB1_CONTROL_TYPE)):
     car = store.get_state(CommandScope.ENGINE, address)
     car.initialize(CommandScope.ENGINE, address)
@@ -2435,9 +2637,11 @@ def factory(argv):
                 pane.workspace.setProperty("previewProfile", profile)
                 assert pane.cab.selectAddress("ENGINE", address)
                 pane.evaluate('window.changeScope("ENGINE", false); window.engineCatalogVisible = false')
-                QTest.qWait(80)
-                throttle = pane.workspace.findChild(QObject, "targetSpeedThrottle")
-                thumb = throttle.findChild(QObject, "throttleThumb")
+                def throttle_items():
+                    throttle = pane.workspace.findChild(QObject, "targetSpeedThrottle")
+                    return (throttle, throttle.findChild(QObject, "throttleThumb") if throttle else None)
+                observe_selected_cab(window, pane, "ENGINE", address, throttle_items)
+                throttle, thumb = throttle_items()
                 assert pane.cab.isStandalonePassenger
                 assert not throttle.isEnabled() and throttle.property("muted")
                 assert thumb.property("muted") and throttle.opacity() < .5
@@ -2449,19 +2653,19 @@ def factory(argv):
                     QTest.touchEvent(window, touch).press(0, point, window).commit()
                     QTest.touchEvent(window, touch).move(0, moved, window).commit()
                     QTest.touchEvent(window, touch).release(0, moved, window).commit()
-                    QTest.qWait(20)
+                    observe_scene(window)
                     assert not throttle.property("dragging")
                     speed.assert_not_called()
                 assert pane.cab.selectAddress("ENGINE", 1)
-                QTest.qWait(120)
+                observe_selected_cab(window, pane, "ENGINE", 1, throttle_items)
                 assert throttle.isEnabled() and not thumb.property("muted") and throttle.opacity() == 1
                 point = thumb.mapToScene(thumb.boundingRect().center()).toPoint()
                 moved = point - QPoint(0, 80)
                 with patch.object(pane.cab, "setSpeed") as speed:
                     QTest.touchEvent(window, touch).press(0, point, window).commit()
-                    QTest.qWait(20)
+                    observe_scene(window)
                     QTest.touchEvent(window, touch).move(0, moved, window).commit()
-                    QTest.qWait(20)
+                    observe_scene(window)
                     assert throttle.property("dragging")
                     QTest.touchEvent(window, touch).release(0, moved, window).commit()
                     speed.assert_called_once()
@@ -2491,6 +2695,7 @@ from time import monotonic, thread_time
 import json
 from tests.ui.native_deck_support import wait_for_native_target, when_native_ready
 from pytrain_ui.qt.command_sender import QueuedCommandSender
+from tests.ui.sender_queue_receipts import ExplicitReleaseGate, finish_normal_queue
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum, TMCC1HaltCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
@@ -2499,7 +2704,8 @@ def factory(argv):
     app = QGuiApplication(argv)
     def checks():
         sender = None
-        reset_started, unblock, halted, bell = (Event() for _ in range(4))
+        reset_started, halted, bell = (Event() for _ in range(3))
+        unblock = ExplicitReleaseGate()
         delivered = []
         try:
             from PySide6.QtQml import QQmlEngine
@@ -2559,13 +2765,15 @@ RESPONSIVE_BLOCKING_CHECKS = r"""
                     "Scope navigation must finish on release, even during a blocked send"
                 )
                 unblock.set()
-                QTest.qWait(80)
+                finish_normal_queue(sender)
+                assert not unblock.expired, 'A deadline is a fixture failure, never an intentional Reset release'
                 assert halted.wait(1) and not bell.is_set()
                 assert delivered == [TMCC1EngineCommandEnum.RESET, TMCC1HaltCommandEnum.HALT], (
                     "Halt discards all pending ordinary work, including sound and lights"
                 )
                 pane.cab.bell()
                 wait_until(bell.is_set, "A deliberate new command must work after Halt")
+                finish_normal_queue(sender)
                 assert delivered == [TMCC1EngineCommandEnum.RESET, TMCC1HaltCommandEnum.HALT,
                                      TMCC1EngineCommandEnum.RING_BELL]
 """
@@ -2674,6 +2882,8 @@ REPEAT_CADENCE_CHILD = RESPONSIVE_SETUP + RESET_CADENCE_CHECKS + RESPONSIVE_FINI
 ADMIN_CHORD_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_accessory_timing import observe_scene, timer_at
+from tests.ui.native_deck_timing import fire_single_shot
 from types import SimpleNamespace
 from pytrain_ui.controls.steam_deck_input import SteamDeckInputProvider
 
@@ -2712,14 +2922,17 @@ def factory(argv):
                     with patch.object(admin, "canRun", return_value=True), patch.object(admin, "run") as run, \
                          patch.object(pane.cab, "sendControllerCommand") as engine_command:
                         admin.changed.emit()
-                        QTest.qWait(50)
+                        observe_scene(window)
                         for button, command in ((2, "QUIT"), (0, "SHUTDOWN"), (1, "REBOOT"), (3, "UPDATE")):
                             press(button)
-                            QTest.qWait(60)
+                            assert pane._admin_press is not None
+                            held = pane.workspace.findChild(QObject, "adminCommand-" + command)
+                            pending_hold = timer_at(held, 3000)
+                            assert pending_hold.property("running")
                             release(button)
                             run.assert_not_called()
                             press(button)
-                            QTest.qWait(3100)
+                            fire_single_shot(timer_at(held, 3000))
                             run.assert_called_once_with(command, False)
                             release(button)
                             run.reset_mock()
@@ -2734,7 +2947,10 @@ def factory(argv):
                         pane.evaluate('window.manageVisible = false')
                         deck.poll()
                         release(1)
-                        QTest.qWait(100)
+                        assert pane._admin_press is None
+                        canceled_hold = timer_at(pane.workspace.findChild(QObject, "adminCommand-REBOOT"), 3000)
+                        assert not canceled_hold.property("running")
+                        observe_scene(window)
                         run.assert_not_called()
                         assert pane._admin_press is None
                         engine_command.assert_not_called()
@@ -3133,6 +3349,8 @@ def test_menu_popups_observe_scope_capture_and_closed_before_next_open():
 SCOPE_NAVIGATION_CHILD = (
     DECK_SETUP
     + r"""
+from tests.ui.native_deck_timing import fire_single_shot, fire_scope_hold
+from tests.ui.native_accessory_timing import classifier
 from tests.ui.native_deck_support import wait_for_native_layout
 
 def scope_profile_items(pane, workspace, bar, profile):
@@ -3316,7 +3534,9 @@ def factory(argv):
                         assert not key.property("visualPressed"), "Scope keys must release immediately"
                         assert pane.evaluate('window.activeScope') == scope, (profile, use_touch, scope)
                         assert events[-1] == (scope, False)
-                    QTest.qWait(430)
+                    pending_classifier = classifier(key)
+                    assert pending_classifier.property("immediateSingleTap")
+                    fire_single_shot(pending_classifier)
                     assert len(events) == 2, "The double-tap timer must not repeat a completed scope switch"
                     # Prepare the existing roster. Classifier/native double-tap wiring is
                     # tested separately from this full application's deferred consumer.
@@ -3337,7 +3557,7 @@ def factory(argv):
                     close_scope_keypad(pane, keypad)
                     def hold_scope():
                         press(first)
-                        QTest.qWait(650)
+                        fire_scope_hold(key)
                         release(first)
                     keypad = scope_keypad_sequence(window, pane, bar, hold_scope, (("ENGINE", True),))
                     assert events[-1] == ("ENGINE", True)
@@ -3352,7 +3572,9 @@ def factory(argv):
                     assert events == [("SWITCH", False), ("ROUTE", False), ("SWITCH", False)], (
                         "Changing keys must cancel the previous key's double-tap window"
                     )
-                    QTest.qWait(430)
+                    pending_classifier = classifier(key)
+                    assert pending_classifier.property("immediateSingleTap")
+                    fire_single_shot(pending_classifier)
                     assert len(events) == 3, "Canceled scope windows must not deliver stale taps"
         except BaseException:
             traceback.print_exc()

@@ -7,10 +7,14 @@ import sys
 
 import pytest
 
+from tests.ui.native_view_timing import VIEW_SETUP
+
 
 # The isolated scene uses exact Qt API and production component identifiers.
 # noinspection SpellCheckingInspection
-SELECTION_CHILD = r'''
+SELECTION_CHILD = (
+    VIEW_SETUP
+    + r'''
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -98,6 +102,11 @@ ApplicationWindow {
         list.positionViewAtIndex(list.currentIndex,ListView.Contain)
     }
     function sortByName() { roster.sortMode="NAME"; reverseNames=true }
+    function publicationJSON() { return JSON.stringify({
+        sourceCurrent: roster.controller === backend,
+        active: roster.activeQuickActions, controllerRows: backend.rows,
+        rows: roster.rosterRows, model: roster.inputRoster.model
+    }) }
 }
 """,QUrl.fromLocalFile(str(Path(sys.argv[1])/"selection-retention.qml")))
 window=component.create()
@@ -106,11 +115,11 @@ profile=sys.argv[2]
 window.setProperty("deck",profile=="deck")
 window.setProperty("pi",profile=="pi")
 assert QTest.qWaitForWindowExposed(window)
-QTest.qWait(40)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 viewport=window.findChild(QQuickItem,"accessoryRoster")
 assert window.selectedKey()=="port:0", "A newly populated roster retains its first-entry default"
 window.restoreKey("port:12")
-QTest.qWait(30)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 selected=window.selectedKey()
 assert selected=="port:12"
 position=viewport.property("contentY")
@@ -128,35 +137,36 @@ def hold_key():
     return result
 for action in ("ON","OFF","HOLD","RELEASE","ON","OFF"):
     window.operate(action)
-    QTest.qWait(40)
+    observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
     assert window.selectedKey()==selected, (action,window.selectedKey(),viewport.property("currentIndex"))
     assert abs(viewport.property("contentY")-position)<1, "Feedback must not move the viewport"
     assert bool(hold_key().property("visualPressed")) is (action=="HOLD"), "Physical Hold needs matching key feedback"
 assert list(window.property("deliveries").toVariant())==[13]*6
 # Explicit controller navigation remains effective after feedback refreshes.
 window.navigate(1)
-QTest.qWait(20)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 assert window.selectedKey()=="port:13"
 window.refreshFeedback()
-QTest.qWait(30)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 assert window.selectedKey()=="port:13"
 # A finger/scrollbar movement may change the viewport without changing the selected target.
 viewport.setProperty("contentY",viewport.property("contentY")+24)
 position=viewport.property("contentY")
 window.refreshFeedback()
-QTest.qWait(30)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 assert abs(viewport.property("contentY")-position)<1
 assert window.selectedKey()=="port:13"
 # Reordering must retain identity rather than the old numerical index.
 window.sortByName()
-QTest.qWait(40)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 assert window.selectedKey()=="port:13"
 # Removal must clear the selected target rather than silently arm its neighbor.
 window.setProperty("removed",14)
-QTest.qWait(40)
+observe_scene(window, binding=lambda: roster_binding(window.publicationJSON()))
 assert window.selectedKey()==""
 window.close()
 '''
+)
 
 
 @pytest.mark.qt_gui

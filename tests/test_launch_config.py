@@ -99,7 +99,7 @@ def test_custom_startup_script_keeps_the_qt_launcher_and_all_selected_options(
     launcher = preview(config, isolated_home)
     shell_command = launcher.splitlines()[-1].removeprefix("exec ").removesuffix(' "$@"')
     assert shlex.split(shell_command) == command
-    syntax = subprocess.run(["/bin/sh", "-n"], input=launcher, text=True, capture_output=True, check=False)
+    syntax = subprocess.run(["/bin/sh", "-n"], input=launcher, text=True, capture_output=True, check=False, timeout=30)
     assert syntax.returncode == 0, syntax.stderr
 
 
@@ -108,7 +108,7 @@ def test_launcher_preserves_literal_arguments(isolated_home):
     profile.write_text("{}")
     config = LaunchConfig(mode="deck", profile=str(profile))
     source = preview(config, isolated_home)
-    syntax = subprocess.run(["/bin/sh", "-n"], input=source, text=True, capture_output=True, check=False)
+    syntax = subprocess.run(["/bin/sh", "-n"], input=source, text=True, capture_output=True, check=False, timeout=30)
     assert syntax.returncode == 0, syntax.stderr
     command = source.splitlines()[-1].removeprefix("exec ").removesuffix(' "$@"')
     assert shlex.split(command) == config.command()
@@ -221,6 +221,7 @@ def test_launcher_restores_directory_and_preserves_environment_and_extra_argumen
         env=dict(os.environ, DISPLAY=":77"),
         capture_output=True,
         check=False,
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     record = json.loads((work / "result.json").read_text())
