@@ -1180,6 +1180,19 @@ class AccessoryCatalogController(QObject):
             self._amc2_lamp_level(address, output, level)
 
     @Slot(str, result="QVariantMap")
+    def selectionTarget(self, key: str) -> dict:
+        """Resolve the selected catalog identity without loading an operating panel."""
+        descriptor = self._descriptors.get(key)
+        if descriptor is None:
+            return {}
+        scope = CommandScope.IRDA if descriptor.kind == "SENSOR" else CommandScope.ACC
+        if descriptor.configured_accessory is not None:
+            configured = descriptor.configured_accessory
+            spec = configured.registry.get_spec(configured.accessory_type)
+            scope = getattr(spec, "address_scope", CommandScope.ACC)
+        return {"scope": scope.name, "tmccId": descriptor.primary_tmcc_id}
+
+    @Slot(str, result="QVariantMap")
     def operatingView(self, key: str) -> dict:
         descriptor = self._descriptors.get(key)
         if descriptor is None:

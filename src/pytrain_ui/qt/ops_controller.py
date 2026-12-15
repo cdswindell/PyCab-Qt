@@ -420,8 +420,9 @@ class OpsController(QObject):
     @Slot(int)
     def select(self, tmcc_id: int) -> None:
         if any(row["tmccId"] == tmcc_id for row in self._rows):
-            self._selected_id = tmcc_id
-            self.changed.emit()
+            if self._selected_id != tmcc_id:
+                self._selected_id = tmcc_id
+                self.changed.emit()
 
     @Slot(str)
     def operate(self, action: str) -> None:
@@ -440,6 +441,7 @@ class OpsController(QObject):
             return
         if not any(row["tmccId"] == tmcc_id for row in self._rows):
             return
+        self.select(tmcc_id)
         command = TMCC1SwitchCommandEnum.THRU if action == "THRU" else TMCC1SwitchCommandEnum.OUT
         self._request_sender(CommandReq.build(command, tmcc_id))
 
@@ -450,6 +452,7 @@ class OpsController(QObject):
         state = self._view_state(CommandScope.SWITCH, tmcc_id)
         if not isinstance(state, SwitchState):
             return
+        self.select(tmcc_id)
         command = TMCC1SwitchCommandEnum.OUT if state.is_thru else TMCC1SwitchCommandEnum.THRU
         self._request_sender(CommandReq.build(command, tmcc_id))
 
@@ -1036,6 +1039,7 @@ class OpsController(QObject):
             return
         if self._closed or not any(row["tmccId"] == tmcc_id for row in self._rows):
             return
+        self.select(tmcc_id)
         self._pending_routes[tmcc_id] = monotonic() + self.ROUTE_REQUEST_TIMEOUT
         self._route_timer.start()
         self.pendingRoutesChanged.emit()

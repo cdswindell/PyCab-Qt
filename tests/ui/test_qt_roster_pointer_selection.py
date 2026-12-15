@@ -19,6 +19,7 @@ from PySide6.QtQml import QQmlEngine, QQmlExpression
 from PySide6.QtTest import QTest
 
 from pytrain.protocol.constants import CommandScope
+from pytrain_ui import cab_selection
 from pytrain_ui.qt.app import run_cab
 from tests.ui.native_deck_support import native_window, when_native_ready
 from tests.ui.native_row_size_steps import row_size_step
@@ -78,6 +79,8 @@ def factory(argv):
                                  pos=item.mapToScene(point or item.boundingRect().center()).toPoint())
                 QTest.qWait(40)
 
+            seen = []
+            unsubscribe = cab_selection.subscribe(seen.append)
             profiles = [("pi", 720, 1280), ("deck", 639, 800)]
             if sys.platform == "darwin":
                 profiles.insert(1, ("pycab", 720, 1280))
@@ -110,6 +113,14 @@ def factory(argv):
                         roster.setProperty("currentIndex", 0)
                         row = row_for(roster, address)
                         click(row, QPointF(90, row.height() / 2))
+                        expected_scope = CommandScope.ACC if scope == "ACCESSORY" else CommandScope[scope]
+                        wait_until(lambda: (cab_selection.scope, cab_selection.tmcc_id) == (expected_scope, address))
+                        assert seen and (seen[-1].scope, seen[-1].tmcc_id) == (expected_scope, address)
+                        revision = cab_selection.current.revision
+                        # Refreshing the selected model is feedback, not a new selection.
+                        if scope not in ("ENGINE", "TRAIN"):
+                            evaluate("window.controllerRoster.controller.reload()")
+                        assert cab_selection.current.revision == revision
                         if scope in ("ENGINE", "TRAIN"):
                             wait_until(lambda: not evaluate("window.engineCatalogVisible"))
                             reset = visual_named(workspace, "cabResetButton")
@@ -144,6 +155,7 @@ def factory(argv):
                         result = color.evaluate()
                         result = result[0] if isinstance(result, tuple) else result
                         assert result == "#55c7ff", (profile, size, scope, result)
+            unsubscribe()
         except BaseException:
             traceback.print_exc()
             failures.append(True)

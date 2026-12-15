@@ -5,6 +5,8 @@ QtObject {
     required property Item view
     required property var rows
     property string scope: ""
+    // Only an accepted user action commits selection; model refresh and default focus do not.
+    signal rowSelected(var row)
     property bool updating: false
     property string category: ""
     property bool defaultPending: true
@@ -23,6 +25,7 @@ QtObject {
             if (key(modelRow(index)) === identity) {
                 view.currentIndex = index
                 defaultPending = false
+                rowSelected(row)
                 return true
             }
         }

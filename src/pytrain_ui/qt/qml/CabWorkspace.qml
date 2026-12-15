@@ -69,19 +69,27 @@ Rectangle {
             return {scope: activeScope, tmccId: switchOpsController.selectedId}
         if (activeScope === "ROUTE")
             return {scope: activeScope, tmccId: routeOpsController.selectedId}
-        return {scope: activeAccessory.targetScope || "ACC", tmccId: activeAccessory.tmccId || 0}
+        return {scope: selectedAccessory.scope || "ACC", tmccId: selectedAccessory.tmccId || 0}
     }
     property string activeScope: "ENGINE"
     Component.onCompleted: {
         if (cabController && cabController.scope === "TRAIN") activeScope = "TRAIN"
     }
     property string activeAccessoryKey: ""
+    onActiveAccessoryKeyChanged: selectedAccessoryKey = activeAccessoryKey
+    // Roster actions can select an accessory without opening its operating panel.
+    property string selectedAccessoryKey: ""
+    readonly property var selectedAccessory: {
+        accessoryRevision
+        return selectedAccessoryKey ? accessoryCatalogController.selectionTarget(selectedAccessoryKey) : ({})
+    }
     property string lastOperatedAccessoryKey: ""
     property bool lastAccessoryOperationFromRoster: false
 
     Connections {
         target: accessoryCatalogController
         function onOperated(key, fromRoster) {
+            window.selectedAccessoryKey = key
             window.lastOperatedAccessoryKey = key
             window.lastAccessoryOperationFromRoster = fromRoster
         }
@@ -92,6 +100,7 @@ Rectangle {
         return activeAccessoryKey ? accessoryCatalogController.operatingView(activeAccessoryKey) : ({})
     }
     property bool accessoryOperatingVisible: false
+    onAccessoryOperatingVisibleChanged: if (accessoryOperatingVisible) selectedAccessoryKey = activeAccessoryKey
     property bool stateInfoVisible: false
     property string stateInfoScope: "ENGINE"
     property int stateInfoId: 0
@@ -808,6 +817,7 @@ Rectangle {
                         controller: accessoryCatalogController
                         lcsConfig: accessoryLcsConfig
                         onCabMenuRequested: cabMenu.open()
+                        onSelectionRequested: key => window.selectedAccessoryKey = key
                         onAccessoryRequested: function(key) {
                             window.activeAccessoryKey = key
                             window.accessoryOperatingVisible = true

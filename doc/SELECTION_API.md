@@ -63,13 +63,20 @@ both fields together. `cab_selection.scope` and `cab_selection.tmcc_id` are
 convenience properties, but two separate reads can straddle a selection change.
 
 `scope` is a `pytrain.protocol.constants.CommandScope`, including `ENGINE`,
-`TRAIN`, `SWITCH`, `ROUTE`, or `ACC`. The ID is an integer, or `None` when that
+`TRAIN`, `SWITCH`, `ROUTE`, `ACC`, or `IRDA` (Sensor Track). The ID is an integer, or `None` when that
 scope has no selected record. Before the first selection and after GUI shutdown,
 both fields are `None`. `revision` increases when the GUI commits a different scope/ID pair.
 Merely polling does not increment it or send notifications.
 
-The object describes the committed operating target, not a temporary search or
-roster highlight. On the Deck, this is the focused pane. Switching focus to a
+Tapping a Switch, Route, or Accessory row commits that item's scope and ID.
+Operating its inline buttons or activating it with a controller also commits the
+item. Accessory quick actions do not require opening the operating panel first.
+Configured accessories report their primary ID and the command scope declared
+by their registry entry; Sensor Tracks report `IRDA`.
+
+The object describes the committed operating target. Searching, sorting,
+automatically highlighting a default row, or moving a controller cursor without
+activating it does not commit another item. On the Deck, this is the focused pane. Switching focus to a
 different target generates a change. Selecting a Train Link car reports that
 car as `ENGINE` with its engine ID; returning to the whole train reports `TRAIN`
 with the train ID. This follows the existing `QtCabGui` observation behavior.

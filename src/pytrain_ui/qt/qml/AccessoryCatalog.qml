@@ -6,7 +6,15 @@ RosterPanel {
     id: root
     readonly property Item inputRoster: listView
     readonly property var controllerRow: rosterFocus.targetFor(rosterRows)
-    RosterFocus { id: rosterFocus; view: listView; rows: root.rosterRows; scope: "ACC"; category: root.typeFilter }
+    RosterFocus {
+        id: rosterFocus
+        view: listView
+        rows: root.rosterRows
+        scope: "ACC"
+        category: root.typeFilter
+        onRowSelected: row => root.selectionRequested(row.key)
+    }
+    signal selectionRequested(string key)
     readonly property bool searchSortOpen: deckSearchSort.visible
     readonly property bool controllerPopupOpen: searchSortOpen || tmccKeypad.visible || searchField.keyboardOpen || rosterOptions.optionsOpen
 

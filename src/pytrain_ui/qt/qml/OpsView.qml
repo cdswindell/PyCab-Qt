@@ -66,7 +66,14 @@ RosterPanel {
     }
     readonly property Item inputRoster: roster
     readonly property var controllerRow: rosterFocus.targetFor(rosterRows)
-    RosterFocus { id: rosterFocus; view: roster; rows: root.rosterRows; scope: root.controller ? root.controller.scope : ""; category: (root.controller ? root.controller.scope : "") + ":" + (root.controller && root.controller.scope === "SWITCH" ? root.switchStateFilter : root.routeStateFilter) }
+    RosterFocus {
+        id: rosterFocus
+        view: roster
+        rows: root.rosterRows
+        scope: root.controller ? root.controller.scope : ""
+        category: scope + ":" + (scope === "SWITCH" ? root.switchStateFilter : root.routeStateFilter)
+        onRowSelected: row => root.controller.select(row.tmccId)
+    }
     readonly property bool searchSortOpen: deckSearchSort.visible
     readonly property bool rosterToolsEnabled: !!controller && !(lcsConfig.visible || routeBuilder.visible || routePicker.visible)
     readonly property bool controllerPopupOpen: searchSortOpen || tmccKeypad.visible || searchField.keyboardOpen || rosterOptions.optionsOpen
