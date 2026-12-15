@@ -374,20 +374,42 @@ def app_factory(argv):
                 pump_events(wait)
 
             def double_tap_motor_control(item):
+                from PySide6.QtCore import QCoreApplication, QEvent
+                from PySide6.QtGui import QMouseEvent
+
                 receipts = []
+                queued_work = []
+                timer = next(child for child in item.children()
+                    if child.metaObject().indexOfProperty("firstTapTime") >= 0)
+                assert timer.property("interval") == 400
+                assert not timer.property("running"), "The previous single action must finish before the next gesture"
+                original_clock = timer.property("timeSource")
 
                 def completed():
                     receipts.append(item)
 
                 item.doubleClicked.connect(completed)
+                QTimer.singleShot(0, lambda: queued_work.append(True))
                 try:
-                    # Deliver the valid input pair without running unrelated GUI
-                    # work between releases. DoubleTapWindow keeps its real clock.
-                    click(item, 0, x=0.2)
-                    click(item, 0, x=0.8)
+                    # Send actual window events in sequence, without QTest's hidden
+                    # event-loop pump. The existing clock hook makes admission
+                    # independent of wall time; the real 400 ms rule is unchanged.
+                    for logical_time, x in ((10000, 0.2), (10100, 0.8)):
+                        evaluate("timeSource = () => " + str(logical_time), timer)
+                        point = item.mapToScene(QPointF(item.width() * x, item.height() / 2))
+                        for event_type, buttons in (
+                            (QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton),
+                            (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton),
+                        ):
+                            event = QMouseEvent(event_type, point, QPointF(window.mapToGlobal(point.toPoint())),
+                                Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier)
+                            QCoreApplication.sendEvent(window, event)
+                            assert item.property("pressed") == (event_type == QEvent.Type.MouseButtonPress)
+                    assert queued_work == [], "Gesture delivery must not process unrelated queued work"
                     assert receipts == [item], "The current motor control did not acknowledge its double tap"
                 finally:
                     item.doubleClicked.disconnect(completed)
+                    timer.setProperty("timeSource", original_clock)
 
             def check_motor_controls():
                 boards = named("layoutMotorBoards", pane)
@@ -806,9 +828,10 @@ def app_factory(argv):
             window.setWidth(800 * len(panes))
             window.setHeight(480)
             settle_geometry(motor_geometry)
-            click(off, 450)
-            assert controller.motorView(key)["motors"][0] == {"level": 60, "on": False}
-            # Two completed taps anywhere within the same control, within 400 ms.
+            assert controller.motorView(key)["motors"][0] == {"level": 60, "on": True}
+            click(off, 0)
+            wait_until(lambda: controller.motorView(key)["motors"][0] == {"level": 60, "on": False})
+            # The completed single precedes a separate gesture at two points on the same key.
             off = named("layoutMotorOff1", pane)
             double_tap_motor_control(off)
             assert controller.motorView(key)["motors"][0] == {"level": 0, "on": False}
