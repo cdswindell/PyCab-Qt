@@ -9,6 +9,7 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.state_changes import StateChange
 from pytrain.protocol.constants import CommandScope
 
+from ..profiles import equipment_flag
 from .presentation import format_road_number, is_pseudo_train
 from .snapshot_loader import SnapshotLoader
 
@@ -69,6 +70,8 @@ class EngineCatalogController(QObject):
 
     @staticmethod
     def _engine_type(state) -> tuple[str, str]:
+        if equipment_flag(state, "is_power_district"):
+            return "POWER_DISTRICT", "Track Power"
         engine_type = getattr(state, "engine_type_enum", None)
         raw_key = str(getattr(engine_type, "name", "") or "UNKNOWN")
         if raw_key in _ENGINE_TYPE_ALIASES:
@@ -122,7 +125,8 @@ class EngineCatalogController(QObject):
             road_name = str(getattr(state, "road_name", "") or getattr(state, "name", "") or "").strip()
             road_number = format_road_number(getattr(state, "road_number", None))
             type_key, type_label = cls._engine_type(state)
-            control_type = getattr(state, "control_type_label", None)
+            power_district = equipment_flag(state, "is_power_district")
+            control_type = "Lionel LCS BPC2" if power_district else getattr(state, "control_type_label", None)
             type_labels[type_key] = type_label
             rows.append(
                 {
@@ -133,9 +137,9 @@ class EngineCatalogController(QObject):
                     "engineType": type_key,
                     "engineTypeLabel": type_label,
                     "controlTypeLabel": control_type if control_type and control_type != "NA" else "",
-                    "isActive": bool(
-                        getattr(state, "is_started", False) or getattr(state, "speed", None) not in (None, 0)
-                    ),
+                    "isActive": bool(state.is_aux_on)
+                    if power_district
+                    else bool(getattr(state, "is_started", False) or getattr(state, "speed", None) not in (None, 0)),
                 }
             )
         engines = [row for row in rows if row["scope"] == CommandScope.ENGINE.name]

@@ -43,7 +43,7 @@ Rectangle {
     readonly property bool dialogPanelOpen: dialogPanel.visible
     readonly property bool editorOpen: speedLimitDialog.visible || stateValueDialog.visible || bellHornPanel.visible || dialogPanelOpen
     readonly property int currentPageIndex: root.stateInfoVisible && !root.stateInfoFromRoster
-        ? (keyCab.isAccessoryEngine ? 1 : 2) : root.effectsVisible && !keyCab.isAccessoryEngine ? 1 : 0
+        ? ((keyCab.isAccessoryEngine || keyCab.isPowerDistrict) ? 1 : 2) : root.effectsVisible && !keyCab.isAccessoryEngine ? 1 : 0
     onCurrentPageIndexChanged: {
         cancelTransientPanels()
         pageTabs.currentIndex = currentPageIndex
@@ -66,7 +66,7 @@ Rectangle {
     }
 
     function selectControlPage(index) {
-        effectsVisible = index === 1 && !keyCab.isAccessoryEngine
+        effectsVisible = index === 1 && !keyCab.isAccessoryEngine && !keyCab.isPowerDistrict
         pageTabs.currentIndex = currentPageIndex
         actionScroll.contentItem.contentY = 0
     }
@@ -82,7 +82,7 @@ Rectangle {
     onReportedDirectionChanged: requestedDirection = ""
     onTargetKeyChanged: {
         requestedDirection = ""
-        if (keyCab.isAccessoryEngine)
+        if (keyCab.isAccessoryEngine || keyCab.isPowerDistrict)
             effectsVisible = false
         selectedAnalogMode = "Horn"
         Qt.callLater(root.syncAnalogMode)
@@ -679,15 +679,16 @@ Rectangle {
                 Layout.preferredHeight: root.headerCompact ? 72 : 88
                 objectName: "cabResetButton"
                 decoratorScale: root.piLayout ? 7 / 6 : 1
-                text: "Reset"
-                repeatWhileHeld: true
+                text: keyCab.isPowerDistrict ? "Info" : "Reset"
+                repeatWhileHeld: !keyCab.isPowerDistrict
                 repeatInterval: 100
-                showRepeatDecorator: true
+                showRepeatDecorator: !keyCab.isPowerDistrict
                 beveled: true
                 enabled: !bellHornPanel.visible && (!root.stateInfoVisible || !root.stateInfoFromRoster)
                 font.pixelSize: root.headerCompact ? 20 : 24
                 font.bold: true
-                onClicked: keyCab.triggerAction(repeatTriggered ? "reset_only" : "reset")
+                onClicked: keyCab.isPowerDistrict ? root.stateInfoRequested()
+                    : keyCab.triggerAction(repeatTriggered ? "reset_only" : "reset")
             }
             CabMenuTitle {
                 id: titleControls
@@ -730,6 +731,7 @@ Rectangle {
             Item {
                 id: operatingColumns
                 objectName: "operatingColumns"
+                visible: !keyCab.isPowerDistrict
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -748,11 +750,12 @@ Rectangle {
 
                 TabBar {
                     id: pageTabs
-                    parent: root.stateInfoVisible && !root.stateInfoFromRoster ? infoTabSlot : operatingColumns
+                    parent: root.stateInfoVisible && !root.stateInfoFromRoster ? infoTabSlot
+                        : keyCab.isPowerDistrict ? powerDistrictView : operatingColumns
                     objectName: "cabPageTabs"
                     implicitWidth: 0
                     anchors.left: parent.left
-                    width: operatingColumns.width
+                    width: keyCab.isPowerDistrict ? powerDistrictView.width : operatingColumns.width
                     anchors.top: parent.top
                     height: root.deckLayout ? 42 : 56
                     // The tab style can position keys above the TabBar layout box.
@@ -763,7 +766,7 @@ Rectangle {
                     padding: 0
                     background: Item {}
                     Repeater {
-                        model: keyCab.isAccessoryEngine ? ["Controls", "Info"]
+                        model: (keyCab.isAccessoryEngine || keyCab.isPowerDistrict) ? ["Controls", "Info"]
                             : ["Controls", root.effectsPageTitle, "Info"]
                         CabPageTab {
                             required property int index
@@ -789,6 +792,7 @@ Rectangle {
                 Rectangle {
                     id: artwork
                     objectName: "locomotiveArtwork"
+                    visible: !keyCab.isPowerDistrict
                     parent: root.stateInfoVisible && !root.stateInfoFromRoster ? infoTabSlot : operatingColumns
                     anchors.left: parent.left
                     width: operatingColumns.width
@@ -963,6 +967,7 @@ Rectangle {
             Rectangle {
                 id: drivingSliders
                 objectName: "drivingSliders"
+                visible: !keyCab.isPowerDistrict
                 anchors.right: parent.right
                 anchors.rightMargin: root.deckLayout ? targetSidebar.width + root.gap : 0
                 anchors.top: parent.top
@@ -1241,6 +1246,16 @@ Rectangle {
                 }
             }
 
+            PowerDistrictView {
+                id: powerDistrictView
+                objectName: "bpc2PowerDistrictView"
+                visible: keyCab.isPowerDistrict
+                anchors.fill: parent
+                anchors.rightMargin: root.deckLayout ? targetSidebar.width + root.gap : 0
+                topInset: pageTabs.height + root.gap
+                cab: keyCab
+            }
+
             DeckTargetSidebar {
                 id: targetSidebar
                 objectName: "deckTargetSidebar"
@@ -1264,7 +1279,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: drivingArea.Layout.leftMargin
             Layout.preferredHeight: root.stateInfoFromRoster ? (root.compact ? 80 : 112)
-                : pageTabs.height - 8 + artwork.height
+                : keyCab.isPowerDistrict ? pageTabs.height : pageTabs.height - 8 + artwork.height
             Layout.minimumHeight: Layout.preferredHeight
             Layout.maximumHeight: Layout.preferredHeight
             Layout.topMargin: root.stateInfoFromRoster ? 0 : drivingArea.Layout.topMargin
@@ -1273,6 +1288,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.stateInfoFromRoster ? parent.width : drivingSliders.width
+                visible: !keyCab.isPowerDistrict
                 spacing: 0
                 Label {
                     Layout.fillWidth: true

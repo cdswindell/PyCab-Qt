@@ -8,6 +8,7 @@ from pytrain.pdi.base_req import BaseReq
 from pytrain.protocol.multibyte.multibyte_constants import TMCC2RailSoundsDialogControl
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReq, RampSpeedReqBase
 
+from ..profiles import equipment_flag
 from ..actions import cab_action
 from ..adapters.commands import PyTrainCabCommandAdapter
 from ..adapters.state import PyTrainCabStateAdapter
@@ -56,6 +57,8 @@ class CabIntent:
 
     def send_if_current(self, is_current, **_kwargs):
         state = live_target(self.scope, self.address, self.expected)
+        if equipment_flag(state, "is_power_district") and self.method != "set_block_power":
+            return
         if not is_current():
             raise CommandCanceled("Canceled while resolving the cab target")
         if self.method == "set_speed_limit":
@@ -91,13 +94,16 @@ class CabThrottleIntent:
         return self.send_if_current(lambda: True, **kwargs)
 
     def send_if_current(self, is_current, **kwargs):
-        live_target(self.scope, self.address, self.expected)
+        state = live_target(self.scope, self.address, self.expected)
+        if equipment_flag(state, "is_power_district"):
+            return
         request = RampSpeedReq(self.address, self.target_speed, self.scope)
         send_if_current(request, is_current, **kwargs)
 
 
 _MUTATIONS = frozenset(
     {
+        "set_block_power",
         "accessory_engine_command",
         "set_relative_speed",
         "set_speed",
@@ -152,6 +158,10 @@ class QueuedCabCommands:
         return partial(self._submit, name) if name in _MUTATIONS else getattr(self._view, name)
 
     def _supports(self, name, args):
+        if self._view.is_power_district:
+            return name == "set_block_power" and getattr(self.state, "mode", None) == 0
+        if name == "set_block_power":
+            return False
         if name in {"perform", "perform_hold"}:
             action = cab_action(args[0]) if isinstance(args[0], str) else args[0]
             return (

@@ -446,6 +446,8 @@ class CabController(QObject):
         return find_file(filename, places=(Path.cwd(), ENGINE_IMAGES_CACHE_DIR))
 
     def _resolve_artwork_files(self, state) -> tuple[str | None, str]:
+        if equipment_flag(state, "is_power_district"):
+            return find_file("LCS-BPC2-6-81640.jpg"), "device"
         path = self._custom_artwork(state)
         if path:
             return path, "custom"
@@ -461,8 +463,11 @@ class CabController(QObject):
             tmcc_id=getattr(state, "tmcc_id", 0),
             bt_id=getattr(state, "bt_id", ""),
             engine_type_enum=getattr(state, "engine_type_enum", None),
+            is_power_district=equipment_flag(state, "is_power_district"),
         )
         key = ("engine", getattr(state, "scope", None), identity.tmcc_id, identity.bt_id, identity.engine_type_enum)
+        if identity.is_power_district:
+            key += ("bpc2",)
         return self._assets.request(key, lambda: self._resolve_artwork_files(identity), (None, "generic"))
 
     def _action_model(self, group: str, *, volume: bool = False) -> list[dict]:
@@ -746,6 +751,29 @@ class CabController(QObject):
             self.scope == "ENGINE" and self._command_port is not None and self._command_port.controller_type_key == "r"
         )
 
+    @Property(bool, notify=stateChanged)
+    def isPowerDistrict(self) -> bool:
+        state = self._state_port.state if self._state_port is not None else None
+        return equipment_flag(state, "is_power_district")
+
+    @Property(bool, notify=stateChanged)
+    def powerDistrictSupported(self) -> bool:
+        state = self._state_port.state if self._state_port is not None else None
+        return self.isPowerDistrict and getattr(state, "mode", None) == 0
+
+    @Property(int, notify=stateChanged)
+    def powerState(self) -> int:
+        state = self._state_port.state if self._state_port is not None else None
+        if not self.isPowerDistrict or state is None:
+            return -1
+        known = any(getattr(state, field, None) is not None for field in ("aux1", "aux2"))
+        return 1 if state.is_aux_on else 0 if known else -1
+
+    @Slot(bool)
+    def setBlockPower(self, on: bool) -> None:
+        if self._command_port is not None:
+            self._command_port.set_block_power(on)
+
     @Property(bool, notify=configurationChanged)
     def isTransformer(self) -> bool:
         return self._command_port is not None and self._command_port.is_transformer
@@ -788,7 +816,7 @@ class CabController(QObject):
     def infoModel(self) -> list[dict]:
         """Mirror ControllerView's six-field state summary without GuiZero dependencies."""
         state = self._state_port.state if self._state_port is not None else None
-        if state is None:
+        if state is None or self.isPowerDistrict:
             return []
 
         speeds = getattr(state, "speeds", (None, None, None, None))

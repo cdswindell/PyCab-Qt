@@ -31,6 +31,8 @@ def equipment_flag(state, flag: str) -> bool:
         return False
     if bool(getattr(state, flag, False)):
         return True
+    if flag == "is_power_district":
+        return bool(getattr(getattr(state, "parent", None), "is_bpc2", False))
     if getattr(state, "scope", None) == CommandScope.TRAIN:
         head = getattr(state, "head", None)
         head_type = getattr(head, "engine_type", None)
@@ -90,6 +92,20 @@ def resolve_engine_control_profile(
             control_type="NA",
             type_key=type_key,
             is_legacy=False,
+            has_throttle=False,
+            supports_momentum=False,
+            supports_train_brake=False,
+            supports_quilling_horn=False,
+            supports_speed_limit=False,
+            analog_modes=(),
+        )
+
+    if equipment_flag(state, "is_power_district"):
+        return EngineControlProfile(
+            engine_type="POWER_DISTRICT",
+            control_type="Lionel LCS BPC2",
+            type_key="bpc2",
+            is_legacy=bool(getattr(state, "is_legacy", False)),
             has_throttle=False,
             supports_momentum=False,
             supports_train_brake=False,

@@ -12,6 +12,8 @@ from weakref import WeakSet
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
+from ..profiles import equipment_flag
+
 from pytrain.db.accessory_state import AccessoryState
 from pytrain.db.component_state import ComponentState, ComponentStateDict
 from pytrain.db.component_state_store import ComponentStateStore
@@ -82,6 +84,19 @@ class _InfoReader:
         return [{"label": label, "value": str(value) if value not in (None, "") else "—"} for label, value in values]
 
     def _details(self, state: EngineState) -> tuple[list[dict], list[dict]]:
+        if equipment_flag(state, "is_power_district"):
+            return self._rows(
+                (
+                    (
+                        "Power",
+                        "On"
+                        if state.is_aux_on
+                        else "Off"
+                        if any(getattr(state, key, None) is not None for key in ("aux1", "aux2"))
+                        else "Unknown",
+                    ),
+                )
+            ), []
         speed, target, limit, maximum = state.speeds
         live = self._rows(
             (
@@ -142,7 +157,10 @@ class _InfoReader:
         data = state.comp_data if state is not None else None
         result = {}
         for key, _label, attribute, _options, _command in _FIELDS:
-            if scope == CommandScope.ACC and key not in {"name", "number"}:
+            if (scope == CommandScope.ACC or equipment_flag(state, "is_power_district")) and key not in {
+                "name",
+                "number",
+            }:
                 continue
             if scope == CommandScope.TRAIN and key in {"control", "sound"}:
                 continue
@@ -168,7 +186,10 @@ class _InfoReader:
                 number = format_road_number(state.road_number)
             accessory_identity = {"name": name, "number": number} | self._accessory_saved_values
         for key, label, attribute, options, _ in _FIELDS:
-            if self._scope == CommandScope.ACC and key not in {"name", "number"}:
+            if (self._scope == CommandScope.ACC or equipment_flag(state, "is_power_district")) and key not in {
+                "name",
+                "number",
+            }:
                 continue
             if self._scope == CommandScope.TRAIN and key in {"control", "sound"}:
                 continue
@@ -255,11 +276,15 @@ class _InfoReader:
             )
         )
 
-    def _relay_configuration(self, state) -> tuple[str, list[dict], AccessoryState | None]:
-        if self._scope != CommandScope.ACC or self._device_kind not in {"", "ASC2", "BPC2"}:
+    def _relay_configuration(self, state) -> tuple[str, list[dict], ComponentState | None]:
+        if self._scope not in {CommandScope.ACC, CommandScope.TRAIN} or self._device_kind not in {"", "ASC2", "BPC2"}:
             return "", [], state
         device = None
-        if self._device_kind:
+        if self._scope == CommandScope.TRAIN:
+            if not equipment_flag(state, "is_power_district"):
+                return "", [], state
+            device = BPC2
+        elif self._device_kind:
             device = ASC2 if self._device_kind == "ASC2" else BPC2
         elif isinstance(state, AccessoryState):
             if state.is_asc2:
@@ -270,7 +295,7 @@ class _InfoReader:
             return "", [], state
 
         occupant = next(
-            (item for item in occupants_of(self._id, scope=CommandScope.ACC) if item.device.key == device.key),
+            (item for item in occupants_of(self._id, scope=self._scope) if item.device.key == device.key),
             None,
         )
         board_state = occupant.state if occupant is not None and occupant.state is not None else state
@@ -338,7 +363,10 @@ class _InfoReader:
             status = "This address is not in the roster."
 
         live, membership = (
-            self._details(state) if isinstance(state, EngineState) and state.comp_data is not None else ([], [])
+            self._details(state)
+            if isinstance(state, EngineState)
+            and (state.comp_data is not None or equipment_flag(state, "is_power_district"))
+            else ([], [])
         )
         irda_state = (
             self._related_state(CommandScope.IRDA, self._id, create=False)

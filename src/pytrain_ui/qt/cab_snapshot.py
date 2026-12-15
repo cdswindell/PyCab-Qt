@@ -81,6 +81,14 @@ class CabSnapshot:
                 fields = {
                     key: getattr(state, key, None)
                     for key in (
+                        "is_power_district",
+                        "mode",
+                        "parent_id",
+                        "port",
+                        "is_aux_on",
+                        "is_aux_off",
+                        "aux1",
+                        "aux2",
                         "scope",
                         "tmcc_id",
                         "is_deleted",
@@ -121,6 +129,7 @@ class CabSnapshot:
                         "is_remote_ramping",
                     )
                 }
+                fields["is_power_district"] = equipment_flag(state, "is_power_district")
                 fields.update(
                     {
                         key: equipment_flag(state, key)

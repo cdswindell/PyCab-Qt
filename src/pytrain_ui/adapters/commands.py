@@ -35,7 +35,32 @@ class PyTrainCabCommandAdapter:
         self._state_adapter = state_adapter
         self._request_sender = request_sender
 
+    @property
+    def is_power_district(self) -> bool:
+        return equipment_flag(self.state, "is_power_district")
+
+    def set_block_power(self, on: bool) -> bool:
+        state = self.state
+        if not self.is_power_district or state.scope != CommandScope.TRAIN or getattr(state, "mode", None) != 0:
+            return False
+        command = TMCC2EngineCommandEnum.AUX1_OPTION_ONE if on else TMCC2EngineCommandEnum.AUX2_OPTION_ONE
+        self._send(CommandReq.build(command, state.tmcc_id, scope=state.scope), repeat=2)
+        return True
+
     def _send(self, request, **kwargs) -> None:
+        if self.is_power_district and getattr(request, "command", None) != TMCC1HaltCommandEnum.HALT:
+            if (
+                getattr(self.state, "mode", None) != 0
+                or self.state.scope != CommandScope.TRAIN
+                or getattr(request, "scope", None) != CommandScope.TRAIN
+                or getattr(request, "address", None) != self.state.tmcc_id
+                or getattr(request, "command", None)
+                not in {
+                    TMCC2EngineCommandEnum.AUX1_OPTION_ONE,
+                    TMCC2EngineCommandEnum.AUX2_OPTION_ONE,
+                }
+            ):
+                return
         if self._request_sender is None:
             request.send(**kwargs)
         else:
@@ -98,6 +123,8 @@ class PyTrainCabCommandAdapter:
     @property
     def controller_type_key(self) -> str:
         state = self.state
+        if self.is_power_district:
+            return "bpc2"
         if equipment_flag(state, "is_diesel"):
             return "d"
         if equipment_flag(state, "is_steam"):
@@ -128,6 +155,8 @@ class PyTrainCabCommandAdapter:
         )
 
     def set_relative_speed(self, speed: int) -> None:
+        if self.is_power_district:
+            return
         speed = max(-5, min(5, int(speed)))
         state = self.state
         self._send(
@@ -135,6 +164,8 @@ class PyTrainCabCommandAdapter:
         )
 
     def set_speed(self, speed: int) -> None:
+        if self.is_power_district:
+            return
         if self.is_cab1:
             self.set_relative_speed(speed)
             return
@@ -151,6 +182,8 @@ class PyTrainCabCommandAdapter:
             self._send(RampSpeedReq(state.tmcc_id, speed, state.scope))
 
     def set_speed_preset(self, name: str, with_dialog: bool = False) -> None:
+        if self.is_power_district:
+            return
         state = self.state
         if self.is_cab1 or not state.has_throttle:
             return
@@ -375,6 +408,8 @@ class PyTrainCabCommandAdapter:
         self.perform("tower_chatter")
 
     def supports_named(self, name: str) -> bool:
+        if self.is_power_district:
+            return False
         try:
             self._command_enum_for(name).by_name(name, raise_exception=True)
         except (KeyError, ValueError):
@@ -382,6 +417,8 @@ class PyTrainCabCommandAdapter:
         return True
 
     def supports_effect(self, name: str) -> bool:
+        if self.is_power_district:
+            return False
         if not self.state.is_legacy:
             return False
         try:
@@ -506,6 +543,8 @@ class PyTrainCabCommandAdapter:
         return TMCC1EngineCommandEnum.by_name(steam_fallbacks.get(name, name))
 
     def supports_panel_command(self, name: str) -> bool:
+        if self.is_power_district:
+            return False
         return self._panel_command(name) is not None
 
     def play_dialog(self, name: str) -> bool:
