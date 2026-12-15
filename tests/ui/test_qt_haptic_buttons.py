@@ -200,6 +200,7 @@ faulthandler.dump_traceback_later(5, repeat=True)
 from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target
 from tests.ui.accessory_haptic_sequence import accessory_haptic_sequence, AccessoryResponseReceipt
 import json
+from types import SimpleNamespace
 completed = []
 from PySide6.QtCore import QSettings, QTemporaryDir
 from pytrain_ui.qt import haptics as haptics_module
@@ -438,7 +439,15 @@ def factory(argv):
                       on_failure=failures.append)
     return app
 """
-    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(
+    # This scenario seeds a Base accessory, not personal configured accessories.
+    + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :]
+    .replace(
+        'with patch("PySide6.QtGui.QGuiApplication"',
+        'with patch("pytrain.accessories.configured_accessory.ConfiguredAccessorySet.from_file", '
+        "return_value=SimpleNamespace(configured_all=lambda: [])), "
+        'patch("PySide6.QtGui.QGuiApplication"',
+    )
+    .replace(
         "assert result == 0",
         'assert result == 0\nassert completed == [True], "Haptic native checks did not complete"',
     )
