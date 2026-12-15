@@ -32,6 +32,8 @@ faulthandler.dump_traceback_later(15, repeat=True)
 phase("child-enter")
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from weakref import ref
+from tests.ui.paint_receipts import PaintReceipts
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
 from PySide6.QtCore import QObject, QTimer, QPointF, Qt, QSettings, qInstallMessageHandler
@@ -156,6 +158,49 @@ def capture(request, **kwargs):
         store.get_state(CommandScope.ACC, 26).update(Amc2Req(request.as_bytes))
 
 
+def finish_layout_observers(actions, failures=None):
+    # Active cancellation wins; otherwise cleanup cancellation propagates even
+    # over an ordinary body failure. Ordinary cleanup never replaces that body.
+    active = sys.exception()
+    primary = active
+    if primary is None and failures:
+        primary = next((error for error in reversed(failures) if isinstance(error, BaseException)), None)
+    problems = []
+    for name, action in actions:
+        try:
+            if action() is False:
+                raise RuntimeError(name + " disconnect returned False")
+        except BaseException as error:
+            problems.append((name, error))
+            if failures is not None:
+                failures.append(error)
+    if not problems:
+        if primary is not active and isinstance(primary, (KeyboardInterrupt, SystemExit)):
+            raise primary
+        return
+    cancellation = lambda error: isinstance(error, (KeyboardInterrupt, SystemExit))
+    if cancellation(primary):
+        selected = primary
+        propagate = selected is not active
+    else:
+        selected = next((error for _name, error in problems if cancellation(error)), None)
+        if selected is not None:
+            propagate = True
+        elif primary is not None:
+            selected, propagate = primary, False
+        else:
+            selected, propagate = problems[0][1], True
+    notes = ([] if primary is None else [("body failure", primary)]) + problems
+    for name, error in notes:
+        if error is not selected:
+            try:
+                selected.add_note(name + ": " + repr(error))
+            except BaseException:
+                pass
+    if propagate:
+        raise selected
+
+
 def app_factory(argv):
     phase("application-factory-enter")
     app = QGuiApplication(argv)
@@ -163,6 +208,7 @@ def app_factory(argv):
 
     def checks():
         phase("checks-enter")
+        paints = None
         try:
             window = native_window(app, "layout")
             if len(sys.argv) > 2:
@@ -224,6 +270,66 @@ def app_factory(argv):
                         return None
                     return items
                 wait_for_native_layout(window, current_items, timeout=2)
+
+            paints = PaintReceipts()
+            # Direct render callbacks perform primitive locked bookkeeping only.
+            window.afterSynchronizing.connect(paints.synchronized, Qt.ConnectionType.DirectConnection)
+            window.frameSwapped.connect(paints.swapped, Qt.ConnectionType.DirectConnection)
+            def committed_paint():
+                generation = paints.commit()
+                window.update()
+                wait_until(lambda: paints.complete(generation))
+
+            def open_accessory_detail(key):
+                # This existing caller transitions from the catalog's empty detail.
+                # A prior model or Ready view cannot acknowledge its new publication.
+                before_revision = controller.detailsRevision
+                receipts = []
+                owner_ref = ref(controller)
+                def published():
+                    owner = owner_ref()
+                    if owner is not None:
+                        receipts.append((owner.detailsRevision, owner.detail.get("key")))
+                controller.detailChanged.connect(published)
+                try:
+                    controller.openAccessory(key)
+                    def current_view():
+                        detail = controller.detail
+                        revision = controller.detailsRevision
+                        if (detail.get("key") != key or not any(actual_revision > before_revision
+                                and actual_revision == revision and actual_key == key
+                                for actual_revision, actual_key in receipts)
+                                or pane.property("loadedAccessoryKey") != key):
+                            return None
+                        try:
+                            header = named("layoutAccessoryHeader", pane)
+                        except StopIteration:
+                            return None
+                        root = header.parentItem()
+                        loader = root.parentItem()
+                        if not evaluate("status === Loader.Ready && item !== null", loader):
+                            return None
+                        if loader.property("item") is not root or root.property("controller") is not controller:
+                            return None
+                        accessory = root.property("accessory")
+                        if hasattr(accessory, "toVariant"):
+                            accessory = accessory.toVariant()
+                        return root if accessory == detail else None
+                    wait_until(lambda: current_view() is not None)
+                    def current_geometry():
+                        current = current_view()
+                        if current is None:
+                            raise StopIteration
+                        return [current]
+                    settle_geometry(current_geometry)
+                    view = current_view()
+                    committed_paint()
+                    if view is None or current_view() is not view:
+                        raise AssertionError("The current accessory view changed during committed paint")
+                    return view
+                finally:
+                    finish_layout_observers((("detail publication", lambda:
+                        controller.detailChanged.disconnect(published)),), failures)
 
             def motor_geometry():
                 boards = named("layoutMotorBoards", pane)
@@ -780,8 +886,7 @@ def app_factory(argv):
             assert header.property("contentItem").property("truncated") is False, "The title must fit a narrow pane"
             window.setWidth(800 * len(panes))
             settle_geometry("layoutTileGrid", "layoutPanelChooser")
-            controller.openAccessory("configured:loader")
-            pump_events(100)
+            open_accessory_detail("configured:loader")
             assert controller.detail["operations"][-1]["imageSource"].endswith("smoke-fluid.png")
             fixed_controls = named("layoutOperatingControls", pane)
             assert fixed_controls.property("controlsOnly")
@@ -1187,8 +1292,15 @@ def app_factory(argv):
             traceback.print_exc()
             failures.append(error)
         finally:
-            phase("application-exit-request", bool(failures))
-            app.exit(1 if failures else 0)
+            retirements = []
+            if paints is not None:
+                retirements.extend((
+                    ("paint synchronization", lambda: window.afterSynchronizing.disconnect(paints.synchronized)),
+                    ("paint swap", lambda: window.frameSwapped.disconnect(paints.swapped))))
+            retirements.extend((
+                ("exit phase", lambda: phase("application-exit-request", bool(failures))),
+                ("application exit", lambda: app.exit(1 if failures else 0))))
+            finish_layout_observers(retirements, failures)
 
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'layout'),
@@ -1236,6 +1348,92 @@ phase("run-layout-return")
 assert not failures, failures
 assert code == 0, code
 """
+
+
+# Only this separate control delays the production callback in copied QML.
+# The ordinary Layout scenario loads unchanged QML and remains automatic.
+# noinspection SpellCheckingInspection
+LAYOUT_DETAIL_HELD_CHILD = (
+    LAYOUT_CHILD.replace(
+        "from tempfile import TemporaryDirectory",
+        r"""from tempfile import TemporaryDirectory
+from pathlib import Path
+import shutil
+import pytrain_ui.qt.app as qt_app
+qml_directory = TemporaryDirectory(prefix="layout-detail-control-")
+diagnostic_qml = Path(qml_directory.name) / "qml"
+shutil.copytree(Path(qt_app.__file__).parent / "qml", diagnostic_qml)
+pane_qml = diagnostic_qml / "LayoutPane.qml"
+qml = pane_qml.read_text().replace('    property string loadedAccessoryKey: ""',
+    '    property string loadedAccessoryKey: ""\n'
+    '    property bool diagnosticHoldAccessoryLoad: false\n'
+    '    property bool diagnosticAccessoryLoadPending: false\n'
+    '    onDiagnosticHoldAccessoryLoadChanged: {\n'
+    '        if (!diagnosticHoldAccessoryLoad && diagnosticAccessoryLoadPending) Qt.callLater(root.loadAccessory)\n'
+    '    }')
+qml = qml.replace('    function loadAccessory() {',
+    '    function loadAccessory() {\n'
+    '        if (diagnosticHoldAccessoryLoad) { diagnosticAccessoryLoadPending = true; return }\n'
+    '        diagnosticAccessoryLoadPending = false')
+qml = qml.replace('                id: detailLoader',
+    '                id: detailLoader\n                objectName: "diagnosticDetailLoader"')
+pane_qml.write_text(qml)""",
+        1,
+    )
+    .replace(
+        '    patch.object(type(base_state), "base_name", layout_name_value),',
+        '    patch("pytrain_ui.qt.app.files", return_value=diagnostic_qml),\n'
+        '    patch.object(type(base_state), "base_name", layout_name_value),',
+        1,
+    )
+    .replace(
+        "                    controller.openAccessory(key)",
+        r"""                    pane.setProperty("diagnosticHoldAccessoryLoad", True)
+                    controller.openAccessory(key)
+                    wait_until(lambda: any(actual_revision > before_revision and actual_key == key
+                                           for actual_revision, actual_key in receipts))
+                    # Retain the old 100 ms sample only as a separate negative control.
+                    pump_events(100)
+                    loader = named("diagnosticDetailLoader", pane)
+                    assert pane.property("diagnosticAccessoryLoadPending")
+                    assert pane.property("loadedAccessoryKey") != key
+                    assert not evaluate("status === Loader.Ready", loader) and loader.property("item") is None
+                    print("DETAIL_PUBLISHED_WITHOUT_VIEW", key, flush=True)
+                    pane.setProperty("diagnosticHoldAccessoryLoad", False)""",
+        1,
+    )
+    .replace(
+        '            open_accessory_detail("configured:loader")',
+        '            diagnostic_view = open_accessory_detail("configured:loader")\n'
+        '            loader = named("diagnosticDetailLoader", pane)\n'
+        '            assert pane.property("loadedAccessoryKey") == "configured:loader"\n'
+        '            assert evaluate("status === Loader.Ready", loader)\n'
+        '            assert loader.property("item") is diagnostic_view\n'
+        '            bound = diagnostic_view.property("accessory")\n'
+        '            bound = bound.toVariant() if hasattr(bound, "toVariant") else bound\n'
+        "            assert bound == controller.detail\n"
+        '            assert not qml_warnings, "\\n".join(qml_warnings)\n'
+        '            print("CURRENT_DETAIL_VIEW_READY", flush=True)\n'
+        '            print("LAYOUT_NATIVE_OK")\n'
+        "            return",
+        1,
+    )
+)
+
+
+@pytest.mark.qt_gui
+def test_layout_detail_publication_cannot_acknowledge_a_deferred_accessory_view():
+    result = subprocess.run(
+        [sys.executable, "-c", LAYOUT_DETAIL_HELD_CHILD, "1"],
+        env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+        capture_output=True,
+        text=True,
+        timeout=NATIVE_PROCESS_WATCHDOG_SECONDS,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DETAIL_PUBLISHED_WITHOUT_VIEW configured:loader" in result.stdout
+    assert "CURRENT_DETAIL_VIEW_READY" in result.stdout
 
 
 @pytest.mark.qt_gui
@@ -1327,3 +1525,371 @@ def test_geometry_boundary_preserves_unrelated_context_errors():
     with pytest.raises(AttributeError) as caught:
         boundary("required")
     assert caught.value is error
+
+
+def accessory_detail_boundary(namespace: dict[str, Any]) -> Callable[[str], Any]:
+    definition = next(
+        node
+        for node in ast.walk(ast.parse(LAYOUT_CHILD))
+        if isinstance(node, ast.FunctionDef) and node.name == "open_accessory_detail"
+    )
+    # Exercise the exact child orchestration with plain graphics observations.
+    namespace.setdefault("failures", [])
+    namespace["finish_layout_observers"] = layout_observer_cleanup()
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), "<accessory detail sequence>", "exec"), namespace)
+    return namespace["open_accessory_detail"]
+
+
+class DetailControllerDouble:
+    def __init__(self):
+        self.detailsRevision = 1
+        self.detail = {"key": "previous"}
+        self.detailChanged = Mock()
+        self.openAccessory = Mock()
+
+
+@pytest.mark.parametrize("lose_view_after_paint", [False, True])
+def test_accessory_detail_boundary_reacquires_current_view_through_layout_and_paint(lose_view_after_paint):
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    pane, header, root, loader = Mock(), Mock(), Mock(), Mock()
+    header.parentItem.return_value = root
+    root.parentItem.return_value = loader
+    current = {"key": "configured:loader", "name": "Current"}
+    prior = {"key": "previous"}
+    loaded, ready, binding = ["previous"], [False], [prior]
+    item: list[object | None] = [None]
+    calls = []
+    pane.property.side_effect = lambda _name: loaded[0]
+    loader.property.side_effect = lambda _name: item[0]
+    root.property.side_effect = lambda name: controller if name == "controller" else binding[0]
+    controller.detailChanged.connect.side_effect = lambda _callback: calls.append("connect")
+
+    def opened(key):
+        calls.append("open")
+        assert key == "configured:loader"
+        controller.detailsRevision = 2
+        controller.detail = current
+        controller.detailChanged.connect.call_args.args[0]()
+        calls.append("publication")
+
+    controller.openAccessory.side_effect = opened
+    named = Mock(return_value=header)
+
+    def wait(predicate):
+        assert calls == ["connect", "open", "publication"]
+        assert not predicate(), "The previous loaded key must not acknowledge the new detail"
+        loaded[0] = "configured:loader"
+        named.side_effect = StopIteration
+        assert not predicate(), "Publication must not imply the deferred view exists"
+        named.side_effect = None
+        assert not predicate(), "An unready Loader must not acknowledge its item"
+        ready[0] = True
+        item[0] = object()
+        assert not predicate(), "A different item must not acknowledge the current root"
+        item[0] = root
+        assert not predicate(), "The current item must bind the current accessory model"
+        binding[0] = current
+        assert predicate()
+        calls.append("view ready")
+
+    replacement = Mock()
+    replacement.parentItem.return_value = loader
+    replacement.property.side_effect = root.property.side_effect
+
+    def settled(resolve):
+        assert resolve() == [root]
+        assert calls[-1] == "view ready"
+        named.side_effect = StopIteration
+        with pytest.raises(StopIteration):
+            resolve()
+        named.side_effect = None
+        header.parentItem.return_value = replacement
+        item[0] = replacement
+        assert resolve() == [replacement], "Geometry must reacquire a replaced current view"
+        calls.append("layout")
+
+    def paint():
+        calls.append("paint")
+        if lose_view_after_paint:
+            named.side_effect = StopIteration
+
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": pane,
+            "ref": ref,
+            "named": named,
+            "evaluate": lambda _expression, actual: ready[0] if actual is loader else False,
+            "wait_until": wait,
+            "settle_geometry": settled,
+            "committed_paint": paint,
+        }
+    )
+    if lose_view_after_paint:
+        with pytest.raises(AssertionError, match="current accessory view changed during committed paint"):
+            boundary("configured:loader")
+    else:
+        assert boundary("configured:loader") is replacement
+    assert calls == ["connect", "open", "publication", "view ready", "layout", "paint"]
+    controller.detailChanged.disconnect.assert_called_once_with(controller.detailChanged.connect.call_args.args[0])
+
+
+def test_accessory_detail_boundary_rejects_a_cached_prior_revision_without_a_current_publication():
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    controller.detail = {"key": "configured:loader"}
+    layout, paint = Mock(), Mock()
+
+    def wait(predicate):
+        assert not predicate()
+        raise AssertionError("No current detail publication")
+
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": Mock(),
+            "ref": ref,
+            "wait_until": wait,
+            "settle_geometry": layout,
+            "committed_paint": paint,
+        }
+    )
+    with pytest.raises(AssertionError, match="No current detail publication"):
+        boundary("configured:loader")
+    layout.assert_not_called()
+    paint.assert_not_called()
+    controller.detailChanged.disconnect.assert_called_once()
+
+
+def test_accessory_detail_boundary_preserves_loader_context_errors_and_disconnects_observation():
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    pane = Mock()
+    pane.property.return_value = "configured:loader"
+    error = RuntimeError("Retired Loader context")
+
+    def opened(_key):
+        controller.detailsRevision = 2
+        controller.detail = {"key": "configured:loader"}
+        controller.detailChanged.connect.call_args.args[0]()
+
+    controller.openAccessory.side_effect = opened
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": pane,
+            "ref": ref,
+            "named": Mock(side_effect=error),
+            "wait_until": lambda predicate: predicate(),
+        }
+    )
+    with pytest.raises(RuntimeError) as caught:
+        boundary("configured:loader")
+    assert caught.value is error
+    controller.detailChanged.disconnect.assert_called_once()
+
+
+def layout_observer_cleanup() -> Callable[..., Any]:
+    definition = next(
+        node
+        for node in ast.parse(LAYOUT_CHILD).body
+        if isinstance(node, ast.FunctionDef) and node.name == "finish_layout_observers"
+    )
+    namespace: dict[str, Any] = {"sys": sys}
+    exec(
+        compile(
+            ast.fix_missing_locations(ast.Module(body=[definition], type_ignores=[])),
+            "<actual Layout observer retirement>",
+            "exec",
+        ),
+        namespace,
+    )
+    return namespace["finish_layout_observers"]
+
+
+@pytest.mark.parametrize("primary", [None, AssertionError("original publication failure")])
+@pytest.mark.parametrize("failure", [False, RuntimeError("disconnect"), KeyboardInterrupt(), SystemExit(4)])
+def test_actual_detail_cleanup_cancellation_wins_but_ordinary_cleanup_preserves_body(primary, failure):
+    from weakref import ref
+
+    controller = DetailControllerDouble()
+    controller.detailChanged.disconnect.side_effect = None if failure is False else failure
+    controller.detailChanged.disconnect.return_value = failure
+    pane, header, root, loader = Mock(), Mock(), Mock(), Mock()
+    pane.property.return_value = "configured:loader"
+    header.parentItem.return_value = root
+    root.parentItem.return_value = loader
+    loader.property.return_value = root
+    root.property.side_effect = lambda name: controller if name == "controller" else controller.detail
+
+    def opened(_key):
+        controller.detailsRevision = 2
+        controller.detail = {"key": "configured:loader"}
+        controller.detailChanged.connect.call_args.args[0]()
+
+    controller.openAccessory.side_effect = opened
+
+    def wait(predicate):
+        if primary is not None:
+            Mock(side_effect=primary)()
+        assert predicate()
+
+    boundary = accessory_detail_boundary(
+        {
+            "controller": controller,
+            "pane": pane,
+            "ref": ref,
+            "named": Mock(return_value=header),
+            "evaluate": lambda *_args: True,
+            "wait_until": wait,
+            "settle_geometry": Mock(),
+            "committed_paint": Mock(),
+        }
+    )
+    expected = failure if isinstance(failure, (KeyboardInterrupt, SystemExit)) else primary
+    if expected is None:
+        expected = RuntimeError if failure is False else failure
+    expected_type: type[BaseException] = RuntimeError if expected is RuntimeError else type(expected)
+    with pytest.raises(expected_type) as caught:
+        boundary("configured:loader")
+    if not isinstance(expected, type):
+        assert caught.value is expected
+    controller.detailChanged.disconnect.assert_called_once()
+    if primary is not None:
+        assert caught.value.__notes__, "The displaced body or secondary cleanup must remain recorded"
+
+
+@pytest.mark.parametrize("primary", [None, AssertionError("body"), KeyboardInterrupt(), SystemExit(3)])
+@pytest.mark.parametrize("fault", [False, RuntimeError("disconnect"), KeyboardInterrupt(), SystemExit(4)])
+def test_actual_checks_finally_attempts_both_callbacks_and_exit_preserving_primary(primary, fault):
+    tree = ast.parse(LAYOUT_CHILD)
+    checks = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "checks")
+    guarded = next(node for node in checks.body if isinstance(node, ast.Try))
+    actual = compile(
+        ast.fix_missing_locations(ast.Module(body=guarded.finalbody, type_ignores=[])),
+        "<actual Layout checks finally>",
+        "exec",
+    )
+    ledger, failures = [], []
+
+    def synchronized(_callback):
+        ledger.append("synchronization")
+        if fault is False:
+            return False
+        raise fault
+
+    def swapped(_callback):
+        ledger.append("swap")
+
+    namespace = {
+        "paints": SimpleNamespace(synchronized=object(), swapped=object()),
+        "window": SimpleNamespace(
+            afterSynchronizing=SimpleNamespace(disconnect=synchronized),
+            frameSwapped=SimpleNamespace(disconnect=swapped),
+        ),
+        "app": SimpleNamespace(exit=lambda code: ledger.append(("exit", code))),
+        "phase": lambda label, failed: ledger.append((label, failed)),
+        "failures": failures,
+        "finish_layout_observers": layout_observer_cleanup(),
+    }
+
+    def cleanup():
+        exec(actual, namespace)
+
+    if isinstance(primary, (KeyboardInterrupt, SystemExit)):
+        expected = primary
+    elif isinstance(fault, (KeyboardInterrupt, SystemExit)):
+        expected = fault
+    elif primary is not None:
+        expected = primary
+    else:
+        expected = RuntimeError if fault is False else fault
+    expected_type: type[BaseException] = RuntimeError if expected is RuntimeError else type(expected)
+    with pytest.raises(expected_type) as caught:
+        if primary is None:
+            cleanup()
+        else:
+            try:
+                Mock(side_effect=primary)()
+            finally:
+                cleanup()
+    if not isinstance(expected, type):
+        assert caught.value is expected
+    assert ledger == ["synchronization", "swap", ("application-exit-request", True), ("exit", 1)]
+
+
+def test_observer_cleanup_attempts_exit_after_second_callback_failure_and_keeps_cancellation():
+    cleanup = layout_observer_cleanup()
+    cancellation = KeyboardInterrupt()
+    later = Mock()
+    with pytest.raises(KeyboardInterrupt) as caught:
+        cleanup(
+            (
+                ("first", Mock(side_effect=ValueError("first"))),
+                ("second", Mock(side_effect=cancellation)),
+                ("exit", later),
+            )
+        )
+    assert caught.value is cancellation
+    later.assert_called_once_with()
+
+
+def test_held_layout_control_retains_original_qml_warning_oracle_before_return():
+    tree = ast.parse(LAYOUT_DETAIL_HELD_CHILD)
+    checks = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "checks")
+    guarded = next(node for node in checks.body if isinstance(node, ast.Try))
+    early = next(index for index, node in enumerate(guarded.body) if isinstance(node, ast.Return))
+    preceding = guarded.body[:early]
+    warnings = [
+        node
+        for node in preceding
+        if isinstance(node, ast.Assert)
+        and isinstance(node.test, ast.UnaryOp)
+        and isinstance(node.test.operand, ast.Name)
+        and node.test.operand.id == "qml_warnings"
+    ]
+    assert len(warnings) == 1
+    with pytest.raises(AssertionError, match="unexpected QML warning"):
+        exec(
+            compile(
+                ast.fix_missing_locations(ast.Module(body=warnings, type_ignores=[])),
+                "<original warning oracle before held return>",
+                "exec",
+            ),
+            {"qml_warnings": ["unexpected QML warning"]},
+        )
+
+
+def test_saved_body_failure_survives_cleanup_and_exit_when_except_has_returned():
+    primary = AssertionError("original body")
+    failures = [primary]
+    later = Mock()
+    layout_observer_cleanup()((("disconnect", Mock(side_effect=RuntimeError("close"))), ("exit", later)), failures)
+    assert failures[0] is primary and len(failures) == 2
+    assert primary.__notes__
+    later.assert_called_once_with()
+
+
+@pytest.mark.parametrize("cancellation", [KeyboardInterrupt(), SystemExit(4)])
+def test_saved_ordinary_body_does_not_suppress_cleanup_cancellation(cancellation):
+    body = AssertionError("saved body")
+    failures = [body]
+    later = Mock()
+    with pytest.raises(type(cancellation)) as caught:
+        layout_observer_cleanup()((("disconnect", Mock(side_effect=cancellation)), ("exit", later)), failures)
+    assert caught.value is cancellation and failures == [body, cancellation]
+    assert cancellation.__notes__ and "saved body" in cancellation.__notes__[-1]
+    later.assert_called_once_with()
+
+
+@pytest.mark.parametrize("cancellation", [KeyboardInterrupt(), SystemExit(4)])
+def test_saved_cancellation_still_propagates_after_healthy_cleanup(cancellation):
+    later = Mock()
+    with pytest.raises(type(cancellation)) as caught:
+        layout_observer_cleanup()((("exit", later),), [cancellation])
+    assert caught.value is cancellation
+    later.assert_called_once_with()
