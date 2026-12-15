@@ -449,7 +449,12 @@ def factory(argv):
 @pytest.mark.parametrize("case", ["roster-mouse", "roster-touch", "route-edit", "availability"])
 def test_roster_feedback_and_route_editor_button_availability(case):
     root = Path(__file__).resolve().parents[2]
-    environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE=case)
+    environment = dict(
+        os.environ,
+        QT_QPA_PLATFORM="offscreen",
+        QT_QUICK_BACKEND="software",
+        HAPTIC_CASE=case,
+    )
     try:
         result = subprocess.run(
             [sys.executable, "-c", ROSTER_HAPTIC_CHILD],
@@ -491,14 +496,33 @@ ready_accessory_target = withhold_accessory_target
     )
     root = Path(__file__).resolve().parents[2]
     try:
-        result = subprocess.run(
-            [sys.executable, "-c", source],
-            cwd=root,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE="roster-mouse"),
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        if os.environ.get("PYTRAIN_QT_HAPTIC_NEGATIVE_DIAGNOSTIC") == "1":
+            from tests.ui.native_haptic_negative_diagnostic import run_observed_negative
+
+            result = run_observed_negative(
+                source,
+                root=root,
+                environment=dict(
+                    os.environ,
+                    QT_QPA_PLATFORM="offscreen",
+                    QT_QUICK_BACKEND="software",
+                    HAPTIC_CASE="roster-mouse",
+                ),
+            )
+        else:
+            result = subprocess.run(
+                [sys.executable, "-c", source],
+                cwd=root,
+                env=dict(
+                    os.environ,
+                    QT_QPA_PLATFORM="offscreen",
+                    QT_QUICK_BACKEND="software",
+                    HAPTIC_CASE="roster-mouse",
+                ),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
     except subprocess.TimeoutExpired as error:
         _fail_roster_timeout(error)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -512,14 +536,20 @@ def test_accessory_haptic_sequence_rejects_noop_input_after_real_display_ready()
     anchor = "click=input_once, response=response)"
     assert ROSTER_HAPTIC_CHILD.count(anchor) == 1
     source = ROSTER_HAPTIC_CHILD.replace(
-        anchor, "click=lambda row: print('WITHHELD_ACCESSORY_INPUT', flush=True), response=response)"
+        anchor,
+        "click=lambda row: print('WITHHELD_ACCESSORY_INPUT', flush=True), response=response)",
     )
     root = Path(__file__).resolve().parents[2]
     try:
         result = subprocess.run(
             [sys.executable, "-c", source],
             cwd=root,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", HAPTIC_CASE="roster-mouse"),
+            env=dict(
+                os.environ,
+                QT_QPA_PLATFORM="offscreen",
+                QT_QUICK_BACKEND="software",
+                HAPTIC_CASE="roster-mouse",
+            ),
             capture_output=True,
             text=True,
             timeout=30,
