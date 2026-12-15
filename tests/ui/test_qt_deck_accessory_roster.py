@@ -610,10 +610,8 @@ def exercise():
                 edit = named(row,"accessoryEditButton")
                 assert edit.property("text") == "✎" and edit.width() >= (64 if size == "large" else 70)
                 first_action = next(item for item in descendants(actions) if item.property("action") == "ON")
-                if size == "small":
-                    assert edit.width() > first_action.width(), "Enlarge Edit in the ordinary Mac layout too"
-                else:
-                    assert edit.width() == 64 and first_action.width() >= 70
+                assert abs(edit.width() - first_action.width()) <= 0.5, "Edit and power keys need equal touch areas"
+                assert abs(edit.height() - first_action.height()) <= 0.5
                 inside_row(edit,row)
     for size in ("small","large"):
         preferences.setPreferredSize(size)

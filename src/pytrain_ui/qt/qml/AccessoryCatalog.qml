@@ -195,7 +195,7 @@ RosterPanel {
         if (!root.lcsConfig) return
         const row = controllerRow
         if (row.primaryTmccId && row.lcsAssociations)
-            lcsConfig.openForAddress(row.primaryTmccId, "ACC", row.kind, row.tmccIds)
+            lcsConfig.openForAddress(row.primaryTmccId, row.targetScope || "ACC", row.kind, row.tmccIds)
         else lcsConfig.open()
     }
 
@@ -660,7 +660,7 @@ RosterPanel {
                             Layout.preferredHeight: root.compactRows
                                 ? (root.rowSizeIndex > 0 ? 64 : kind === "TMCC" ? 56 : 58) : 54 * root.rowScale
                             roadNumber: row.modelData.roadNumber || ""
-                            abbreviation: kind === "OPERATING" ? "OP" : kind === "TMCC" ? "ACC" :
+                            abbreviation: row.modelData.targetScope === "TRAIN" ? "TR" : kind === "OPERATING" ? "OP" : kind === "TMCC" ? "ACC" :
                                           kind === "SENSOR" ? "IRDA" : kind
                             tmccId: row.modelData.primaryTmccId
                         }
@@ -753,6 +753,8 @@ RosterPanel {
                                     }
                                 }
                                 controller: root.controller
+                                catalogKey: row.modelData.key
+                                targetScope: row.modelData.targetScope || "ACC"
                                 tmccId: row.modelData.primaryTmccId
                                 deviceKind: row.modelData.kind
                                 action: modelData.key
@@ -782,8 +784,8 @@ RosterPanel {
                         RosterEditButton {
                             objectName: "accessoryEditButton"
                             Layout.fillWidth: !root.compactRows
-                            Layout.minimumWidth: 70
-                            Layout.preferredWidth: root.compactRows ? 70 : 124
+                            Layout.minimumWidth: root.compactRows ? 70 : 0
+                            Layout.preferredWidth: root.compactRows ? 70 : 102
                             Layout.minimumHeight: root.compactRows ? 56 : 0
                             Layout.preferredHeight: root.compactRows ? 56 : 60 * root.rowScale
                             onClicked: { rosterFocus.selectRow(row.modelData); root.editRequested(row.modelData.primaryTmccId, row.modelData.kind) }
@@ -834,8 +836,10 @@ RosterPanel {
                         root.clearPendingMomentary(row.modelData.key)
                         const actions = row.modelData.quickActions
                         const supports = key => actions.some(action => action.key === key && action.enabled !== false)
-                        if (supports("ON") && supports("OFF"))
-                            root.controller.toggleQuickAction(row.modelData.primaryTmccId, row.modelData.kind)
+                        if (supports("ON") && supports("OFF")) {
+                            if (row.modelData.targetScope === "TRAIN") root.controller.toggleQuickActionFor(row.modelData.key)
+                            else root.controller.toggleQuickAction(row.modelData.primaryTmccId, row.modelData.kind)
+                        }
                     }
                 }
             }

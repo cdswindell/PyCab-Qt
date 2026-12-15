@@ -16,7 +16,7 @@ Item {
     property bool stateOff: false
     readonly property Item actionPanel: relay ? quickActions : directActions
     readonly property real actionWidth: Math.floor(Math.max(70, Math.min(92,
-        (details.width - 64 - 24 * entry.quickActions.length) / Math.max(1, entry.quickActions.length))))
+        (details.width - 24 * entry.quickActions.length) / Math.max(1, entry.quickActions.length + 1))))
     readonly property string detailText: operating ? entry.stateSummary || "" : sensor
         ? entry.sensorOption || "Not configured" : relay ? entry.lcsAssociations || "" : ""
 
@@ -49,7 +49,7 @@ Item {
                 secondaryScale: 1.25
                 border.color: root.entry.categoryAccent || "#596574"
                 border.width: 2
-                abbreviation: root.operating ? "OP" : root.entry.kind === "TMCC" ? "ACC"
+                abbreviation: root.entry.targetScope === "TRAIN" ? "TR" : root.operating ? "OP" : root.entry.kind === "TMCC" ? "ACC"
                     : root.sensor ? "IRDA" : root.entry.kind
                 tmccId: root.entry.primaryTmccId
                 roadNumber: root.entry.roadNumber || ""
@@ -151,6 +151,8 @@ Item {
                             }
                         }
                         controller: root.controller
+                        catalogKey: root.entry.key
+                        targetScope: root.entry.targetScope || "ACC"
                         tmccId: root.entry.primaryTmccId
                         deviceKind: root.entry.kind
                         action: modelData.key
@@ -176,9 +178,9 @@ Item {
                 RosterEditButton {
                     largeRow: true
                     objectName: "accessoryEditButton"
-                    Layout.minimumWidth: 64
-                    Layout.maximumWidth: 64
-                    Layout.preferredWidth: 64
+                    Layout.minimumWidth: root.actionWidth
+                    Layout.maximumWidth: root.actionWidth
+                    Layout.preferredWidth: root.actionWidth
                     Layout.minimumHeight: 64
                     Layout.maximumHeight: 64
                     Layout.preferredHeight: 64

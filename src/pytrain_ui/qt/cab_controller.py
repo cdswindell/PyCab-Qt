@@ -409,7 +409,7 @@ class CabController(QObject):
 
     def _artwork_state(self):
         state = self._state_port.state if self._state_port is not None else None
-        if state is not None and state.scope == CommandScope.TRAIN:
+        if state is not None and state.scope == CommandScope.TRAIN and not equipment_flag(state, "is_power_district"):
             head_id = int(getattr(state, "head_tmcc_id", 0) or 0)
             if head_id:
                 head = self._target_state(CommandScope.ENGINE, head_id)

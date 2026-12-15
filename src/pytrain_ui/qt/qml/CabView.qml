@@ -1351,7 +1351,7 @@ Rectangle {
             id: cabStateTiles
             objectName: "cabStateTiles"
             enabled: !bellHornPanel.visible && !root.dialogPanelOpen
-            visible: !root.stateInfoVisible
+            visible: !root.stateInfoVisible && !keyCab.isPowerDistrict
             Layout.fillWidth: true
             Layout.rightMargin: root.deckLayout ? targetSidebar.width + root.gap : 0
             Layout.topMargin: -4

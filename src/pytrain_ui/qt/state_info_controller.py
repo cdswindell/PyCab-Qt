@@ -140,7 +140,7 @@ class _InfoReader:
         return live, membership
 
     @staticmethod
-    def _accessory_identity(state: AccessoryState) -> tuple[str, str]:
+    def _accessory_identity(state: ComponentState) -> tuple[str, str]:
         data = state.comp_data
         reported_name = state.road_name if state.is_road_name else ""
         reported_number = state.road_number if state.is_road_number else ""
@@ -631,9 +631,8 @@ class StateInfoController(QObject, _InfoReader):
             return
         if self._model["inlineIdentity"] and 1 <= tmcc_id <= 98:
             if state is None or not all(self._accessory_identity(state)):
-                self._start_action(
-                    "read", lambda: BaseReq(tmcc_id, PdiCommand.BASE_MEMORY, scope=CommandScope.ACC).send()
-                )
+                scope = self._scope
+                self._start_action("read", lambda: BaseReq(tmcc_id, PdiCommand.BASE_MEMORY, scope=scope).send())
 
     @Slot()
     def close(self) -> None:
@@ -817,8 +816,8 @@ class StateInfoController(QObject, _InfoReader):
             and self._identity_query_generation != self._view_generation
         ):
             self._identity_query_generation = self._view_generation
-            address = self._id
-            self._start_action("read", lambda: BaseReq(address, PdiCommand.BASE_MEMORY, scope=CommandScope.ACC).send())
+            address, scope = self._id, self._scope
+            self._start_action("read", lambda: BaseReq(address, PdiCommand.BASE_MEMORY, scope=scope).send())
 
     @Slot()
     def refreshAvailability(self) -> None:
@@ -932,25 +931,25 @@ class StateInfoController(QObject, _InfoReader):
             self._error = str(exc)
             self.refresh(True)
             return False
-        address = self._id
+        address, scope = self._id, self._scope
         baseline = self._edit_baseline.snapshot() if self._edit_baseline is not None else None
 
         def work():
-            state = ComponentStateStore.get_state(CommandScope.ACC, address, create=False)
+            state = ComponentStateStore.get_state(scope, address, create=False)
             if baseline is not None:
                 baseline.require_current(
                     state if state is not None and not state.is_deleted else None,
-                    self._edit_values(state, CommandScope.ACC),
+                    self._edit_values(state, scope),
                 )
             current = dict(zip(("name", "number"), self._accessory_identity(state) if state else ("", "")))
             updates = {key: value for key, value in changes.items() if value != current[key]}
             if updates:
                 if state is None:
-                    state = ComponentStateStore.get_state(CommandScope.ACC, address)
+                    state = ComponentStateStore.get_state(scope, address)
                 if baseline is not None and baseline.record is None:
                     baseline.accept({}, created_record=state)
                 if state.comp_data is None:
-                    state.initialize(CommandScope.ACC, address)
+                    state.initialize(scope, address)
                 data = copy(state.comp_data)
                 requests = []
                 if "name" in updates:
@@ -958,7 +957,7 @@ class StateInfoController(QObject, _InfoReader):
                 if "number" in updates:
                     requests.append(data.set_road_number_req(int(updates["number"]) if updates["number"] else None))
                 if baseline is not None:
-                    self._verify_edit_target(baseline, CommandScope.ACC, address)
+                    self._verify_edit_target(baseline, scope, address)
                 BaseReq.process_sync_reqs([*requests, state], deduplicate_writes=True)
             return updates, state
 

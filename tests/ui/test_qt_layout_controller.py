@@ -18,7 +18,6 @@ from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.state_changes import StateChange
 from pytrain.protocol.constants import CommandScope
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1AuxCommandEnum
-from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from pytrain_ui.qt.layout_config import PANELS, panel_choices
 from pytrain_ui.qt.layout_controller import LayoutController
 from pytrain_ui.qt import layout_controller as module
@@ -167,13 +166,21 @@ def test_power_districts_include_train_addresses_and_preserve_command_scope(
     assert row["state"] == int(on)
     send = Mock()
     monkeypatch.setattr(module.CommandReq, "build", send)
-    controller.activate(row["key"])
     if scope == CommandScope.TRAIN:
-        command = TMCC2EngineCommandEnum.AUX2_OPTION_ONE if on else TMCC2EngineCommandEnum.AUX1_OPTION_ONE
+        requests = []
+        monkeypatch.setattr(controller, "_request_sender", requests.append)
+        controller.activate(row["key"])
+        assert len(requests) == 1
+        request = requests[0]
+        assert isinstance(request, module.CabIntent)
+        assert request.scope == scope and request.address == 7 and request.expected is state
+        assert request.method == "set_block_power" and request.args == (not on,)
+        send.assert_not_called()
     else:
+        controller.activate(row["key"])
         command = TMCC1AuxCommandEnum.AUX2_OPT_ONE if on else TMCC1AuxCommandEnum.AUX1_OPT_ONE
-    send.assert_called_once_with(command, 7, scope=scope)
-    send.return_value.send.assert_called_once_with(repeat=2)
+        send.assert_called_once_with(command, 7, scope=scope)
+        send.return_value.send.assert_called_once_with(repeat=2)
     assert state.is_aux_on == on, "Sending a command must not fabricate state feedback"
 
 
@@ -603,14 +610,29 @@ def test_layout_delivery_and_close_do_not_wait_for_transport(layout, monkeypatch
         assert release.wait(2)
         finished.set()
 
-    monkeypatch.setattr(module.CommandReq, "send", send)
+    if scope == CommandScope.TRAIN:
+        from pytrain.db.engine_state import TrainState
+        from pytrain.db.component_state import ComponentState
+        from pytrain.pdi.bpc2_req import Bpc2Req
+        from pytrain.pdi.constants import Bpc2Action, PdiCommand
+        from pytrain.pdi.pdi_req import PdiReq
+        from unittest.mock import patch
+
+        state = TrainState()
+        with patch.object(ComponentState, "request_config"):
+            state.initialize(scope, address)
+            state.update(Bpc2Req(address, PdiCommand.BPC2_RX, Bpc2Action.CONFIG, mode=0))
+        states[scope, address] = state
+        monkeypatch.setattr(PdiReq, "send", send)
+    else:
+        monkeypatch.setattr(module.CommandReq, "send", send)
     background = create_layout(bundle, ("power",))
     try:
         background.activate(background.property("rows")[0]["key"])
         assert entered.wait(1)
         assert not finished.is_set()
         assert packets[0][0].scope == scope and packets[0][0].address == address
-        assert packets[0][1] == {"repeat": 2}
+        assert packets[0][1] == ({} if scope == CommandScope.TRAIN else {"repeat": 2})
         assert packets[0][2] != get_ident()
         background.back()
         background.close()

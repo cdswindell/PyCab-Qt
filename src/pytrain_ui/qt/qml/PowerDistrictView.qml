@@ -6,30 +6,35 @@ Rectangle {
     id: root
     required property var cab
     property real topInset: 0
-    color: "#16376b"
+    readonly property real keyHeight: Math.min(160, Math.max(80, (height - topInset) * 0.25))
+    color: cab.powerState === 1 ? "#264c40" : cab.powerState === 0 ? "#51442f" : "#16376b"
     radius: 8
-    border.color: "#5275a4"
+    border.color: cab.powerState === 1 ? "#567d69" : cab.powerState === 0 ? "#8b7652" : "#5275a4"
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 12
         anchors.topMargin: root.topInset + 12
-        spacing: 12
+        spacing: 10
 
         Label {
             Layout.fillWidth: true
             text: "Track Power · Lionel LCS BPC2"
             color: "#ffffff"
-            font.pixelSize: 24
+            font.pixelSize: root.height < 350 ? 18 : 24
             font.bold: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
         }
         Image {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            id: artwork
+            objectName: "bpc2PowerArtwork"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: Math.max(0, (root.width - 24) * 0.5)
+            Layout.maximumWidth: Layout.preferredWidth
+            Layout.preferredHeight: sourceSize.width > 0 ? Layout.preferredWidth * sourceSize.height / sourceSize.width : 0
+            Layout.maximumHeight: Math.max(0, root.height - root.topInset - root.keyHeight - 160)
             Layout.minimumHeight: 0
-            Layout.maximumHeight: 320
             source: root.cab.artworkSource
             fillMode: Image.PreserveAspectFit
             asynchronous: true
@@ -38,8 +43,8 @@ Rectangle {
             objectName: "bpc2PowerState"
             Layout.fillWidth: true
             text: root.cab.powerState === 1 ? "On" : root.cab.powerState === 0 ? "Off" : "Unknown"
-            color: root.cab.powerState === 1 ? "#73d38a" : "#ffffff"
-            font.pixelSize: 32
+            color: "#ffffff"
+            font.pixelSize: root.height < 350 ? 24 : 32
             font.bold: true
             horizontalAlignment: Text.AlignHCenter
         }
@@ -54,39 +59,31 @@ Rectangle {
         }
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(140, Math.max(72, root.height * 0.25))
-            Layout.minimumHeight: 72
+            Layout.minimumHeight: root.keyHeight
+            Layout.preferredHeight: root.keyHeight
+            Layout.maximumHeight: root.keyHeight
             spacing: 12
             Repeater {
                 model: [true, false]
-                CabButton {
+                FunctionButton {
                     required property bool modelData
                     objectName: modelData ? "bpc2PowerOn" : "bpc2PowerOff"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 1
                     Layout.fillHeight: true
                     enabled: root.cab.powerDistrictSupported
                     selected: root.cab.powerState === (modelData ? 1 : 0)
+                    beveled: true
+                    stacked: true
+                    trialIcon: modelData ? "power-on" : "power-off"
+                    iconSize: Math.min(90, height * 0.52, width * 0.5)
+                    font.pixelSize: 24
                     text: modelData ? "On" : "Off"
-                    contentItem: Column {
-                        spacing: 6
-                        PowerIcon {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 40
-                            height: width
-                            powerOn: modelData
-                        }
-                        Label {
-                            width: parent.width
-                            text: modelData ? "On" : "Off"
-                            color: "#ffffff"
-                            font.pixelSize: 24
-                            font.bold: true
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
                     onClicked: root.cab.setBlockPower(modelData)
                 }
             }
         }
+        Item { Layout.fillHeight: true }
     }
 }

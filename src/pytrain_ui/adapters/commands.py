@@ -5,6 +5,8 @@ from __future__ import annotations
 from threading import Thread
 
 from pytrain.pdi.base_req import BaseReq
+from pytrain.pdi.bpc2_req import Bpc2Req
+from pytrain.pdi.constants import Bpc2Action, PdiCommand
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.constants import CAB1_CONTROL_TYPE, LOCO_ACCESSORY, TMCC_CONTROL_TYPE, CommandScope
 from pytrain.protocol.multibyte.multibyte_constants import TMCC2EffectsControl, TMCC2RailSoundsDialogControl
@@ -43,8 +45,7 @@ class PyTrainCabCommandAdapter:
         state = self.state
         if not self.is_power_district or state.scope != CommandScope.TRAIN or getattr(state, "mode", None) != 0:
             return False
-        command = TMCC2EngineCommandEnum.AUX1_OPTION_ONE if on else TMCC2EngineCommandEnum.AUX2_OPTION_ONE
-        self._send(CommandReq.build(command, state.tmcc_id, scope=state.scope), repeat=2)
+        self._send(Bpc2Req(state.tmcc_id, PdiCommand.BPC2_SET, Bpc2Action.CONTROL1, state=int(on)))
         return True
 
     def _send(self, request, **kwargs) -> None:
@@ -54,11 +55,10 @@ class PyTrainCabCommandAdapter:
                 or self.state.scope != CommandScope.TRAIN
                 or getattr(request, "scope", None) != CommandScope.TRAIN
                 or getattr(request, "address", None) != self.state.tmcc_id
-                or getattr(request, "command", None)
-                not in {
-                    TMCC2EngineCommandEnum.AUX1_OPTION_ONE,
-                    TMCC2EngineCommandEnum.AUX2_OPTION_ONE,
-                }
+                or not isinstance(request, Bpc2Req)
+                or request.pdi_command != PdiCommand.BPC2_SET
+                or request.action != Bpc2Action.CONTROL1
+                or request.state not in {0, 1}
             ):
                 return
         if self._request_sender is None:

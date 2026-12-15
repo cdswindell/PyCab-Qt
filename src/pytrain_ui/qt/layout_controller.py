@@ -17,6 +17,7 @@ from pytrain.utils.path_utils import find_file
 
 from .asset_cache import AssetCache
 from .command_sender import QueuedCommandSender
+from .cab_commands import CabIntent
 from .launch_controller import LaunchPadController
 
 from .layout_config import PANELS
@@ -87,7 +88,7 @@ class LayoutController(QObject):
         self._target = {"scope": "", "tmccId": 0}
         self._error = ""
         self._closed = False
-        self._live_power_rows, self._live_power_states, self._layout_name = self._read_live()
+        self._live_power_rows, self._live_power_states, self._layout_name, self._live_power_records = self._read_live()
         self._live_loader = (
             SnapshotLoader(self._read_live, self, publish_intermediate=True) if background_refresh else None
         )
@@ -239,7 +240,7 @@ class LayoutController(QObject):
 
     @classmethod
     def _read_live(cls) -> tuple:
-        rows, power = [], {}
+        rows, power, records = [], {}, {}
         store = ComponentStateStore.get()
         for scope in (CommandScope.ACC, CommandScope.TRAIN):
             for state in store.get_all(scope):
@@ -249,15 +250,16 @@ class LayoutController(QObject):
                     power[scope, state.tmcc_id] = cls._power(state)
                     if state.is_power_district:
                         rows.append(cls._state_row(state))
+                        records[scope, state.tmcc_id] = state
         base = ComponentStateStore.get_state(CommandScope.BASE, 0, create=False)
         with getattr(base, "synchronizer", nullcontext()):
             name = getattr(base, "base_name", None) or "PyTrain"
-        return rows, power, name
+        return rows, power, name, records
 
     @Slot(object)
     def _apply_live(self, snapshot: tuple) -> None:
         if not self._closed:
-            self._live_power_rows, self._live_power_states, self._layout_name = snapshot
+            self._live_power_rows, self._live_power_states, self._layout_name, self._live_power_records = snapshot
             self._project()
 
     def _build_rows(self) -> list:
@@ -305,12 +307,14 @@ class LayoutController(QObject):
             elif kind == "OPERATING":
                 power = self._operating_power_state(self.accessories.operatingView(row["key"]))
             else:
-                power = self._live_power_states.get((CommandScope.ACC, row["primaryTmccId"]), -1)
+                power = self._live_power_states.get(
+                    (CommandScope[row.get("targetScope", "ACC")], row["primaryTmccId"]), -1
+                )
             result.append(
                 dict(
                     row,
                     tmccId=row["primaryTmccId"],
-                    scope="ACC",
+                    scope=row.get("targetScope", "ACC"),
                     name=row["roadName"],
                     state=power,
                     showState=kind != "SENSOR" and (kind != "OPERATING" or power >= 0),
@@ -395,7 +399,7 @@ class LayoutController(QObject):
         if not descriptor:
             return
         self._selected_key = key
-        self._target = {"scope": "ACC", "tmccId": descriptor["primaryTmccId"]}
+        self._target = {"scope": descriptor.get("targetScope", "ACC"), "tmccId": descriptor["primaryTmccId"]}
         self.targetChanged.emit()
         self.refresh()
 
@@ -405,7 +409,7 @@ class LayoutController(QObject):
             return
         descriptor = self.accessories.descriptor(key)
         if descriptor:
-            target = {"scope": "ACC", "tmccId": descriptor["primaryTmccId"]}
+            target = {"scope": descriptor.get("targetScope", "ACC"), "tmccId": descriptor["primaryTmccId"]}
             if target != self._target:
                 self._target = target
                 self.targetChanged.emit()
@@ -425,13 +429,23 @@ class LayoutController(QObject):
         self.targetChanged.emit()
         scope = CommandScope[row["scope"]]
         if row["kind"] == "POWER":
-            self._request_sender(_PowerDelivery(scope, row["tmccId"], row["state"] != 1))
+            if scope == CommandScope.TRAIN:
+                expected = self._live_power_records.get((scope, row["tmccId"]))
+                if expected is not None:
+                    self._request_sender(
+                        CabIntent(scope, row["tmccId"], expected, "set_block_power", (row["state"] != 1,))
+                    )
+            else:
+                self._request_sender(_PowerDelivery(scope, row["tmccId"], row["state"] != 1))
         elif scope in {CommandScope.SWITCH, CommandScope.ROUTE}:
             controller = self._bundle["switchOpsController" if scope == CommandScope.SWITCH else "routeOpsController"]
             controller.select(row["tmccId"])
             controller.operate("SET" if scope == CommandScope.ROUTE else "OUT" if row["state"] == 1 else "THRU")
         elif row["kind"] in {"ASC2", "BPC2"} and not row.get("uncoupler"):
-            self.accessories.toggleQuickAction(row["tmccId"], row["kind"])
+            if row.get("targetScope") == "TRAIN":
+                self.accessories.toggleQuickActionFor(key)
+            else:
+                self.accessories.toggleQuickAction(row["tmccId"], row["kind"])
         elif row["kind"] == "TMCC":
             self._request_sender(CommandReq.build(TMCC1AuxCommandEnum.AUX2_OPT_ONE, row["tmccId"]))
         else:
@@ -465,6 +479,7 @@ class LayoutController(QObject):
 
     def close(self) -> None:
         self._closed = True
+        self._live_power_records = {}
         self._assets.close()
         if self._live_loader is not None:
             self._live_loader.close()

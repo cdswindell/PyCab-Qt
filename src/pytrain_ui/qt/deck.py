@@ -564,11 +564,15 @@ class QtDeckPane:
         accessory = state.get("accessory", {})
         if not state.get("blocked"):
             self.input_action("clearMomentary", accessory.get("key", ""))
-            self.controllers["accessoryCatalogController"].quickAction(
-                "ON" if on else "OFF",
-                accessory.get("tmccId", accessory.get("primaryTmccId", 0)),
-                accessory.get("kind", ""),
-            )
+            controller = self.controllers["accessoryCatalogController"]
+            if accessory.get("targetScope") == "TRAIN":
+                controller.quickActionFor(accessory.get("key", ""), "ON" if on else "OFF")
+            else:
+                controller.quickAction(
+                    "ON" if on else "OFF",
+                    accessory.get("tmccId", accessory.get("primaryTmccId", 0)),
+                    accessory.get("kind", ""),
+                )
 
     def on_asc2_momentary(self, pressed):
         controller = self.controllers["accessoryCatalogController"]

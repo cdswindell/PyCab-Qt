@@ -191,10 +191,13 @@ active list contains engines, not these other train entries. Confirm the selecte
 scope and ID when moving between individual locomotive and train operation.
 
 A **Lionel LCS BPC2 module** configured for eight-address **Train mode** also
-appears in the **Train** roster. Select a power district to open its **On / Off**
+appears in both the **Train** roster and **Accessory → Track Power / BPC2**.
+Its Accessory badge says **TR**; it keeps its Train address and the same live
+power state in both rosters. Select it in the Train roster to open its **On / Off**
 controls. **Info** shows the district identity, output number, and board
 configuration. Power remains **Unknown** until feedback is received. BPC2 modules
-configured for **Accessory mode** appear under **Accessory → Track Power / BPC2**.
+configured for **Accessory mode** also appear under **Accessory → Track Power / BPC2**,
+using their Accessory addresses.
 [PyControls Track Power](PYCONTROLS.md#track-power-and-power-districts) brings both
 address types together on one screen.
 
@@ -236,7 +239,7 @@ where applicable. Empty equipment-type filters are hidden.
 
 | Equipment | What to do |
 | --- | --- |
-| **Lionel LCS BPC2 module in Accessory mode** | Use the entry's **On / Off** controls for its track-power block. |
+| **Lionel LCS BPC2 module** | Use the entry's **On / Off** controls for its track-power block. |
 | **Lionel LCS ASC2 relay output** | Use **On / Off**, or the separate **Hold** key for On while pressed and Off on release. |
 | **Lionel LCS AMC2 module** | Open **Motors / Lights / Info** for its channel controls. |
 | **Lionel IR Sensor Track** | Open **Action / Info** to inspect or select its available directional action. |

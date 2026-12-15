@@ -23,6 +23,9 @@ from pytrain.pdi.pdi_state_store import PdiStateStore
 from pytrain.protocol.command_req import CommandReq
 from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1SwitchCommandEnum
 
+# This scenario's plain TMCC target is ACC 50. The shared fixture's ACC 12 is
+# independent of ASC2 SWITCH 12 and is not part of this category-focus scenario.
+ComponentStateStore.delete_state(store.get_state(CommandScope.ACC,12,create=False))
 for namespace, address in ((CommandScope.ENGINE,9),(CommandScope.TRAIN,42)):
     state=store.get_state(namespace,address)
     state.initialize(namespace,address)

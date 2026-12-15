@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic
 
@@ -11,6 +11,7 @@ from PySide6.QtCore import Property, QCoreApplication, QObject, Qt, QTimer, QUrl
 
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.db.accessory_state import AccessoryState
+from pytrain.db.engine_state import TrainState
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.db.irda_state import IrdaState
 from pytrain.accessories.accessory_registry import (
@@ -46,6 +47,7 @@ from ..accessory_contracts import (
 from .accessory_snapshot import AccessoryStateReader, AccessoryStateSnapshot
 from .asset_cache import AssetCache
 from .command_sender import QueuedCommandSender
+from .cab_commands import CabIntent
 from .layout_config import PANELS
 from .launch_controller import LaunchPadController
 from .presentation import format_road_number
@@ -121,6 +123,8 @@ class AccessoryDescriptor:
     preferred_view: AccessoryViewKind
     user_defined: bool
     component_names: tuple[tuple[int, str], ...] = ()
+    scope: CommandScope = CommandScope.ACC
+    record: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def kind(self) -> str:
@@ -147,6 +151,7 @@ class AccessoryDescriptor:
         )
         return {
             "key": self.key,
+            "targetScope": self.scope.name,
             "tmccIds": list(self.tmcc_ids),
             "primaryTmccId": self.primary_tmcc_id,
             "roadName": self.name,
@@ -224,12 +229,14 @@ class AccessoryCatalogController(QObject):
         self.commandReceived.connect(self.reload)
         if self._dispatcher is not None:
             self._dispatcher.subscribe(self._accessory_command, CommandScope.ACC)
+            self._dispatcher.subscribe(self._accessory_command, CommandScope.TRAIN)
         if self._pdi_dispatcher is not None:
-            # PDI dispatch topics are scope-based (ACC/IRDA), not raw RX
+            # PDI dispatch topics are scope-based (ACC/IRDA/TRAIN), not raw RX
             # command values. Subscribe after ComponentStateStore so the
             # queued Qt refresh reads the newly observed state.
             self._pdi_dispatcher.subscribe(self._pdi_command, CommandScope.ACC)
             self._pdi_dispatcher.subscribe(self._pdi_command, CommandScope.IRDA)
+            self._pdi_dispatcher.subscribe(self._pdi_command, CommandScope.TRAIN)
         # Preserve the initial pre-event-loop load; live refreshes use the worker.
         self._apply_catalog(self._read_catalog())
 
@@ -263,10 +270,12 @@ class AccessoryCatalogController(QObject):
                     log.exception("Unable to release ASC2 accessory %s on close", tmcc_id)
             if self._dispatcher is not None:
                 self._dispatcher.unsubscribe(self._accessory_command, CommandScope.ACC)
+                self._dispatcher.unsubscribe(self._accessory_command, CommandScope.TRAIN)
                 self._dispatcher = None
             if self._pdi_dispatcher is not None:
                 self._pdi_dispatcher.unsubscribe(self._pdi_command, CommandScope.ACC)
                 self._pdi_dispatcher.unsubscribe(self._pdi_command, CommandScope.IRDA)
+                self._pdi_dispatcher.unsubscribe(self._pdi_command, CommandScope.TRAIN)
                 self._pdi_dispatcher = None
         finally:
             self._cleanup_requests = None
@@ -315,6 +324,11 @@ class AccessoryCatalogController(QObject):
             self._command_sender.submit(request, on_complete=on_complete)
 
     def _accessory_command(self, command) -> None:
+        if command.scope == CommandScope.TRAIN and not any(
+            item.scope == CommandScope.TRAIN and item.primary_tmcc_id == command.address
+            for item in tuple(self._descriptors.values())
+        ):
+            return
         if command.command == TMCC1AuxCommandEnum.RELATIVE_SPEED:
             # Throttle echoes carry no roster identity. Never enqueue a catalog
             # rebuild for them; a populated roster can starve pointer release.
@@ -330,6 +344,15 @@ class AccessoryCatalogController(QObject):
         self.commandReceived.emit()
 
     def _pdi_command(self, _command) -> None:
+        if (
+            _command.scope == CommandScope.TRAIN
+            and not isinstance(_command, Bpc2Req)
+            and not any(
+                item.scope == CommandScope.TRAIN and item.primary_tmcc_id == _command.address
+                for item in tuple(self._descriptors.values())
+            )
+        ):
+            return
         self.relayFeedbackReceived.emit(_command)
         if isinstance(_command, Amc2Req) and _command.action in {Amc2Action.MOTOR, Amc2Action.LAMP}:
             self._operatingRefresh.emit()
@@ -445,6 +468,9 @@ class AccessoryCatalogController(QObject):
     def _state_summary(descriptor: AccessoryDescriptor) -> str:
         if descriptor.kind == "TMCC" or (descriptor.kind == "OPERATING" and not descriptor.lcs_labels):
             return ""
+        if descriptor.scope == CommandScope.TRAIN:
+            state = ComponentStateStore.get_state(descriptor.scope, descriptor.primary_tmcc_id, create=False)
+            return "On" if state and state.is_aux_on else "Off" if state and state.is_aux_off else "Unknown"
         summaries: list[str] = []
         component_names = dict(descriptor.component_names)
         for tmcc_id in descriptor.tmcc_ids:
@@ -592,9 +618,14 @@ class AccessoryCatalogController(QObject):
         if descriptor.kind not in {"BPC2", "ASC2"}:
             return []
         tmcc_id = descriptor.primary_tmcc_id
-        if not AccessoryCatalogController._supports_relay(tmcc_id, descriptor.kind):
-            return []
-        state = AccessoryCatalogController._relay_feedback(tmcc_id)
+        if descriptor.scope == CommandScope.TRAIN:
+            state = ComponentStateStore.get_state(CommandScope.TRAIN, tmcc_id, create=False)
+            if state is None or state.is_deleted or not state.is_power_district or state.mode != 0:
+                return []
+        else:
+            if not AccessoryCatalogController._supports_relay(tmcc_id, descriptor.kind):
+                return []
+            state = AccessoryCatalogController._relay_feedback(tmcc_id)
         actions = [
             {"key": "ON", "label": "On", "selected": bool(state and state.is_aux_on)},
             {"key": "OFF", "label": "Off", "selected": bool(state and state.is_aux_off)},
@@ -870,6 +901,32 @@ class AccessoryCatalogController(QObject):
         elif tmcc_id in self._held_asc2:
             self._send_asc2(tmcc_id, False)
             self._held_asc2.remove(tmcc_id)
+
+    @Slot(str, str)
+    def quickActionFor(self, key: str, action: str) -> None:
+        descriptor = self._descriptors.get(key)
+        if descriptor is None:
+            return
+        if descriptor.scope != CommandScope.TRAIN:
+            self.quickAction(action, descriptor.primary_tmcc_id, descriptor.kind)
+            return
+        row = next((row for row in self._rows if row["key"] == key), {})
+        if descriptor.kind != "BPC2" or not any(
+            item["key"] == action and item.get("enabled", True) for item in row.get("quickActions", [])
+        ):
+            return
+        self._send(
+            CabIntent(
+                CommandScope.TRAIN, descriptor.primary_tmcc_id, descriptor.record, "set_block_power", (action == "ON",)
+            )
+        )
+        self.operated.emit(key, True)
+
+    @Slot(str)
+    def toggleQuickActionFor(self, key: str) -> None:
+        row = next((row for row in self._rows if row["key"] == key), {})
+        on = any(item["key"] == "ON" and item["selected"] for item in row.get("quickActions", []))
+        self.quickActionFor(key, "OFF" if on else "ON")
 
     @Slot(str, int, str)
     def quickAction(self, action: str, tmcc_id: int, kind: str) -> None:
@@ -1185,7 +1242,7 @@ class AccessoryCatalogController(QObject):
         descriptor = self._descriptors.get(key)
         if descriptor is None:
             return {}
-        scope = CommandScope.IRDA if descriptor.kind == "SENSOR" else CommandScope.ACC
+        scope = CommandScope.IRDA if descriptor.kind == "SENSOR" else descriptor.scope
         if descriptor.configured_accessory is not None:
             configured = descriptor.configured_accessory
             spec = configured.registry.get_spec(configured.accessory_type)
@@ -1204,6 +1261,7 @@ class AccessoryCatalogController(QObject):
         panel = {
             "key": key,
             "kind": descriptor.kind,
+            "targetScope": descriptor.scope.name,
             "tmccId": descriptor.primary_tmcc_id,
             "title": title,
             "artworkSource": self._operating_image(_DEVICE_IMAGES.get(descriptor.kind)),
@@ -1304,6 +1362,32 @@ class AccessoryCatalogController(QObject):
                 and not state.is_sensor_track
             ):
                 descriptors.append(self._base_descriptor(tmcc_id, state, ()))
+
+        # Train-mode BPC2 entries share their TRAIN record with the Train roster.
+        # Numeric collisions with ACC entries remain separate catalog identities.
+        for state in ComponentStateStore.get().get_all(CommandScope.TRAIN):
+            if not isinstance(state, TrainState) or state.is_deleted or not state.is_power_district:
+                continue
+            address = int(state.tmcc_id)
+            name, road_number = self._identity(state)
+            base = state.parent_id or address
+            label = f"BPC2 TR {base} Port {state.port or 1}"
+            descriptors.append(
+                AccessoryDescriptor(
+                    key=f"train:{address}:BPC2",
+                    tmcc_ids=(address,),
+                    primary_tmcc_id=address,
+                    name=name or f"Power District {address}",
+                    road_number=road_number,
+                    configured_accessory=None,
+                    lcs_labels=(label,),
+                    available_views=(AccessoryViewKind.LCS,),
+                    preferred_view=AccessoryViewKind.LCS,
+                    user_defined=state.is_user_defined,
+                    scope=CommandScope.TRAIN,
+                    record=state,
+                )
+            )
 
         # Sensor behavior is in IRDA scope; editable identity belongs to the ACC record.
         for state in ComponentStateStore.get().get_all(CommandScope.IRDA):

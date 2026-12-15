@@ -373,6 +373,22 @@ def app_factory(argv):
                 QTest.mouseClick(window, Qt.LeftButton, pos=point)
                 pump_events(wait)
 
+            def double_tap_motor_control(item):
+                receipts = []
+
+                def completed():
+                    receipts.append(item)
+
+                item.doubleClicked.connect(completed)
+                try:
+                    # Deliver the valid input pair without running unrelated GUI
+                    # work between releases. DoubleTapWindow keeps its real clock.
+                    click(item, 0, x=0.2)
+                    click(item, 0, x=0.8)
+                    assert receipts == [item], "The current motor control did not acknowledge its double tap"
+                finally:
+                    item.doubleClicked.disconnect(completed)
+
             def check_motor_controls():
                 boards = named("layoutMotorBoards", pane)
                 for control in descendants(boards):
@@ -794,12 +810,10 @@ def app_factory(argv):
             assert controller.motorView(key)["motors"][0] == {"level": 60, "on": False}
             # Two completed taps anywhere within the same control, within 400 ms.
             off = named("layoutMotorOff1", pane)
-            click(off, 40, x=0.2)
-            click(off, 70, x=0.8)
+            double_tap_motor_control(off)
             assert controller.motorView(key)["motors"][0] == {"level": 0, "on": False}
             on = named("layoutMotorOn1", pane)
-            click(on, 40, x=0.2)
-            click(on, 70, x=0.8)
+            double_tap_motor_control(on)
             assert controller.motorView(key)["motors"][0] == {"level": 100, "on": True}
             assert any(isinstance(request, Amc2Req) and request.speed == 100 for request in sent)
             assert named("layoutMotorSlider1", pane).height() > 65

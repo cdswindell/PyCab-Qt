@@ -9,6 +9,8 @@ CabButton {
     required property int tmccId
     required property string deviceKind
     required property string action
+    property string targetScope: "ACC"
+    property string catalogKey: ""
     property int heldAddress: 0
     property bool trackingPress: false
     property real iconSize: compact ? 18 : 32
@@ -76,7 +78,8 @@ CabButton {
             heldAddress = tmccId
             controller.holdQuickAction(heldAddress, true)
         } else if (action !== "HOLD") {
-            controller.quickAction(action, tmccId, deviceKind)
+            if (targetScope === "TRAIN") controller.quickActionFor(catalogKey, action)
+            else controller.quickAction(action, tmccId, deviceKind)
         }
     }
     function trackPress(active) {

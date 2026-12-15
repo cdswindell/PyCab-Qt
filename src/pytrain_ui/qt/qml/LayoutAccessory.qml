@@ -66,7 +66,7 @@ ColumnLayout {
         infoSelected: root.page === infoTabIndex
         onTabRequested: index => root.navigate(() => {
             root.page = index
-            if (index === infoTabIndex) root.controller.info.openFor("ACC",root.accessory.tmccId,false,root.accessory.kind)
+            if (index === infoTabIndex) root.controller.info.openFor(root.accessory.targetScope || "ACC",root.accessory.tmccId,false,root.accessory.kind)
         })
     }
     Flickable {

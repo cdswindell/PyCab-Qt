@@ -103,6 +103,7 @@ Rectangle {
     onAccessoryOperatingVisibleChanged: if (accessoryOperatingVisible) selectedAccessoryKey = activeAccessoryKey
     property bool stateInfoVisible: false
     property string stateInfoScope: "ENGINE"
+    property bool stateInfoAccessoryContext: false
     property int stateInfoId: 0
     property bool stateInfoFromRoster: false
     property bool stateInfoFromTab: false
@@ -123,7 +124,7 @@ Rectangle {
         return Array.isArray(rows) ? rows : []
     }
     readonly property var controllerRow: controllerRoster ? controllerRoster.controllerRow : ({})
-    readonly property var controllerInfo: stateInfoScope === "ACC"
+    readonly property var controllerInfo: stateInfoAccessoryContext
         ? (stateInfoFromTab ? accessoryOperatingView.controllerInfo : accessoryInfo)
         : operatingCabView.controllerInfo
     readonly property var controllerLcs: activeScope === "SWITCH" ? switchOpsView.controllerLcs
@@ -301,7 +302,7 @@ Rectangle {
         accessoryOperatingView.controllerTabIndex = previous.tab
         accessoryOperatingView.deviceControlTabIndex = previous.deviceTab
         if (previous.info)
-            openStateInfo("ACC", activeAccessory.tmccId, false, activeAccessory.kind, true)
+            openStateInfo(activeAccessory.targetScope || "ACC", activeAccessory.tmccId, false, activeAccessory.kind, true, true)
     }
 
     function controllerAccessoryBack() {
@@ -378,9 +379,10 @@ Rectangle {
         }
     }
 
-    function openStateInfo(scope, tmccId, fromRoster, deviceKind = "", fromTab = false) {
+    function openStateInfo(scope, tmccId, fromRoster, deviceKind = "", fromTab = false, accessoryContext = false) {
         operatingCabView.closeDialogPanel()
         stateInfoScope = scope
+        stateInfoAccessoryContext = accessoryContext || scope === "ACC"
         stateInfoId = tmccId
         stateInfoFromRoster = fromRoster
         stateInfoFromTab = fromTab
@@ -392,7 +394,7 @@ Rectangle {
         stateInfoVisible = false
         stateInfoFromTab = false
         stateInfoController.close()
-        if (stateInfoScope === "ACC") accessoryCatalogController.reload()
+        if (stateInfoAccessoryContext) accessoryCatalogController.reload()
     }
 
     function closeEngineTrainInfo() {
@@ -417,7 +419,7 @@ Rectangle {
         if (routeOpsView.hasUnsavedRouteChanges || switchOpsView.hasUnsavedSwitchChanges ||
             switchOpsView.hasUnsavedLcsChanges || accessoryLcsConfig.hasUnsavedChanges ||
             operatingCabView.hasUnsavedControlChanges || accessoryOperatingView.hasUnsavedRelayChanges ||
-            (stateInfoVisible && (stateInfoScope === "ACC" ? (stateInfoFromTab ? accessoryOperatingView.infoHasUnsavedChanges : accessoryInfo.hasUnsavedChanges) : operatingCabView.stateInfoHasUnsavedChanges))) {
+            (stateInfoVisible && (stateInfoAccessoryContext ? (stateInfoFromTab ? accessoryOperatingView.infoHasUnsavedChanges : accessoryInfo.hasUnsavedChanges) : operatingCabView.stateInfoHasUnsavedChanges))) {
             discardChanges.pendingAction = action
             discardChanges.open()
         } else {
@@ -663,7 +665,7 @@ Rectangle {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: window.manageVisible ? 4 : (window.stateInfoVisible && window.stateInfoScope !== "ACC") ? 0 :
+                currentIndex: window.manageVisible ? 4 : (window.stateInfoVisible && !window.stateInfoAccessoryContext) ? 0 :
                               window.activeScope === "SWITCH" ? 1 :
                               window.activeScope === "ROUTE" ? 2 :
                               window.activeScope === "ACCESSORY" ? 3 : 0
@@ -802,8 +804,8 @@ Rectangle {
                         compactRows: window.steamDeckLayout || (window.devicePreviewActive
                             ? window.previewProfile === "pi" : Qt.platform.os === "linux")
                         informationTitle: window.steamDeckLayout && window.stateInfoVisible
-                            && window.stateInfoScope === "ACC" && !window.stateInfoFromTab ? accessoryInfoMenuTitle.title : ""
-                        informationIdentity: informationTitle.length && window.stateInfoId ? "ACC " + window.stateInfoId : ""
+                            && window.stateInfoAccessoryContext && !window.stateInfoFromTab ? accessoryInfoMenuTitle.title : ""
+                        informationIdentity: informationTitle.length && window.stateInfoId ? window.stateInfoScope + " " + window.stateInfoId : ""
                         deckLayout: window.steamDeckLayout
                         compactTabs: window.compactRosterTabs
                         contentEdgeInset: operatingCabView.operatingEdgeInset
@@ -825,10 +827,13 @@ Rectangle {
                         onInfoRequested: key => window.requestEditorExit(() => {
                             window.activeAccessoryKey = key
                             window.accessoryOperatingVisible = true
-                            window.openStateInfo("ACC", window.activeAccessory.tmccId, false,
-                                                 window.activeAccessory.kind || "", true)
+                            window.openStateInfo(window.activeAccessory.targetScope || "ACC", window.activeAccessory.tmccId, false,
+                                                 window.activeAccessory.kind || "", true, true)
                         })
-                        onEditRequested: (tmccId, kind) => window.openStateInfo("ACC", tmccId, true, kind)
+                        onEditRequested: (tmccId, kind) => {
+                            const row = accessoryCatalog.controllerRow
+                            window.openStateInfo(row.targetScope || "ACC", tmccId, true, kind, false, true)
+                        }
                         onAddRequested: window.openStateInfo("ACC", 0, true)
                         onLcsRequested: accessoryCatalog.openLcsConfiguration()
                         onOptionsOpenChanged: if (!optionsOpen) window.controllerRestoreAccessoryPanel()
@@ -843,7 +848,7 @@ Rectangle {
                         enabled: !window.stateInfoVisible || window.stateInfoFromTab
                         controller: accessoryCatalogController
                         infoController: stateInfoController
-                        infoSelected: window.stateInfoVisible && window.stateInfoFromTab && window.stateInfoScope === "ACC"
+                        infoSelected: window.stateInfoVisible && window.stateInfoFromTab && window.stateInfoAccessoryContext
                         accessory: window.activeAccessory
                         sensorChoice: window.controllerSensorChoice >= 0
                             ? window.controllerSensorChoice : window.controllerSensorApplied
@@ -862,14 +867,14 @@ Rectangle {
                             accessoryLcsConfig.openForModule(window.activeAccessory.uncoupler ? "asc2" : "amc2", tmccId, "ACC")
                         })
                         onInfoRequested: tmccId => window.requestEditorExit(() =>
-                            window.openStateInfo(window.activeAccessory.targetScope || "ACC", tmccId, false, window.activeAccessory.kind || "", true))
+                            window.openStateInfo(window.activeAccessory.targetScope || "ACC", tmccId, false, window.activeAccessory.kind || "", true, true))
                         onDeviceTabRequested: index => {
                             const info = index === accessoryOperatingView.deviceInfoTabIndex
                             if (info && accessoryOperatingView.infoSelected)
                                 return
                             window.requestEditorExit(() => {
                                 if (info) {
-                                    window.openStateInfo("ACC", window.activeAccessory.tmccId, false, window.activeAccessory.kind || "", true)
+                                    window.openStateInfo(window.activeAccessory.targetScope || "ACC", window.activeAccessory.tmccId, false, window.activeAccessory.kind || "", true, true)
                                 } else {
                                     if (window.stateInfoVisible) window.closeStateInfo()
                                     accessoryOperatingView.deviceControlTabIndex = index
@@ -896,7 +901,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.topMargin: window.steamDeckLayout
                             ? (window.accessoryOperatingVisible ? accessoryOperatingView.editorTop : accessoryCatalog.editorTop) : 0
-                        visible: window.stateInfoVisible && window.stateInfoScope === "ACC" && !window.stateInfoFromTab
+                        visible: window.stateInfoVisible && window.stateInfoAccessoryContext && !window.stateInfoFromTab
                         color: accessoryInfo.addingAccessory ? "#8009183f" : "#102858"
                         ColumnLayout {
                             anchors.fill: parent
@@ -928,7 +933,7 @@ Rectangle {
                                             return window.activeAccessory.title
                                         return roadName || "Accessory"
                                     }
-                                    identity: window.stateInfoId ? "ACC " + window.stateInfoId : ""
+                                    identity: window.stateInfoId ? window.stateInfoScope + " " + window.stateInfoId : ""
                                     onActivated: cabMenu.open()
                                 }
                                 AllStopButton {
@@ -1000,6 +1005,7 @@ Rectangle {
             }
 
             TrainLinkedCarBar {
+                objectName: "trainLinkedCarBar"
                 Layout.topMargin: 8
                 Layout.fillWidth: true
                 Layout.leftMargin: -6
@@ -1007,6 +1013,7 @@ Rectangle {
                 Layout.preferredHeight: visible ? panelMetrics.selectedEngineBarHeight(operatingCabView.compact) + 14 : 0
                 visible: !window.steamDeckLayout && !window.manageVisible && !operatingCabView.dialogPanelOpen && !window.stateInfoVisible
                     && window.activeScope === "TRAIN" && !window.engineCatalogVisible && cabController.scope === "TRAIN"
+                    && !cabController.isPowerDistrict
                 links: window.trainLinkController
                 selection: selectedEngineController
                 onTrainRequested: (tmccId) => window.requestEditorExit(() => {
@@ -1184,7 +1191,7 @@ Rectangle {
 
     Shortcut {
         sequence: "Escape"
-        enabled: window.inputActive && window.stateInfoVisible && !(window.stateInfoScope === "ACC" ? (stateInfoFromTab ? accessoryOperatingView.infoEditorOpen : accessoryInfo.editorOpen) : operatingCabView.stateInfoEditorOpen) && !discardChanges.visible
+        enabled: window.inputActive && window.stateInfoVisible && !(window.stateInfoAccessoryContext ? (stateInfoFromTab ? accessoryOperatingView.infoEditorOpen : accessoryInfo.editorOpen) : operatingCabView.stateInfoEditorOpen) && !discardChanges.visible
         onActivated: window.requestEditorExit(window.closeStateInfo)
     }
 
