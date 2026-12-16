@@ -1,5 +1,5 @@
-name: Passive native core evidence (not acceptance)
-run-name: Passive native core evidence · seed ${{ inputs.seed }} · baseline d923392
+name: Focused accessory crash exposure (not acceptance)
+run-name: Focused accessory crash exposure · max100, workers4 · seed ${{ inputs.seed }} · baseline d923392
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +15,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: passive-native-core-${{ github.ref }}
+  group: focused-accessory-core-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   evidence:
@@ -51,7 +51,7 @@ jobs:
           baseline, observed = os.environ['BASELINE_SHA'], os.environ['HARNESS_SHA']
           if os.environ['HASH_SEED'] != '12319' or git(source, 'rev-parse', 'HEAD') != baseline or git(harness, 'rev-parse', 'HEAD') != observed:
               raise ValueError('Unreviewed seed or source identity')
-          expected = {'.github/workflows/linux-soak.yml', 'tests/soak/native_core_evidence.py'}
+          expected = {'.github/workflows/linux-soak.yml', 'tests/soak/native_core_evidence.py', 'tests/soak/native_core_focus.py'}
           changed = set(git(harness, 'diff', '--name-only', baseline, observed).splitlines())
           tree = git(harness, 'rev-parse', observed + ':src')
           if changed != expected or tree != git(source, 'rev-parse', baseline + ':src') or tree != '8c92c4f2fc459cb6da140a0bc22a29fd44c25caf':
@@ -69,7 +69,7 @@ jobs:
               'application_source': baseline, 'diagnostic_harness': observed, 'production_tree': tree,
               'seed': 12319, 'acceptance_run': False, 'baseline_run': 49646846686,
               'baseline_own_version': '2.17.12+gd92339298', 'environment_sha256': digest,
-              'runtime_overlay': [], 'process_observer': 'external /proc metadata only; no live ptrace or source compilation',
+              'runtime_overlay': [], 'workload': 'up to100 unchanged accessory target invocations, maximum4 native workers; stop admission on first fault/outcome failure', 'process_observer': 'external /proc metadata only; no live ptrace or source compilation',
               'protocol_controls': 'Actual exit7, deliberateSIGSEGV, complete postmortem and bounded-analysis cleanup precede workload',
               'observer_qualification': 'Kernel core writing and external process metadata observation can affect scheduling; original child caps include core writing. No fault or cure inferred from healthy results.'
           }, indent=2) + '\n')
@@ -160,33 +160,39 @@ jobs:
       - name: Prove actual attributed postmortem capture and bounded analysis before workload
         run: |
           python harness/tests/soak/native_core_evidence.py preflight --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/preflight
-      - name: Run exactly one original unwrapped baseline workload
+      - name: Expose the unchanged original accessory target up to100 times with four workers
         id: workload
         run: |
           python - <<'PYTHON'
           import json, pathlib, sys, os
-          command = [sys.executable, str(pathlib.Path('source/tests/soak/runner.py').resolve()), 'run',
-                     '--repository', str(pathlib.Path('source').resolve()), '--output', str(pathlib.Path('passive-results/iteration-19').resolve()),
-                     '--iteration', '19', '--seed', os.environ['HASH_SEED'], '--source-sha', os.environ['BASELINE_SHA'], '--harness-sha', os.environ['HARNESS_SHA']]
+          command = [sys.executable, str(pathlib.Path('harness/tests/soak/native_core_focus.py').resolve()),
+                     '--repository', str(pathlib.Path('source').resolve()), '--output', str(pathlib.Path('focused-results').resolve()),
+                     '--core-directory', os.environ['PASSIVE_CORE_DIRECTORY']]
           pathlib.Path('provenance/workload-command.json').write_text(json.dumps(command))
           PYTHON
           python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/workload --command-file provenance/workload-command.json
-      - name: Verify full original case identities and unchanged source after measurement
+      - name: Verify every focused outcome and unchanged original source
         if: always() && steps.workload.outcome != 'skipped'
         run: |
           python - <<'PYTHON'
-          import hashlib, json, pathlib, subprocess, xml.etree.ElementTree as ET
-          expected = {'units': (3658, '80db323093095767f5c68d9b45803c3c884f02afed07207b453db3f4d9ea48ce'),
-                      'functional': (337, '6d4c35e84bfde46f7a6db0d7296c7dddeb01e45445693f13541998abeeae3e94')}
-          records = {}
-          for name, (count, digest) in expected.items():
-              cases = list(ET.parse(pathlib.Path('passive-results/iteration-19') / (name + '.xml')).getroot().iter('testcase'))
-              identifiers = sorted(f"{case.get('classname')}::{case.get('name')}" for case in cases)
-              actual = hashlib.sha256(('\n'.join(identifiers) + '\n').encode()).hexdigest()
-              assert len(cases) == count and actual == digest, name
-              records[name] = {'tests': len(cases), 'case_identity_sha256': actual}
+          import json, pathlib, subprocess, xml.etree.ElementTree as ET
+          root = pathlib.Path('focused-results')
+          value = json.loads((root / 'experiment.json').read_text())
+          assert value['maximum_invocations'] == 100 and value['maximum_native_workers'] == 4
+          assert value['seed'] == 12319 and value['original_child_cap_seconds'] == 20
+          assert value['focused_exposure'] and not value['acceptance_run'] and not value['retry_to_green']
+          assert value['maximum_active_observed'] <= 4
+          admitted = value['admitted']; outcomes = value['outcomes']
+          assert 0 < len(admitted) <= 100 and len(outcomes) == len(admitted)
+          assert sorted(row['invocation'] for row in admitted) == list(range(1, len(admitted) + 1))
+          assert sorted(row['invocation'] for row in outcomes) == list(range(1, len(admitted) + 1))
+          for row in outcomes:
+              path = root / f"invocation-{row['invocation']:03d}" / 'case.xml'
+              cases = list(ET.parse(path).getroot().iter('testcase'))
+              assert len(cases) == 1 and cases[0].get('classname') == 'tests.ui.test_qt_accessory_snapshot'
+              assert cases[0].get('name') == 'test_native_deck_operating_snapshot_does_not_block_both_panes'
           subprocess.run(['git', '-C', 'source', 'diff', '--exit-code', '--', 'src', 'tests', 'scripts', 'pyproject.toml'], check=True)
-          pathlib.Path('provenance/corpus-check.json').write_text(json.dumps(records, indent=2))
+          pathlib.Path('provenance/focused-outcome-check.json').write_text(json.dumps({'admitted':len(admitted),'outcomes':len(outcomes),'maximum_native_workers':4,'original_child_cap':20,'source_unchanged':True}))
           PYTHON
       - name: Restore this job's original kernel core pattern
         if: always()
@@ -205,10 +211,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: passive-native-evidence-${{ github.run_id }}
+          name: focused-accessory-evidence-${{ github.run_id }}
           path: |
             passive-evidence/
-            passive-results/
+            focused-results/
             provenance/
             native-debugger-version.log
             native-debugger-packages.log
