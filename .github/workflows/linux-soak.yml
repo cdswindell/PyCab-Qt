@@ -1,79 +1,23 @@
-name: Passive native core evidence (not acceptance)
-run-name: Passive native core evidence · seed ${{ inputs.seed }} · baseline d923392
+name: Full-load native crash exposure (diagnostic only)
+run-name: Full-load native crash exposure · maximum100 · batches4 · frozen d923392
 on:
   workflow_dispatch:
     inputs:
-      seed:
-        description: One reviewed failed seed; no automatic repetition
-        type: string
-        default: '12319'
       verification_environment:
-        description: Actual successful d923392 full-run 58-pin environment JSON
+        description: Exact verified d923392 58-pin environment JSON
         type: string
         required: true
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: passive-native-core-${{ github.ref }}
+  group: full-load-native-core-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  evidence:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      BASELINE_SHA: d9233929823e2b70229e4726e74e5dd7c4dbdf76
-      HARNESS_SHA: ${{ github.sha }}
-      HASH_SEED: ${{ inputs.seed }}
-      QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: d9233929823e2b70229e4726e74e5dd7c4dbdf76
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13.18'
-      - name: Verify exact application and diagnostic overlay scope
-        run: |
-          python - <<'PY'
-          import hashlib, json, os, pathlib, subprocess
-          source, harness = pathlib.Path('source'), pathlib.Path('harness')
-          def git(root, *args):
-              return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
-          baseline, observed = os.environ['BASELINE_SHA'], os.environ['HARNESS_SHA']
-          if os.environ['HASH_SEED'] != '12319' or git(source, 'rev-parse', 'HEAD') != baseline or git(harness, 'rev-parse', 'HEAD') != observed:
-              raise ValueError('Unreviewed seed or source identity')
-          expected = {'.github/workflows/linux-soak.yml', 'tests/soak/native_core_evidence.py'}
-          changed = set(git(harness, 'diff', '--name-only', baseline, observed).splitlines())
-          tree = git(harness, 'rev-parse', observed + ':src')
-          if changed != expected or tree != git(source, 'rev-parse', baseline + ':src') or tree != '8c92c4f2fc459cb6da140a0bc22a29fd44c25caf':
-              raise ValueError('Diagnostic changed unreviewed or production paths')
-          subprocess.run(['git', '-C', str(harness), 'diff', '--exit-code', baseline, observed, '--',
-                          'src', 'pyproject.toml', 'scripts', 'README.md', 'LICENSE', 'requirements*.txt'], check=True)
-          value = json.loads(os.environ['QT_VERIFIED_ENVIRONMENT'])
-          canonical = json.dumps(value, sort_keys=True, separators=(',', ':'))
-          digest = hashlib.sha256(canonical.encode()).hexdigest()
-          if digest != 'b98a90033a66af8cdf02cfa94247821c64090156fcda7513de7243a1d4c5e5b6':
-              raise ValueError('Not the actual reviewed full-tested baseline58 receipt')
-          provenance = pathlib.Path('provenance'); provenance.mkdir()
-          (provenance / 'verified-environment.json').write_text(canonical + '\n')
-          (provenance / 'source-harness.json').write_text(json.dumps({
-              'application_source': baseline, 'diagnostic_harness': observed, 'production_tree': tree,
-              'seed': 12319, 'acceptance_run': False, 'baseline_run': 49646846686,
-              'baseline_own_version': '2.17.12+gd92339298', 'environment_sha256': digest,
-              'runtime_overlay': [], 'process_observer': 'external /proc metadata only; no live ptrace or source compilation',
-              'protocol_controls': 'Actual exit7, deliberateSIGSEGV, complete postmortem and bounded-analysis cleanup precede workload',
-              'observer_qualification': 'Kernel core writing and external process metadata observation can affect scheduling; original child caps include core writing. No fault or cure inferred from healthy results.'
-          }, indent=2) + '\n')
-          PY
       - name: Install Qt dependencies using signed Ubuntu sources only
         shell: bash
         run: |
@@ -88,129 +32,278 @@ jobs:
                           -o "Dir::State::lists=$qt_apt_lists")
           sudo apt-get "${qt_apt_options[@]}" update
           sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
-      - name: Install diagnostic debugger using signed Ubuntu sources only
-        shell: bash
-        run: |
-          set -euo pipefail
-          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
-          test -s "$qt_ubuntu_sources"
-          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
-          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
-          sudo chown root:root "$qt_apt_lists"
-          sudo chmod 755 "$qt_apt_lists"
-          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
-                          -o "Dir::State::lists=$qt_apt_lists")
-          sudo apt-get "${qt_apt_options[@]}" update
-          sudo apt-get "${qt_apt_options[@]}" install -y gdb
-          gdb --version > native-debugger-version.log
-          dpkg-query -W '-f=${binary:Package}=${Version}\n' gdb libc6 libstdc++6 > native-debugger-packages.log
-      - run: python -m pip install -r source/tests/requirements.txt
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 49682157971
-          artifact-ids: 16945487691
-          path: baseline-inputs
-      - name: Install the exact archived d923 application wheel and frozen pins
-        run: |
-          python source/tests/soak/runner.py check-inputs --directory baseline-inputs --source-sha "$BASELINE_SHA" --harness-sha "$BASELINE_SHA"
-          python source/tests/soak/verification_environment.py write --source-sha "$BASELINE_SHA" --output reviewed-pins.txt
-          python - <<'PY'
-          import hashlib, pathlib, re
-          def pins(path):
-              result = {}
-              for line in pathlib.Path(path).read_text().splitlines():
-                  name, version = line.split('==')
-                  name = re.sub(r'[-_.]+', '-', name).lower()
-                  if name in result:
-                      raise ValueError('Duplicate normalized dependency: ' + name)
-                  result[name] = version
-              return result
-          assert pins('reviewed-pins.txt') == pins('baseline-inputs/requirements-soak.txt')
-          wheels = list(pathlib.Path('baseline-inputs').glob('*.whl'))
-          assert len(wheels) == 1
-          assert hashlib.sha256(wheels[0].read_bytes()).hexdigest() == '56837da1a86fa322670c1b636531627f41c7459b0a9d1fc4678746eb6cac4d9e'
-          PY
-          python -m pip install -r baseline-inputs/requirements-soak.txt
-          python -m pip install --no-deps baseline-inputs/*.whl
-          python -m pip check
-          python source/tests/soak/verification_environment.py check --source-sha "$BASELINE_SHA"
-          python - <<'PY'
-          from importlib.metadata import version
-          assert version('pycab-qt-nogpio') == '2.17.12+gd92339298'
-          assert version('pytrain-ogr-nogpio') == '2.17.12'
-          PY
-      - name: Configure a private per-job core directory
-        shell: bash
-        run: |
-          set -euo pipefail
-          passive_core_dir=$(mktemp -d "$RUNNER_TEMP/pcore.XXXXXX")
-          chmod 700 "$passive_core_dir"
-          python - <<'PYTHON'
-          import json, pathlib
-          pathlib.Path('provenance/core-pattern-original.json').write_text(json.dumps(pathlib.Path('/proc/sys/kernel/core_pattern').read_text().strip()))
-          PYTHON
-          passive_core_pattern="$passive_core_dir/core.%P.%s.%t"
-          python - "$passive_core_pattern" <<'PYTHON'
-          import json, pathlib, sys
-          pathlib.Path('provenance/core-pattern-owned.json').write_text(json.dumps(sys.argv[1]))
-          PYTHON
-          sudo sysctl -w "kernel.core_pattern=$passive_core_pattern"
-          printf 'PASSIVE_CORE_DIRECTORY=%s\nPASSIVE_CORE_PATTERN=%s\n' "$passive_core_dir" "$passive_core_pattern" >> "$GITHUB_ENV"
-      - name: Prove actual attributed postmortem capture and bounded analysis before workload
-        run: |
-          python harness/tests/soak/native_core_evidence.py preflight --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/preflight
-      - name: Run exactly one original unwrapped baseline workload
-        id: workload
-        run: |
-          python - <<'PYTHON'
-          import json, pathlib, sys, os
-          command = [sys.executable, str(pathlib.Path('source/tests/soak/runner.py').resolve()), 'run',
-                     '--repository', str(pathlib.Path('source').resolve()), '--output', str(pathlib.Path('passive-results/iteration-19').resolve()),
-                     '--iteration', '19', '--seed', os.environ['HASH_SEED'], '--source-sha', os.environ['BASELINE_SHA'], '--harness-sha', os.environ['HARNESS_SHA']]
-          pathlib.Path('provenance/workload-command.json').write_text(json.dumps(command))
-          PYTHON
-          python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/workload --command-file provenance/workload-command.json
-      - name: Verify full original case identities and unchanged source after measurement
-        if: always() && steps.workload.outcome != 'skipped'
-        run: |
-          python - <<'PYTHON'
-          import hashlib, json, pathlib, subprocess, xml.etree.ElementTree as ET
-          expected = {'units': (3658, '80db323093095767f5c68d9b45803c3c884f02afed07207b453db3f4d9ea48ce'),
-                      'functional': (337, '6d4c35e84bfde46f7a6db0d7296c7dddeb01e45445693f13541998abeeae3e94')}
-          records = {}
-          for name, (count, digest) in expected.items():
-              cases = list(ET.parse(pathlib.Path('passive-results/iteration-19') / (name + '.xml')).getroot().iter('testcase'))
-              identifiers = sorted(f"{case.get('classname')}::{case.get('name')}" for case in cases)
-              actual = hashlib.sha256(('\n'.join(identifiers) + '\n').encode()).hexdigest()
-              assert len(cases) == count and actual == digest, name
-              records[name] = {'tests': len(cases), 'case_identity_sha256': actual}
-          subprocess.run(['git', '-C', 'source', 'diff', '--exit-code', '--', 'src', 'tests', 'scripts', 'pyproject.toml'], check=True)
-          pathlib.Path('provenance/corpus-check.json').write_text(json.dumps(records, indent=2))
-          PYTHON
-      - name: Restore this job's original kernel core pattern
-        if: always()
-        run: |
-          python - <<'PYTHON'
-          import json, pathlib, subprocess, os
-          original = pathlib.Path('provenance/core-pattern-original.json')
-          if original.exists():
-              current = pathlib.Path('/proc/sys/kernel/core_pattern').read_text().strip()
-              owned = json.loads(pathlib.Path('provenance/core-pattern-owned.json').read_text())
-              if current not in (owned, '/dev/null'):
-                  raise RuntimeError('Core pattern changed outside this observation; not overwriting it')
-              subprocess.run(['sudo', '-n', 'sysctl', '-w', 'kernel.core_pattern=' + json.loads(original.read_text())], check=True)
-          PYTHON
-      - name: Preserve bounded evidence and workload outcomes without raw core memory
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: passive-native-evidence-${{ github.run_id }}
-          path: |
-            passive-evidence/
-            passive-results/
-            provenance/
-            native-debugger-version.log
-            native-debugger-packages.log
-          retention-days: 7
-          if-no-files-found: error
+  batch1:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [1, 2, 3, 4]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch2:
+    needs: batch1
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [5, 6, 7, 8]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch3:
+    needs: batch2
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [9, 10, 11, 12]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch4:
+    needs: batch3
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [13, 14, 15, 16]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch5:
+    needs: batch4
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [17, 18, 19, 20]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch6:
+    needs: batch5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [21, 22, 23, 24]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch7:
+    needs: batch6
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [25, 26, 27, 28]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch8:
+    needs: batch7
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [29, 30, 31, 32]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch9:
+    needs: batch8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [33, 34, 35, 36]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch10:
+    needs: batch9
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [37, 38, 39, 40]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch11:
+    needs: batch10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [41, 42, 43, 44]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch12:
+    needs: batch11
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [45, 46, 47, 48]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch13:
+    needs: batch12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [49, 50, 51, 52]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch14:
+    needs: batch13
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [53, 54, 55, 56]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch15:
+    needs: batch14
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [57, 58, 59, 60]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch16:
+    needs: batch15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [61, 62, 63, 64]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch17:
+    needs: batch16
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [65, 66, 67, 68]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch18:
+    needs: batch17
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [69, 70, 71, 72]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch19:
+    needs: batch18
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [73, 74, 75, 76]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch20:
+    needs: batch19
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [77, 78, 79, 80]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch21:
+    needs: batch20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [81, 82, 83, 84]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch22:
+    needs: batch21
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [85, 86, 87, 88]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch23:
+    needs: batch22
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [89, 90, 91, 92]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch24:
+    needs: batch23
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [93, 94, 95, 96]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
+  batch25:
+    needs: batch24
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [97, 98, 99, 100]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      verification_environment: ${{ inputs.verification_environment }}
