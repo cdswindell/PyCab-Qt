@@ -372,7 +372,11 @@ def factory(argv):
 @pytest.mark.qt_gui
 def test_native_deck_operating_snapshot_does_not_block_both_panes():
     try:
-        if os.environ.get("PYTRAIN_QT_ACCESSORY_NATIVE_DIAGNOSTIC") == "1":
+        selected_native_call = os.environ.get("PYTEST_CURRENT_TEST") == (
+            "tests/ui/test_qt_accessory_snapshot.py::"
+            "test_native_deck_operating_snapshot_does_not_block_both_panes (call)"
+        )
+        if selected_native_call and os.environ.get("PYTRAIN_QT_ACCESSORY_NATIVE_DIAGNOSTIC") == "1":
             from tests.ui.native_accessory_snapshot_diagnostic import run_observed_snapshot
 
             result = run_observed_snapshot(OPERATING_CHILD, timeout=20)
