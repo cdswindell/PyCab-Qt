@@ -331,6 +331,9 @@ def debugger_arguments(core, executable, script):
         "set auto-load off",
         "-iex",
         "set print frame-arguments none",
+        # Keep symbolic locations without opening optional source files while loading the core.
+        "-iex",
+        "set print frame-info location",
         "-iex",
         "set debuginfod enabled off",
         "--exec",

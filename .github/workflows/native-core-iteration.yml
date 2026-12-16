@@ -48,7 +48,7 @@ jobs:
               raise ValueError('Unreviewed seed or source identity')
           if not 1 <= int(os.environ['INVOCATION']) <= 100:
               raise ValueError('Unreviewed invocation index')
-          expected = {'.github/workflows/linux-soak.yml', '.github/workflows/native-core-iteration.yml', 'tests/soak/native_core_evidence.py'}
+          expected = {'.github/workflows/linux-soak.yml', '.github/workflows/native-core-iteration.yml', 'tests/soak/native_core_evidence.py', 'tests/test_native_core_evidence.py'}
           changed = set(git(harness, 'diff', '--name-only', baseline, observed).splitlines())
           tree = git(harness, 'rev-parse', observed + ':src')
           if changed != expected or tree != git(source, 'rev-parse', baseline + ':src') or tree != '8c92c4f2fc459cb6da140a0bc22a29fd44c25caf':
