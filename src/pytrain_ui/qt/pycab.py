@@ -6,6 +6,7 @@ import sys
 from math import isfinite
 from argparse import ArgumentParser, ArgumentTypeError
 
+from pytrain import get_version as get_pytrain_version
 from pytrain.cli import CliBase
 from pytrain.protocol.command_base import CommandBase
 from pytrain.protocol.constants import DEFAULT_BAUDRATE, DEFAULT_PORT, CommandScope
@@ -367,8 +368,9 @@ class QtCabCli(CliBase):
             "-v",
             "-version",
             action="version",
-            version=f"PyCab-Qt {get_display_version()}",
-            help="Show PyCab-Qt version and exit",
+            version=f"{'PyControls' if controls else 'PyCab-Qt'} {get_display_version()} "
+            f"(PyTrain {get_pytrain_version()})",
+            help="Show application and PyTrain versions and exit",
         )
         parser.add_argument("-help", action="help", help="Show this help message and exit")
         parser.add_argument(

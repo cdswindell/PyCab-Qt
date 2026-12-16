@@ -1,4 +1,4 @@
-"""The GUI commands report their own version without starting a runtime."""
+"""GUI version commands report imported code versions without starting a runtime."""
 
 import os
 from pathlib import Path
@@ -7,8 +7,11 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+# Test dependencies, including pytest, are declared in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
+from pytrain import get_version as get_pytrain_version
 from pytrain_ui import version as gui_version
 from pytrain_ui.qt.pycab import QtCabCli
 
@@ -40,13 +43,17 @@ def test_display_version_marks_local_builds_without_hash_or_date(monkeypatch, ra
 
 
 @pytest.mark.parametrize("flag", ["-v", "-version"])
-def test_version_parser_exits_before_starting_a_runtime(monkeypatch, capsys, flag):
+@pytest.mark.parametrize("controls,application", [(False, "PyCab-Qt"), (True, "PyControls")])
+def test_version_parser_reports_gui_and_core_before_starting_a_runtime(
+    monkeypatch, capsys, flag, controls, application
+):
     monkeypatch.setattr("pytrain_ui.qt.pycab.get_display_version", lambda: "7.8.9")
+    monkeypatch.setattr("pytrain_ui.qt.pycab.get_pytrain_version", lambda: "v1.2.3+")
     with pytest.raises(SystemExit) as stopped:
-        QtCabCli.command_parser().parse_args([flag])
+        QtCabCli.command_parser(controls=controls).parse_args([flag])
     assert stopped.value.code == 0
     captured = capsys.readouterr()
-    assert captured.out == "PyCab-Qt 7.8.9\n"
+    assert captured.out == f"{application} 7.8.9 (PyTrain v1.2.3+)\n"
     assert captured.err == ""
 
 
@@ -131,5 +138,9 @@ def test_version_command_needs_no_display_or_server(tmp_path, command, module, f
         timeout=20,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == f"PyCab-Qt {expected}\n"
+    if command in ("pycab-qt", "pycontrols"):
+        application = "PyControls" if command == "pycontrols" else "PyCab-Qt"
+        assert result.stdout == f"{application} {expected} (PyTrain {get_pytrain_version()})\n"
+    else:
+        assert result.stdout == f"PyCab-Qt {expected}\n"
     assert result.stderr == ""
