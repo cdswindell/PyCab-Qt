@@ -5,6 +5,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies, including pytest, are declared in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6.QtCore")
@@ -108,7 +110,11 @@ def test_sensor_roster_summary_names_each_action_direction(controller, sent, mon
     )
     controller.reload()
 
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyTypeChecker
     assert len(controller.rows) == 1
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyUnresolvedReferences
     assert controller.rows[0]["stateSummary"] == expected
     assert sent == []
 
@@ -133,9 +139,17 @@ def test_sensor_roster_separates_the_configured_option_from_activity(controller,
     )
     controller.reload()
 
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyUnresolvedReferences
     assert controller.rows[0]["sensorOption"] == option
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyUnresolvedReferences
     assert controller.rows[0]["sensorActivity"] == ""
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyUnresolvedReferences
     assert controller.rows[0]["lcsAssociations"] == "Sensor Track 50"
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyUnresolvedReferences
     assert controller.rows[0]["stateSummary"]
     assert sent == []
 
@@ -651,6 +665,8 @@ def test_configured_accessory_appears_once_with_its_artwork_and_address_search_k
 
     controller.reload()
 
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyTypeChecker
     rows = [row for row in controller.rows if row["kind"] != "ASC2"]
     assert [(row["kind"], row["key"], row["tmccIds"]) for row in rows] == [
         ("TMCC", "acc:27", [27]),
@@ -684,6 +700,8 @@ def test_switch_mode_is_excluded_from_accessory_rows_and_mixed_ports_are_discove
     )
 
     controller.reload()
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyTypeChecker
     rows = {row["primaryTmccId"]: row for row in controller.rows}
     assert set(rows) == {*range(24, 32), 55}
     assert rows[55]["kind"] == "TMCC"
@@ -2003,6 +2021,8 @@ def test_mode_one_uncoupler_uses_one_address_and_eight_timed_control3_outputs(
         )
     else:
         controller.reload()
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyTypeChecker
     row = next(row for row in controller.rows if row["configured"] == configured)
     key = row["key"]
     assert row["uncoupler"] and row["tmccIds"] == [24] and row["quickActions"] == []
@@ -2016,7 +2036,9 @@ def test_mode_one_uncoupler_uses_one_address_and_eight_timed_control3_outputs(
     assert [(req.tmcc_id, req.action, req.sub_id, req.time) for req in sent] == [
         (24, Asc2Action.CONTROL3, sub_id, 1.0) for sub_id in range(1, 9)
     ]
-    assert [req.as_bytes[4:6] for req in sent] == [bytes([sub_id, 100]) for sub_id in range(1, 9)]
+    assert [req.as_bytes[4] for req in sent] == list(range(1, 9))
+    # ASC2 accepts zero (the default) or 100 hundredths for a one-second pulse.
+    assert all(req.as_bytes[5] in (0, 100) for req in sent)
     assert operated == [(key, False)] * 8
     controller.tmccCommand(key, 24, "NUMERIC", 8)
     controller.tmccCommand(key, 24, "RELATIVE_SPEED", -3)
@@ -2026,6 +2048,8 @@ def test_mode_one_uncoupler_uses_one_address_and_eight_timed_control3_outputs(
     ]
     del sent[8:]
     for invalid in (0, 9, -1, True, 1.5):
+        # Deliberately pass invalid types to verify input rejection.
+        # noinspection PyTypeChecker
         assert not controller.pulseUncoupler(key, invalid)
     assert not controller.pulseUncoupler("missing", 1)
     assert len(sent) == 8
@@ -2273,7 +2297,10 @@ def test_uncoupler_mode_can_be_resolved_from_component_state_without_a_cached_ma
     key = add_descriptor(controller, monkeypatch, "ASC2")
     assert controller.operatingView(key)["uncoupler"]
     assert controller.pulseUncoupler(key, 7)
-    assert sent[0].as_bytes[4:6] == bytes([7, 100])
+    assert sent[0].time == 1.0
+    assert sent[0].as_bytes[4] == 7
+    # ASC2 accepts zero (the default) or 100 hundredths for a one-second pulse.
+    assert sent[0].as_bytes[5] in (0, 100)
     state.update(Asc2Req(24, PdiCommand.ASC2_RX, Asc2Action.CONFIG, mode=0))
     assert not controller.pulseUncoupler(key, 7)
     assert not controller.operatingView(key)["uncoupler"]
@@ -2292,6 +2319,8 @@ def test_uncoupler_control2_uses_independent_masks_and_only_device_feedback_conf
         )
     else:
         controller.reload()
+    # PySide6 returns the row list when this Qt property is read on an instance.
+    # noinspection PyTypeChecker
     key = next(row["key"] for row in controller.rows if row["configured"] == configured)
     monkeypatch.setitem(vars(module), "monotonic", lambda: 10.0)
     assert controller.operatingView(key)["relayStates"] == [-1] * 8

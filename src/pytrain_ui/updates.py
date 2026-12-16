@@ -51,7 +51,9 @@ def update_native_gui() -> str:
         subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(root / requirements)], cwd=root, check=True)
         return "Updated PyCab-Qt source and its required dependencies"
     package, _ = installed_gui()
-    subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", package], check=True)
+    core_package = "pytrain-ogr-nogpio" if package == "pycab-qt-nogpio" else "pytrain-ogr"
+    # Request PyTrain explicitly so pip upgrades an already satisfied dependency too.
+    subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", package, core_package], check=True)
     return f"Updated {package} and its required dependencies"
 
 

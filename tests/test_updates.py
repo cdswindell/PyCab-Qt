@@ -3,13 +3,20 @@
 from importlib import metadata
 from unittest.mock import Mock, call
 
+# Test dependencies, including pytest, are declared in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from pytrain_ui import updates
 
 
-@pytest.mark.parametrize("package", updates.PACKAGES)
-def test_installed_update_selects_matching_gui_variant(monkeypatch, tmp_path, package):
+@pytest.mark.parametrize(
+    "package,core_package",
+    [("pycab-qt", "pytrain-ogr"), ("pycab-qt-nogpio", "pytrain-ogr-nogpio")],
+)
+def test_installed_update_explicitly_upgrades_matching_gui_and_core(monkeypatch, tmp_path, package, core_package):
+    # Patch Python's module path to simulate an installed package or a checkout.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "__file__", str(tmp_path / "site-packages/pytrain_ui/updates.py"))
 
     def version(name):
@@ -21,7 +28,10 @@ def test_installed_update_selects_matching_gui_variant(monkeypatch, tmp_path, pa
     run = Mock()
     monkeypatch.setattr(updates.subprocess, "run", run)
     assert package in updates.update_native_gui()
-    run.assert_called_once_with([updates.sys.executable, "-m", "pip", "install", "--upgrade", package], check=True)
+    # PyTrain must be a direct upgrade target even when its installed version satisfies PyCab.
+    run.assert_called_once_with(
+        [updates.sys.executable, "-m", "pip", "install", "--upgrade", package, core_package], check=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -36,7 +46,11 @@ def test_source_update_refreshes_matching_dependencies_from_its_own_repository(
 ):
     (tmp_path / ".git").mkdir()
     (tmp_path / "pyproject.toml").touch()
+    # Patch Python's module path to simulate an installed package or a checkout.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "__file__", str(tmp_path / "src/pytrain_ui/updates.py"))
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "installed_package", lambda: package)
     run = Mock()
     monkeypatch.setattr(updates.subprocess, "run", run)
@@ -55,10 +69,18 @@ def test_source_update_refreshes_matching_dependencies_from_its_own_repository(
 def test_source_core_checkout_uses_platform_requirements(monkeypatch, tmp_path, pi):
     (tmp_path / ".git").mkdir()
     (tmp_path / "pyproject.toml").touch()
+    # Patch Python's module path to simulate an installed package or a checkout.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "__file__", str(tmp_path / "src/pytrain_ui/updates.py"))
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "installed_package", lambda: None)
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "is_linux", lambda: pi)
     host = Mock(is_pi=pi)
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "HostInfo", lambda: host)
     run = Mock()
     monkeypatch.setattr(updates.subprocess, "run", run)
@@ -73,7 +95,11 @@ def test_source_core_checkout_uses_platform_requirements(monkeypatch, tmp_path, 
 def test_failed_source_update_stops_at_the_failed_step(monkeypatch, tmp_path, failure_step):
     (tmp_path / ".git").mkdir()
     (tmp_path / "pyproject.toml").touch()
+    # Patch Python's module path to simulate an installed package or a checkout.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "__file__", str(tmp_path / "src/pytrain_ui/updates.py"))
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "installed_package", lambda: "pytrain-ogr-nogpio")
     failure = updates.subprocess.CalledProcessError(1, "git" if failure_step == 0 else "pip")
     run = Mock(side_effect=[None] * failure_step + [failure])
@@ -115,6 +141,8 @@ def test_package_check_filters_prereleases_yanked_and_incompatible_files(monkeyp
     ]
     monkeypatch.setattr(updates, "installed_gui", lambda: ("pycab-qt", installed))
     request = Mock(return_value=io.StringIO(json.dumps({"files": files})))
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "urlopen", request)
     assert expected in updates.check_package_update()
     assert request.call_args.args[0].full_url == "https://pypi.org/simple/pycab-qt/"
@@ -122,7 +150,11 @@ def test_package_check_filters_prereleases_yanked_and_incompatible_files(monkeyp
 
 
 def test_failed_check_is_unknown_instead_of_current(monkeypatch):
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "installed_flatpak_tag", lambda: None)
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "self_update_disabled", lambda: False)
     monkeypatch.setattr(updates, "source_root", lambda: None)
     monkeypatch.setattr(updates, "check_package_update", Mock(side_effect=OSError("offline")))
@@ -131,8 +163,12 @@ def test_failed_check_is_unknown_instead_of_current(monkeypatch):
 
 @pytest.mark.parametrize("available", [False, True])
 def test_flatpak_check_uses_host_release_mechanism(monkeypatch, available):
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "installed_flatpak_tag", lambda: "2.17.0")
     check = Mock(return_value=Mock(available=available, available_tag="2.18.0"))
+    # Patch the imported dependency where the updater uses it.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(updates, "check_flatpak_update", check)
     assert ("update available" if available else "is current") in updates.check_gui_update()
     check.assert_called_once_with("2.17.0")
