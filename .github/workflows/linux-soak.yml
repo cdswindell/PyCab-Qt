@@ -1,121 +1,84 @@
-name: Linux Qt soak
-run-name: Linux Qt soak · ${{ inputs.campaign || 'manual' }} · ${{ inputs.iterations }} iterations
+name: Accessory snapshot native crash evidence (not acceptance)
+run-name: Accessory snapshot native crash evidence · seed ${{ inputs.seed }} · baseline d923392
 on:
   workflow_dispatch:
     inputs:
-      source_ref:
-        description: Source revision to pin once for every iteration
+      seed:
+        description: One reviewed failed seed; no automatic repetition
         type: string
-        default: master
-      iterations:
-        description: Independent units plus functional GUI iterations (1–100)
-        type: number
-        default: 100
-      seed_start:
-        description: First Python hash seed (incremented once per iteration)
-        type: number
-        default: 1
+        default: '12319'
       verification_environment:
-        description: Exact QT_FULL_ENVIRONMENT JSON from the successful source-bound3.13full run
+        description: Actual successful d923392 full-run 58-pin environment JSON
         type: string
-        default: ""
-      campaign:
-        description: Unique campaign label for monitoring this one run
-        type: string
-        default: manual
+        required: true
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: linux-qt-soak
+  group: accessory-snapshot-evidence-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  prepare:
+  evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      source_sha: ${{ steps.pin.outputs.source_sha }}
-      harness_sha: ${{ steps.pin.outputs.harness_sha }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+    timeout-minutes: 40
+    env:
+      BASELINE_SHA: d9233929823e2b70229e4726e74e5dd7c4dbdf76
+      HARNESS_SHA: ${{ github.sha }}
+      HASH_SEED: ${{ inputs.seed }}
+      QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
+      PYTRAIN_QT_ACCESSORY_NATIVE_DIAGNOSTIC: '1'
+      PYTRAIN_QT_NATIVE_CRASH_OUTPUT: ${{ github.workspace }}/native-crash-evidence
+      PYTRAIN_QT_TCP_PHASE_OUTPUT: ${{ github.workspace }}/accessory-snapshot-evidence
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
-          path: soak-harness
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.source_ref }}
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: source/tests/requirements.txt
-      - name: Pin source and harness revisions
-        id: pin
-        run: |
-          echo "source_sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "harness_sha=$(git -C soak-harness rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Validate inputs and plan independent iterations
-        id: plan
-        env:
-          ITERATIONS: ${{ inputs.iterations }}
-          SEED_START: ${{ inputs.seed_start }}
-        run: |
-          matrix=$(python soak-harness/tests/soak/runner.py plan --iterations "$ITERATIONS" --seed-start "$SEED_START")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-      - run: python -m pip install -r source/tests/requirements.txt
-      - name: Build and install exactly one source wheel with verified dependencies
-        working-directory: source
-        env:
-          QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
-        run: |
-          python ../soak-harness/tests/soak/verification_environment.py write --source-sha "$(git rev-parse HEAD)" --output ../verified-requirements.txt
-          python scripts/build_nogpio.py --wheel
-          python -m pip install -r ../verified-requirements.txt dist-nogpio/*.whl
-          python -m pip check
-          python ../soak-harness/tests/soak/verification_environment.py check --source-sha "$(git rev-parse HEAD)"
-      - name: Freeze shared inputs
-        env:
-          SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
-          HARNESS_SHA: ${{ steps.pin.outputs.harness_sha }}
-        run: |
-          mkdir soak-inputs
-          cp source/dist-nogpio/*.whl soak-inputs/
-          python soak-harness/tests/soak/runner.py lock --output soak-inputs --wheel soak-inputs/*.whl --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: soak-inputs
-          path: soak-inputs/
-          retention-days: 7
-          if-no-files-found: error
-  iteration:
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
+          ref: d9233929823e2b70229e4726e74e5dd7c4dbdf76
           path: source
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.harness_sha }}
-          path: soak-harness
+          path: harness
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: source/tests/requirements.txt
+          python-version: '3.13.18'
+      - name: Verify exact application and diagnostic overlay scope
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          source, harness = pathlib.Path('source'), pathlib.Path('harness')
+          def git(root, *args):
+              return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+          baseline, observed = os.environ['BASELINE_SHA'], os.environ['HARNESS_SHA']
+          if os.environ['HASH_SEED'] != '12319' or git(source, 'rev-parse', 'HEAD') != baseline or git(harness, 'rev-parse', 'HEAD') != observed:
+              raise ValueError('Unreviewed seed or source identity')
+          expected = {'.github/workflows/linux-soak.yml', 'tests/ui/test_qt_accessory_snapshot.py',
+                      'tests/ui/native_tcp_diagnostic.py', 'tests/ui/native_crash_diagnostic.py',
+                      'tests/ui/native_accessory_snapshot_diagnostic.py'}
+          changed = set(git(harness, 'diff', '--name-only', baseline, observed).splitlines())
+          tree = git(harness, 'rev-parse', observed + ':src')
+          if changed != expected or tree != git(source, 'rev-parse', baseline + ':src') or tree != '8c92c4f2fc459cb6da140a0bc22a29fd44c25caf':
+              raise ValueError('Diagnostic changed unreviewed or production paths')
+          subprocess.run(['git', '-C', str(harness), 'diff', '--exit-code', baseline, observed, '--',
+                          'src', 'pyproject.toml', 'scripts', 'README.md', 'LICENSE', 'requirements*.txt'], check=True)
+          value = json.loads(os.environ['QT_VERIFIED_ENVIRONMENT'])
+          canonical = json.dumps(value, sort_keys=True, separators=(',', ':'))
+          digest = hashlib.sha256(canonical.encode()).hexdigest()
+          if digest != 'b98a90033a66af8cdf02cfa94247821c64090156fcda7513de7243a1d4c5e5b6':
+              raise ValueError('Not the actual reviewed full-tested baseline58 receipt')
+          provenance = pathlib.Path('provenance'); provenance.mkdir()
+          (provenance / 'verified-environment.json').write_text(canonical + '\n')
+          (provenance / 'source-harness.json').write_text(json.dumps({
+              'application_source': baseline, 'diagnostic_harness': observed, 'production_tree': tree,
+              'seed': 12319, 'acceptance_run': False, 'baseline_run': 49646846686,
+              'baseline_own_version': '2.17.12+gd92339298', 'environment_sha256': digest,
+              'runtime_overlay': ['tests/ui/test_qt_accessory_snapshot.py', 'tests/ui/native_tcp_diagnostic.py', 'tests/ui/native_crash_diagnostic.py', 'tests/ui/native_accessory_snapshot_diagnostic.py'],
+              'protocol_controls': 'Actual exit7, SIGSEGV, stopped-inferior controls run before Qt; not baseline corpus',
+              'observer_qualification': 'Primitive phases and external gdb affect scheduling/native packages; original20s includes debugger; zero reproduction is not a fix or acceptance.'
+          }, indent=2) + '\n')
+          PY
       - name: Install Qt dependencies using signed Ubuntu sources only
         shell: bash
         run: |
@@ -130,67 +93,110 @@ jobs:
                           -o "Dir::State::lists=$qt_apt_lists")
           sudo apt-get "${qt_apt_options[@]}" update
           sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
+      - name: Install diagnostic debugger using signed Ubuntu sources only
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$qt_ubuntu_sources"
+          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
+          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
+          sudo chown root:root "$qt_apt_lists"
+          sudo chmod 755 "$qt_apt_lists"
+          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+                          -o "Dir::State::lists=$qt_apt_lists")
+          sudo apt-get "${qt_apt_options[@]}" update
+          sudo apt-get "${qt_apt_options[@]}" install -y gdb
+          gdb --version > native-debugger-version.log
+          dpkg-query -W '-f=${binary:Package}=${Version}\n' gdb libc6 libstdc++6 > native-debugger-packages.log
+      - run: python -m pip install -r source/tests/requirements.txt
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 49682157971
           name: soak-inputs
-          path: soak-inputs
-      - name: Verify shared input provenance
-        env:
-          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
-        run: python soak-harness/tests/soak/runner.py check-inputs --directory soak-inputs --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
-      - name: Install frozen dependencies and wheel
-        env:
-          QT_VERIFIED_ENVIRONMENT: ${{ inputs.verification_environment }}
-          VERIFIED_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          path: baseline-inputs
+      - name: Install the exact archived d923 application wheel and frozen pins
         run: |
-          python -m pip install -r soak-inputs/requirements-soak.txt
-          python -m pip install --no-deps soak-inputs/*.whl
+          python source/tests/soak/runner.py check-inputs --directory baseline-inputs --source-sha "$BASELINE_SHA" --harness-sha "$BASELINE_SHA"
+          python source/tests/soak/verification_environment.py write --source-sha "$BASELINE_SHA" --output reviewed-pins.txt
+          python - <<'PY'
+          import hashlib, pathlib, re
+          def pins(path):
+              result = {}
+              for line in pathlib.Path(path).read_text().splitlines():
+                  name, version = line.split('==')
+                  name = re.sub(r'[-_.]+', '-', name).lower()
+                  if name in result:
+                      raise ValueError('Duplicate normalized dependency: ' + name)
+                  result[name] = version
+              return result
+          assert pins('reviewed-pins.txt') == pins('baseline-inputs/requirements-soak.txt')
+          wheels = list(pathlib.Path('baseline-inputs').glob('*.whl'))
+          assert len(wheels) == 1
+          assert hashlib.sha256(wheels[0].read_bytes()).hexdigest() == '56837da1a86fa322670c1b636531627f41c7459b0a9d1fc4678746eb6cac4d9e'
+          PY
+          python -m pip install -r baseline-inputs/requirements-soak.txt
+          python -m pip install --no-deps baseline-inputs/*.whl
           python -m pip check
-          python soak-harness/tests/soak/verification_environment.py check --source-sha "$VERIFIED_SOURCE_SHA"
-      - name: Run units and functional GUI; performance is a separate diagnostic
-        env:
-          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
-          ITERATION: ${{ matrix.iteration }}
-          HASH_SEED: ${{ matrix.seed }}
+          python source/tests/soak/verification_environment.py check --source-sha "$BASELINE_SHA"
+          python - <<'PY'
+          from importlib.metadata import version
+          assert version('pycab-qt-nogpio') == '2.17.12+gd92339298'
+          assert version('pytrain-ogr-nogpio') == '2.17.12'
+          PY
+      - name: Stage the four explicitly reviewed runtime test files
         run: |
-          python soak-harness/tests/soak/runner.py run --repository source --output "soak-results/iteration-$ITERATION" --iteration "$ITERATION" --seed "$HASH_SEED" --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
-      - name: Retain reports even after failures
+          python - <<'PY'
+          import hashlib, json, pathlib, shutil
+          paths = ['tests/ui/test_qt_accessory_snapshot.py', 'tests/ui/native_tcp_diagnostic.py', 'tests/ui/native_crash_diagnostic.py', 'tests/ui/native_accessory_snapshot_diagnostic.py']
+          records = []
+          for name in paths:
+              source, target = pathlib.Path('harness') / name, pathlib.Path('source') / name
+              shutil.copy2(source, target)
+              records.append({'path': name, 'sha256': hashlib.sha256(target.read_bytes()).hexdigest()})
+          pathlib.Path('provenance/staged-runtime-files.json').write_text(json.dumps(records, indent=2) + '\n')
+          PY
+      - name: Prove real debugger exit signal and stopped-inferior cleanup before Qt
+        working-directory: source
+        run: python -m tests.ui.native_crash_diagnostic --self-check --output ../native-crash-preflight
+      - name: Run the one changed baseline workload and retain its exact outcomes
+        run: |
+          set +e
+          python harness/tests/soak/runner.py run --repository source --output haptic-results/iteration-19 --iteration 19 --seed "$HASH_SEED" --source-sha "$BASELINE_SHA" --harness-sha "$HARNESS_SHA" > measurement-driver.log 2>&1
+          result=$?
+          set -e
+          printf '%s\n' "$result" > provenance/runner-exit-code.txt
+          cat measurement-driver.log
+          python - <<'PY'
+          import hashlib, json, pathlib, xml.etree.ElementTree as ET
+          root = pathlib.Path('haptic-results/iteration-19')
+          expected = {'units': (3658, '80db323093095767f5c68d9b45803c3c884f02afed07207b453db3f4d9ea48ce'),
+                      'functional': (337, '6d4c35e84bfde46f7a6db0d7296c7dddeb01e45445693f13541998abeeae3e94')}
+          records = {}
+          for name, (count, digest) in expected.items():
+              cases = list(ET.parse(root / (name + '.xml')).getroot().iter('testcase'))
+              identifiers = sorted(f"{case.get('classname')}::{case.get('name')}" for case in cases)
+              actual = hashlib.sha256(('\n'.join(identifiers) + '\n').encode()).hexdigest()
+              if len(cases) != count or actual != digest:
+                  raise ValueError('Diagnostic corpus changed: ' + name)
+              records[name] = {'tests': len(cases), 'case_identity_sha256': actual}
+          pathlib.Path('provenance/corpus-check.json').write_text(json.dumps(records, indent=2) + '\n')
+          PY
+          exit "$result"
+      - name: Preserve all phase, source, stream and original workload evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: soak-iteration-${{ matrix.iteration }}
+          name: accessory-snapshot-evidence-${{ github.run_id }}
           path: |
-            soak-results/**/iteration.json
-            soak-results/**/*.log
-            soak-results/**/*.xml
-          retention-days: 7
-          if-no-files-found: warn
-  summarize:
-    if: always() && needs.prepare.result == 'success'
-    needs: [prepare, iteration]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.harness_sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: soak-iteration-*
-          path: soak-reports
-      - name: Count every failure and missing iteration
-        env:
-          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-          HARNESS_SHA: ${{ needs.prepare.outputs.harness_sha }}
-          ITERATIONS: ${{ inputs.iterations }}
-        run: python tests/soak/runner.py aggregate --directory soak-reports --output soak-summary --expected "$ITERATIONS" --source-sha "$SOURCE_SHA" --harness-sha "$HARNESS_SHA"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: soak-summary
-          path: soak-summary/
+            accessory-snapshot-evidence/
+            native-crash-evidence/
+            native-crash-preflight/
+            native-debugger-version.log
+            native-debugger-packages.log
+            haptic-results/
+            provenance/
+            measurement-driver.log
           retention-days: 7
           if-no-files-found: error

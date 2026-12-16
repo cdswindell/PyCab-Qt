@@ -1,5 +1,6 @@
 """Accessory operating feedback uses detached state without blocking Qt."""
 
+import os
 import subprocess
 from threading import Event, Thread, get_ident
 from time import monotonic, sleep
@@ -371,7 +372,12 @@ def factory(argv):
 @pytest.mark.qt_gui
 def test_native_deck_operating_snapshot_does_not_block_both_panes():
     try:
-        result = run_native_program(OPERATING_CHILD, timeout=20)
+        if os.environ.get("PYTRAIN_QT_ACCESSORY_NATIVE_DIAGNOSTIC") == "1":
+            from tests.ui.native_accessory_snapshot_diagnostic import run_observed_snapshot
+
+            result = run_observed_snapshot(OPERATING_CHILD, timeout=20)
+        else:
+            result = run_native_program(OPERATING_CHILD, timeout=20)
     except subprocess.TimeoutExpired as error:
         _fail_child_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
