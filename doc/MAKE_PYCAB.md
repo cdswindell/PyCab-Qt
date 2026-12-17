@@ -249,7 +249,10 @@ Raspberry Pi OS; the setup tool does not alter the Pi's login policy. See
 | `~/.config/autostart/pycab-qt.desktop` | Optional Linux desktop-login entry |
 
 Desktop locations follow `XDG_DATA_HOME`/`XDG_CONFIG_HOME` when those are set.
-Replacing generated files creates dated backups. There is one default launcher,
+Replacing generated files creates dated backups. For `.pycab-launch.json`, only
+the most recent generated backup is retained; older generated configuration
+backups are removed after the new configuration is saved successfully. There is
+one default launcher,
 even when the selected program is PyControls; do not expect a separate
 `launch_pycontrols.bash` to be created.
 
