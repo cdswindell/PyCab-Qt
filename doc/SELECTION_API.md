@@ -140,3 +140,41 @@ Ordinary callback exceptions are logged and other subscribers still run.
 
 GUI shutdown releases all subscriptions and wakes selection waiters. Restart
 loads the buttons file again and establishes fresh subscriptions.
+
+## Select an engine or train from an application
+
+Use the same `cab_selection` object that provides change subscriptions:
+
+```python
+from pytrain import CommandScope
+from pytrain_ui import cab_selection
+
+pending = cab_selection.request_selection(CommandScope.ENGINE, 39)
+# A worker thread may wait for completion; never block the GUI thread.
+selected = pending.result(timeout=5)
+
+pending = cab_selection.request_selection("TRAIN", 8)
+```
+
+`request_selection(scope, tmcc_id)` accepts ENGINE or TRAIN, as a `CommandScope`
+or a case-insensitive string, and an integer ID from 1 through 9999. The returned
+`concurrent.futures.Future[CabSelection]` completes after the Qt thread selects
+the target and opens its Controls page. The target must already be loaded in the
+cab. On Steam Deck, the request applies to the pane focused when Qt processes it.
+Other panes keep their selections. The `QtCabGui` buttons-file handle supports the
+same method. This is an in-process Python interface; it introduces no MCP
+integration or network endpoint.
+
+Existing subscribers receive the committed selection after navigation, with no
+intermediate scope/ID pair. Selecting the same target opens Controls without
+advancing the revision or issuing another selection notification. An unavailable
+target, a host without engine controls (including PyControls layout panes), or
+unsaved edits prevents the request and produces a `RuntimeError` in the future.
+Save or discard edits through the normal GUI before retrying. Application requests
+do not discard drafts or open a discard prompt.
+
+Invalid arguments raise `ValueError` immediately. Requests before GUI readiness
+or after shutdown raise `RuntimeError`. Closing the GUI cancels queued requests;
+callers may also cancel before execution. A result timeout does not cancel the
+request. Callbacks and future completion run on the Qt thread and must return
+promptly; never wait on a request from that thread or a selection subscriber.

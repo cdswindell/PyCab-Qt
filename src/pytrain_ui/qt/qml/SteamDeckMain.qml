@@ -10,6 +10,9 @@ ScaledCabWindow {
     minimumWidth: 960
     minimumHeight: 640
     title: "PyTrain — " + (deckController.focusedPane === "left" ? leftWorkspace.activePanelTitle : rightWorkspace.activePanelTitle)
+    function selectApplicationTarget(scope, tmccId) {
+        return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).selectApplicationTarget(scope, tmccId)
+    }
     readonly property var activeTarget: deckController.focusedPane === "left" ? leftWorkspace.activeTarget : rightWorkspace.activeTarget
     property Item leftPane: leftWorkspace
     property Item rightPane: rightWorkspace

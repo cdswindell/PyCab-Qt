@@ -1,20 +1,45 @@
 """Bridge committed workspace selections to the buttons-file cab handle."""
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from ..selection import cab_selection
 
 
 class StartupSelectionObserver(QObject):
+    selectionRequested = Signal(object)
+
     def __init__(self, window, interface=None, parent=None) -> None:
         super().__init__(parent)
         cab_selection._begin_session()
         self._window = window
         self._interface = interface
+        self._selecting = False
         window.activeTargetChanged.connect(self.publish)
+        self.selectionRequested.connect(self._apply_request, Qt.ConnectionType.QueuedConnection)
+        cab_selection.bind_controller(self._select, self.selectionRequested.emit)
+        if interface is not None and interface is not cab_selection:
+            interface.bind_controller(self._select, self.selectionRequested.emit)
+
+    @Slot(object)
+    def _apply_request(self, action) -> None:
+        action()
+
+    def _select(self, scope, tmcc_id) -> None:
+        select = getattr(self._window, "selectApplicationTarget", None)
+        self._selecting = True
+        try:
+            if select is None or not select(scope.name, tmcc_id):
+                raise RuntimeError("The target is unavailable or the current panel has unsaved changes")
+        finally:
+            self._selecting = False
+            self.publish()
+        if (cab_selection.scope, cab_selection.tmcc_id) != (scope, tmcc_id):
+            raise RuntimeError("The cab could not select the requested target")
 
     @Slot()
     def publish(self) -> None:
+        if self._selecting:
+            return
         target = self._window.property("activeTarget")
         if hasattr(target, "toVariant"):
             target = target.toVariant()
@@ -27,3 +52,5 @@ class StartupSelectionObserver(QObject):
             self._window.activeTargetChanged.disconnect(self.publish)
         finally:
             cab_selection._finish_session()
+            if self._interface is not None and self._interface is not cab_selection:
+                self._interface._finish_session()

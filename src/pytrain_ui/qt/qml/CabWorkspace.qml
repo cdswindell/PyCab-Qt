@@ -413,13 +413,32 @@ Rectangle {
         }
     }
 
+    function hasUnsavedNavigationChanges() {
+        return routeOpsView.hasUnsavedRouteChanges || switchOpsView.hasUnsavedSwitchChanges ||
+            switchOpsView.hasUnsavedLcsChanges || accessoryLcsConfig.hasUnsavedChanges ||
+            operatingCabView.hasUnsavedControlChanges || accessoryOperatingView.hasUnsavedRelayChanges ||
+            (stateInfoVisible && (stateInfoAccessoryContext ? (stateInfoFromTab ? accessoryOperatingView.infoHasUnsavedChanges : accessoryInfo.hasUnsavedChanges) : operatingCabView.stateInfoHasUnsavedChanges))
+    }
+
+    function selectApplicationTarget(scope, tmccId) {
+        if (discardChanges.pendingAction || hasUnsavedNavigationChanges())
+            return false
+        if (!cabController.selectExistingAddress(scope, tmccId))
+            return false
+        closeOpenPanels()
+        trainLinkController.clearSelection()
+        activeScope = scope
+        engineCatalogVisible = false
+        if (scope === "ENGINE")
+            selectedEngineController.selectEngine(tmccId)
+        operatingCabView.selectControlPage(0)
+        return true
+    }
+
     function requestEditorExit(action) {
         if (discardChanges.pendingAction)
             return
-        if (routeOpsView.hasUnsavedRouteChanges || switchOpsView.hasUnsavedSwitchChanges ||
-            switchOpsView.hasUnsavedLcsChanges || accessoryLcsConfig.hasUnsavedChanges ||
-            operatingCabView.hasUnsavedControlChanges || accessoryOperatingView.hasUnsavedRelayChanges ||
-            (stateInfoVisible && (stateInfoAccessoryContext ? (stateInfoFromTab ? accessoryOperatingView.infoHasUnsavedChanges : accessoryInfo.hasUnsavedChanges) : operatingCabView.stateInfoHasUnsavedChanges))) {
+        if (hasUnsavedNavigationChanges()) {
             discardChanges.pendingAction = action
             discardChanges.open()
         } else {

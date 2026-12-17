@@ -540,6 +540,15 @@ class CabController(QObject):
             self._switch_target(scope, tmcc_id)
 
     @Slot(str, int, result=bool)
+    def selectExistingAddress(self, scope_name: str, tmcc_id: int) -> bool:
+        """Select a loaded target without leaving a deferred navigation request."""
+        if scope_name not in {CommandScope.ENGINE.name, CommandScope.TRAIN.name}:
+            return False
+        if self._target_state(CommandScope[scope_name], tmcc_id) is None:
+            return False
+        return self.selectAddress(scope_name, tmcc_id)
+
+    @Slot(str, int, result=bool)
     def selectAddress(self, scope_name: str, tmcc_id: int) -> bool:
         if scope_name not in {CommandScope.ENGINE.name, CommandScope.TRAIN.name}:
             return False

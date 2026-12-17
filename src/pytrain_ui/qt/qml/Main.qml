@@ -7,6 +7,9 @@ ScaledCabWindow {
     minimumWidth: 480
     minimumHeight: workspaceItem.devicePreviewActive ? 400 : 720
     title: "PyTrain — " + workspaceItem.activePanelTitle
+    function selectApplicationTarget(scope, tmccId) {
+        return workspaceItem.selectApplicationTarget(scope, tmccId)
+    }
     readonly property var activeTarget: workspaceItem.activeTarget
     property alias activeScope: workspaceItem.activeScope
     property Item workspace: workspaceItem

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 import logging
 from threading import Condition
@@ -49,6 +50,8 @@ class CabSelectionMonitor:
         self._selection = CabSelection()
         self._subscribers: dict[object, Callable[[CabSelection], None]] = {}
         self._closed = False
+        self._controller: tuple[Callable[[CommandScope, int], None], Callable[[Callable[[], None]], None]] | None = None
+        self._requests: set[Future[CabSelection]] = set()
 
     @property
     def current(self) -> CabSelection:
@@ -84,6 +87,69 @@ class CabSelectionMonitor:
         if target.scope in {CommandScope.ENGINE, CommandScope.TRAIN}:
             return self._state_for(target)
         return None
+
+    def bind_controller(
+        self,
+        select: Callable[[CommandScope, int], None],
+        dispatch: Callable[[Callable[[], None]], None],
+    ) -> None:
+        """Attach the GUI owner and its thread-safe dispatcher after construction."""
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The cab has closed")
+            if self._controller is not None:
+                raise RuntimeError("The cab already has a selection controller")
+            self._controller = (select, dispatch)
+
+    def request_selection(self, scope: CommandScope | str, tmcc_id: int) -> Future[CabSelection]:
+        """Queue an engine/train selection from any thread and return its completion.
+
+        Validation and unavailable-controller errors are raised immediately. The
+        future completes on the GUI thread after the committed notification, or
+        contains the GUI error. Closing the cab cancels requests still queued.
+        Never wait for the result on the GUI thread, including in subscribers.
+        """
+        if isinstance(scope, str):
+            try:
+                scope = CommandScope[scope.strip().upper()]
+            except KeyError:
+                raise ValueError(f"Invalid command scope: {scope!r}") from None
+        if scope not in (CommandScope.ENGINE, CommandScope.TRAIN):
+            raise ValueError(f"Selection requests require ENGINE or TRAIN scope: {scope!r}")
+        if type(tmcc_id) is not int or not 1 <= tmcc_id <= 9999:
+            raise ValueError(f"Invalid TMCC ID: {tmcc_id!r}")
+        future: Future[CabSelection] = Future()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The cab has closed")
+            controller = self._controller
+            if controller is None:
+                raise RuntimeError("The cab is not ready for selection requests")
+            select, dispatch = controller
+            self._requests.add(future)
+
+            def apply() -> None:
+                with self._condition:
+                    self._requests.discard(future)
+                    if self._closed or self._controller is not controller:
+                        future.cancel()
+                        return
+                    if not future.set_running_or_notify_cancel():
+                        return
+                try:
+                    select(scope, tmcc_id)
+                    future.set_result(self.current)
+                except BaseException as exc:
+                    future.set_exception(exc)
+                    if not isinstance(exc, Exception):
+                        raise
+
+            try:
+                dispatch(apply)
+            except Exception:
+                self._requests.discard(future)
+                raise
+        return future
 
     def subscribe(self, callback: Callable[[CabSelection], None]) -> Callable[[], None]:
         """Observe future target changes; return an idempotent unsubscribe function."""
@@ -136,9 +202,14 @@ class CabSelectionMonitor:
         """Release callbacks and wake waiters; polling then reports no active target."""
         with self._condition:
             self._closed = True
+            self._controller = None
+            requests = tuple(self._requests)
+            self._requests.clear()
             self._selection = CabSelection(revision=self._selection.revision)
             self._subscribers.clear()
             self._condition.notify_all()
+        for future in requests:
+            future.cancel()
 
 
 cab_selection = CabSelectionMonitor()
