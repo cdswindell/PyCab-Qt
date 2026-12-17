@@ -16,9 +16,9 @@ import sys
 from threading import Event, Thread
 from time import monotonic, time
 
-CORE_LIMIT = 512 * 1024**2
-POOL_LIMIT = 2 * 1024**3
-MIN_FREE = 8 * 1024**3
+CORE_LIMIT = 2 * 1024**3
+POOL_LIMIT = 8 * 1024**3
+MIN_FREE = 16 * 1024**3
 OUTPUT_LIMIT = 4 * 1024**2
 ANALYSIS_SECONDS = 30
 RECEIPT = "PASSIVE_CORE_RECEIPT "

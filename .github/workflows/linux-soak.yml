@@ -3,6 +3,10 @@ run-name: Full-load native crash exposure · maximum100 · batches4 · frozen d9
 on:
   workflow_dispatch:
     inputs:
+      focused_only:
+        description: Repeat the two unchanged scenarios that previously crashed
+        type: boolean
+        default: false
       qualification_only:
         description: Measure representative capture without running application tests
         type: boolean
@@ -43,8 +47,21 @@ jobs:
       invocation: 1
       qualification: true
       verification_environment: ${{ inputs.verification_environment }}
+  focused:
+    if: ${{ inputs.focused_only && !inputs.qualification_only }}
+    needs: qualification
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        invocation: [1, 2, 3, 4]
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: ${{ matrix.invocation }}
+      focused: true
+      verification_environment: ${{ inputs.verification_environment }}
   batch1:
-    if: ${{ !inputs.qualification_only }}
+    if: ${{ !inputs.qualification_only && !inputs.focused_only }}
     needs: qualification
     strategy:
       fail-fast: false

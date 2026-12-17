@@ -2,6 +2,9 @@ name: Frozen full-workload native core measurement
 on:
   workflow_call:
     inputs:
+      focused:
+        type: boolean
+        default: false
       qualification:
         type: boolean
         default: false
@@ -195,8 +198,18 @@ jobs:
           assert int(sys.argv[1]) == 245 and measurement['workload_returncode'] == -11
           assert measurement['captures'] == 1 and not measurement['observer_errors'] and not measurement['cleanup_errors']
           PYTHON
+      - name: Repeat unchanged historical crash scenarios for native attribution
+        if: inputs.focused
+        run: |
+          python - <<'PYTHON'
+          import json, pathlib, sys
+          pathlib.Path('provenance/focused-driver.py').write_text("import json, os, pathlib, subprocess, sys\nrepository = pathlib.Path('source').resolve()\noutput = pathlib.Path('passive-results/focused').resolve()\noutput.mkdir(parents=True, exist_ok=True)\nenvironment = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', PYTHONHASHSEED='12319', PYTHONPATH=str(repository))\ncases = ['tests/ui/test_qt_accessory_snapshot.py::test_native_deck_operating_snapshot_does_not_block_both_panes', 'tests/ui/test_qt_haptic_buttons.py::test_roster_feedback_and_route_editor_button_availability[availability]']\nfor attempt in range(1, 26):\n    command = [sys.executable, '-m', 'pytest', '-o', 'addopts=', '-q', '-x', '--tb=short', '--junitxml=' + str(output / f'attempt-{attempt}.xml'), *cases]\n    print(json.dumps({'attempt': attempt, 'command': command}), flush=True)\n    result = subprocess.run(command, cwd=repository, env=environment, check=False)\n    if result.returncode:\n        raise SystemExit(result.returncode)\n")
+          command = [sys.executable, str(pathlib.Path('provenance/focused-driver.py').resolve())]
+          pathlib.Path('provenance/focused-command.json').write_text(json.dumps(command))
+          PYTHON
+          python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/focused --command-file provenance/focused-command.json
       - name: Run exactly one original unwrapped baseline workload
-        if: ${{ !inputs.qualification }}
+        if: ${{ !inputs.qualification && !inputs.focused }}
         id: workload
         run: |
           python - <<'PYTHON'
@@ -208,7 +221,7 @@ jobs:
           PYTHON
           python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/workload --command-file provenance/workload-command.json
       - name: Verify full original case identities and unchanged source after measurement
-        if: always() && !inputs.qualification && steps.workload.outcome != 'skipped'
+        if: always() && !inputs.qualification && !inputs.focused && steps.workload.outcome != 'skipped'
         run: |
           python - <<'PYTHON'
           import hashlib, json, pathlib, subprocess, xml.etree.ElementTree as ET
