@@ -2,6 +2,9 @@ name: Frozen full-workload native core measurement
 on:
   workflow_call:
     inputs:
+      qualification:
+        type: boolean
+        default: false
       invocation:
         type: number
         required: true
@@ -48,13 +51,13 @@ jobs:
               raise ValueError('Unreviewed seed or source identity')
           if not 1 <= int(os.environ['INVOCATION']) <= 100:
               raise ValueError('Unreviewed invocation index')
-          expected = {'.github/workflows/linux-soak.yml', '.github/workflows/native-core-iteration.yml', 'tests/soak/native_core_evidence.py', 'tests/test_native_core_evidence.py'}
+          expected = {'.github/workflows/linux-soak.yml', '.github/workflows/native-core-iteration.yml', 'tests/soak/native_core_evidence.py', 'tests/test_native_core_evidence.py', 'scripts/native_capture_qualification.py'}
           changed = set(git(harness, 'diff', '--name-only', baseline, observed).splitlines())
           tree = git(harness, 'rev-parse', observed + ':src')
           if changed != expected or tree != git(source, 'rev-parse', baseline + ':src') or tree != '8c92c4f2fc459cb6da140a0bc22a29fd44c25caf':
               raise ValueError('Diagnostic changed unreviewed or production paths')
           subprocess.run(['git', '-C', str(harness), 'diff', '--exit-code', baseline, observed, '--',
-                          'src', 'pyproject.toml', 'scripts', 'README.md', 'LICENSE', 'requirements*.txt'], check=True)
+                          'src', 'pyproject.toml', 'scripts/build_nogpio.py', 'README.md', 'LICENSE', 'requirements*.txt'], check=True)
           value = json.loads(os.environ['QT_VERIFIED_ENVIRONMENT'])
           canonical = json.dumps(value, sort_keys=True, separators=(',', ':'))
           digest = hashlib.sha256(canonical.encode()).hexdigest()
@@ -157,7 +160,43 @@ jobs:
       - name: Prove actual attributed postmortem capture and bounded analysis before workload
         run: |
           python harness/tests/soak/native_core_evidence.py preflight --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/preflight
+      - name: Qualify representative Qt startup capture
+        if: inputs.qualification
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          HAPTIC_CASE: availability
+          PYTHONHASHSEED: '12319'
+          PYTHONUNBUFFERED: '1'
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/source"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/qualification-config"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/qualification-cache"
+          export XDG_DATA_HOME="$RUNNER_TEMP/qualification-data"
+          mkdir -p passive-evidence/qualification
+          export CAPTURE_QUALIFICATION_RECEIPT="$GITHUB_WORKSPACE/passive-evidence/qualification/first-paint.json"
+          python - <<'PYTHON'
+          import json, pathlib, sys
+          command = [sys.executable, str(pathlib.Path('harness/scripts/native_capture_qualification.py').resolve())]
+          pathlib.Path('provenance/qualification-command.json').write_text(json.dumps(command))
+          PYTHON
+          set +e
+          python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/qualification --command-file provenance/qualification-command.json
+          capture_status=$?
+          set -e
+          python - "$capture_status" <<'PYTHON'
+          import json, pathlib, sys
+          folder = pathlib.Path('passive-evidence/qualification')
+          measurement = json.loads((folder / 'measurement.json').read_text())
+          print(json.dumps(measurement, indent=2))
+          for file in folder.rglob('core-metadata.json'):
+              print(file, file.read_text())
+          assert json.loads((folder / 'first-paint.json').read_text())['diagnostic_control'].startswith('deliberate SIGSEGV')
+          assert int(sys.argv[1]) == 245 and measurement['workload_returncode'] == -11
+          assert measurement['captures'] == 1 and not measurement['observer_errors'] and not measurement['cleanup_errors']
+          PYTHON
       - name: Run exactly one original unwrapped baseline workload
+        if: ${{ !inputs.qualification }}
         id: workload
         run: |
           python - <<'PYTHON'
@@ -169,7 +208,7 @@ jobs:
           PYTHON
           python harness/tests/soak/native_core_evidence.py run --directory "$PASSIVE_CORE_DIRECTORY" --pattern "$PASSIVE_CORE_PATTERN" --output passive-evidence/workload --command-file provenance/workload-command.json
       - name: Verify full original case identities and unchanged source after measurement
-        if: always() && steps.workload.outcome != 'skipped'
+        if: always() && !inputs.qualification && steps.workload.outcome != 'skipped'
         run: |
           python - <<'PYTHON'
           import hashlib, json, pathlib, subprocess, xml.etree.ElementTree as ET

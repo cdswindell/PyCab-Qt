@@ -58,6 +58,8 @@ def identity(pid):
         return None
 
 
+# Linux capture-filter paths retain their exact kernel spelling.
+# noinspection SpellCheckingInspection
 def snapshot(pid):
     first = identity(pid)
     if first is None:
@@ -84,6 +86,13 @@ def snapshot(pid):
             arguments_sha256=hashlib.sha256(b"\0".join(arguments)).hexdigest(),
             first_seen=time(),
             last_seen=time(),
+            coredump_filter=(base / "coredump_filter").read_text().strip(),
+            capture_limits={
+                match[0]: {"soft": match[1], "hard": match[2], "units": "bytes"}
+                for match in re.findall(
+                    r"^(Max (?:core )?file size)\s+(\S+)\s+(\S+)\s+bytes$", (base / "limits").read_text(), re.MULTILINE
+                )
+            },
         )
         if b"-c" in arguments:
             source = arguments[arguments.index(b"-c") + 1].decode()
@@ -246,9 +255,11 @@ class Ownership:
 
 # ELF struct format strings retain the exact binary protocol spelling.
 # noinspection SpellCheckingInspection
-def complete_elf(path):
+def complete_elf(path, metadata=None):
     """Reject truncated ELF notes/load segments before invoking the debugger."""
     size = path.stat().st_size
+    metadata = {} if metadata is None else metadata
+    metadata.update(file_size=size, expected_extent=None, program_headers_complete=False, elf_complete=False)
     with path.open("rb") as stream:
         header = stream.read(64)
         if len(header) != 64 or header[:6] != b"\x7fELF\x02\x01":
@@ -263,13 +274,24 @@ def complete_elf(path):
         for index in range(count):
             stream.seek(offset + index * entry_size)
             segment = struct.unpack("<IIQQQQQQ", stream.read(entry_size))
-            if segment[5] and segment[2] + segment[5] > size:
-                raise EvidenceError("Truncated core segment")
             segments.append(segment)
+        # Read every header before rejecting so later extents survive owned-core cleanup.
+        truncated = [segment for segment in segments if segment[5] and segment[2] + segment[5] > size]
+        metadata.update(
+            program_headers_complete=True,
+            expected_extent=max(
+                64, offset + count * entry_size, *(segment[2] + segment[5] for segment in segments if segment[5])
+            ),
+            segments=count,
+            truncated_segments=len(truncated),
+        )
+        if truncated:
+            raise EvidenceError("Truncated core segment")
         if not any(segment[0] == 4 and segment[5] for segment in segments):
             raise EvidenceError("Core has no complete notes")
         if not any(segment[0] == 1 and segment[5] for segment in segments):
             raise EvidenceError("Core has no captured memory")
+    metadata["elf_complete"] = True
     return {"size": size, "segments": count, "sha256": digest(path)}
 
 
@@ -398,9 +420,33 @@ def run_debugger(arguments, destination):
     return process.returncode
 
 
+# Recorded Linux capture-filter fields retain their exact kernel spelling.
+# noinspection SpellCheckingInspection
 def analyze(core, record, destination):
     destination.mkdir(parents=True, exist_ok=True)
-    info = complete_elf(core)
+    filesystem = os.statvfs(core.parent)
+    status = core.stat()
+    metadata = {
+        "allocated_bytes": status.st_blocks * 512,
+        "file_device": status.st_dev,
+        "file_inode": status.st_ino,
+        "configured_core_limit": CORE_LIMIT,
+        "configured_pool_limit": POOL_LIMIT,
+        "collector_core_limits": resource.getrlimit(resource.RLIMIT_CORE),
+        "collector_file_limits": resource.getrlimit(resource.RLIMIT_FSIZE),
+        "observed_process_capture_limits": record.get("capture_limits"),
+        "observed_process_coredump_filter": record.get("coredump_filter"),
+        "free_bytes_before_cleanup": filesystem.f_bavail * filesystem.f_frsize,
+        "raw_core_uploaded": False,
+    }
+    try:
+        info = complete_elf(core, metadata)
+    except Exception as error:
+        metadata["validation_error"] = type(error).__name__ + ": " + str(error)
+        raise
+    finally:
+        # Persist bounded structural evidence before collect() removes the owned raw core.
+        save(destination / "core-metadata.json", metadata)
     if digest(record["executable"]) != record["executable_sha256"]:
         raise EvidenceError("Executable changed between observation and postmortem")
     script = destination / "postmortem.gdb"
@@ -513,7 +559,12 @@ def collect(directory, records, output):
             metadata = path.lstat()
             if (metadata.st_dev, metadata.st_ino) != token:
                 raise EvidenceError("Owned core identity changed; left untouched")
-            path.unlink()
+            if (output / path.name / "core-metadata.json").is_file():
+                path.unlink()
+            else:
+                errors.append(
+                    {"core": path.name, "error": "Core metadata not preserved; owned core retained untouched"}
+                )
     save(output / "collection.json", {"results": results, "errors": errors, "raw_cores_uploaded": False})
     if errors:
         raise EvidenceError("Postmortem evidence incomplete; see collection.json")

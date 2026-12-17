@@ -3,6 +3,10 @@ run-name: Full-load native crash exposure · maximum100 · batches4 · frozen d9
 on:
   workflow_dispatch:
     inputs:
+      qualification_only:
+        description: Measure representative capture without running application tests
+        type: boolean
+        default: true
       verification_environment:
         description: Exact verified d923392 58-pin environment JSON
         type: string
@@ -32,8 +36,16 @@ jobs:
                           -o "Dir::State::lists=$qt_apt_lists")
           sudo apt-get "${qt_apt_options[@]}" update
           sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
-  batch1:
+  qualification:
     needs: prepare
+    uses: ./.github/workflows/native-core-iteration.yml
+    with:
+      invocation: 1
+      qualification: true
+      verification_environment: ${{ inputs.verification_environment }}
+  batch1:
+    if: ${{ !inputs.qualification_only }}
+    needs: qualification
     strategy:
       fail-fast: false
       max-parallel: 4
