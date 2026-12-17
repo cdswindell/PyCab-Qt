@@ -366,6 +366,8 @@ Use the smallest affected native scenarios while developing. Before check-in, ru
 
 Routine local tox and GitHub checks run unit tests on Python 3.11–3.14 and the representative native GUI smoke suite. Full native verification runs before releases or on demand. The [local tox configuration](../../tox.ini) and [release-check workflow](../../.github/workflows/release-checks.yml) define the current selections and worker policy; software checks do not replace physical-device acceptance.
 
+`tox -p` uses three pytest workers per Python environment and dynamically rebalances pending test cases between workers so expensive subprocess cases do not pin an entire file to one worker. The worker count is bounded rather than derived from the CPU count because tox already runs four interpreters concurrently. All unit tests remain selected. On smaller machines, use `PYCAB_UNIT_WORKERS=2 tox -p`; use `PYCAB_UNIT_WORKERS=0 tox -e py313` for serial debugging. Plain `pytest` remains serial, and the native smoke suite retains its separate four-worker configuration. The CLI version matrix reuses imports within one child process per source/package layout; every launcher and both version aliases still have independent exit-code, output, and error-output assertions.
+
 ### Adding or changing a feature
 
 1. Decide its authority: local view state, a Core record, a device configuration, or a protocol operation.

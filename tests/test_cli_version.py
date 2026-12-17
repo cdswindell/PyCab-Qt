@@ -1,5 +1,6 @@
 """GUI version commands report imported code versions without starting a runtime."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +12,8 @@ from types import SimpleNamespace
 # noinspection PyPackageRequirements
 import pytest
 
+# The imported project identifier uses its published package spelling.
+# noinspection SpellCheckingInspection
 from pytrain import get_version as get_pytrain_version
 from pytrain_ui import version as gui_version
 from pytrain_ui.qt.pycab import QtCabCli
@@ -94,25 +97,60 @@ def test_installed_version_uses_imported_build_without_git_or_distribution_looku
     assert gui_version.get_version() == "2.17.6"
 
 
-@pytest.mark.parametrize(
-    "command,module",
-    [
-        ("pycab-qt", "pycab"),
-        ("pycontrols", "pycontrols"),
-        ("pyroutes-qt", "routes"),
-        ("pylcs-qt", "lcs"),
-        ("make_pycab", "configure"),
-    ],
+# Exercise every real launcher and both aliases in a fresh process per import
+# layout. Sharing imports avoids paying startup costs for the same version check.
+# The child uses production module names and standard Python entry-point spellings.
+# noinspection SpellCheckingInspection
+VERSION_COMMAND_CHECK = r"""
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+import runpy
+import sys
+
+installation = sys.argv[1]
+targets = json.loads(sys.argv[2])
+reports = []
+for command, target in targets:
+    for flag in ("-v", "-version"):
+        sys.argv = [target, flag]
+        output, errors = StringIO(), StringIO()
+        exit_code = None
+        with redirect_stdout(output), redirect_stderr(errors):
+            try:
+                if installation == "source":
+                    runpy.run_path(target, run_name="__main__")
+                else:
+                    runpy.run_module(target, run_name="__main__")
+            except SystemExit as stopped:
+                exit_code = stopped.code
+        reports.append({"command": command, "flag": flag, "exit_code": exit_code,
+                        "stdout": output.getvalue(), "stderr": errors.getvalue()})
+print(json.dumps(reports))
+"""
+
+
+# These are the exact public launcher and module names.
+# noinspection SpellCheckingInspection
+VERSION_COMMANDS = (
+    ("pycab-qt", "pycab"),
+    ("pycontrols", "pycontrols"),
+    ("pyroutes-qt", "routes"),
+    ("pylcs-qt", "lcs"),
+    ("make_pycab", "configure"),
 )
-@pytest.mark.parametrize("flag", ["-v", "-version"])
+
+
+# Launcher names and cache exclusions must retain their public spellings.
+# noinspection SpellCheckingInspection
 @pytest.mark.parametrize("installation", ["source", "installed"])
-def test_version_command_needs_no_display_or_server(tmp_path, command, module, flag, installation):
+def test_version_commands_need_no_display_or_server(tmp_path, installation):
     root = Path(__file__).resolve().parents[1]
     environment = dict(os.environ)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
         environment.pop(name, None)
     if installation == "source":
-        arguments = [sys.executable, str(root / "cli" / f"{command}.py"), flag]
+        targets = [(command, str(root / "cli" / f"{command}.py")) for command, _ in VERSION_COMMANDS]
         working_directory = root
         expected = gui_version.get_display_version()
     else:
@@ -125,11 +163,11 @@ def test_version_command_needs_no_display_or_server(tmp_path, command, module, f
         )
         (tmp_path / "pytrain_ui/_version.py").write_text('version = "7.8.9"\n', encoding="utf-8")
         environment["PYTHONPATH"] = str(tmp_path)
-        arguments = [sys.executable, "-m", f"pytrain_ui.qt.{module}", flag]
+        targets = [(command, f"pytrain_ui.qt.{module}") for command, module in VERSION_COMMANDS]
         working_directory = tmp_path
         expected = "7.8.9"
     result = subprocess.run(
-        arguments,
+        [sys.executable, "-c", VERSION_COMMAND_CHECK, installation, json.dumps(targets)],
         cwd=working_directory,
         env=environment,
         capture_output=True,
@@ -138,9 +176,18 @@ def test_version_command_needs_no_display_or_server(tmp_path, command, module, f
         timeout=20,
     )
     assert result.returncode == 0, result.stderr
-    if command in ("pycab-qt", "pycontrols"):
-        application = "PyControls" if command == "pycontrols" else "PyCab-Qt"
-        assert result.stdout == f"{application} {expected} (PyTrain {get_pytrain_version()})\n"
-    else:
-        assert result.stdout == f"PyCab-Qt {expected}\n"
+    reports = json.loads(result.stdout)
+    assert [(report["command"], report["flag"]) for report in reports] == [
+        (command, flag) for command, _ in VERSION_COMMANDS for flag in ("-v", "-version")
+    ]
+    for report in reports:
+        command = report["command"]
+        if command in ("pycab-qt", "pycontrols"):
+            application = "PyControls" if command == "pycontrols" else "PyCab-Qt"
+            expected_output = f"{application} {expected} (PyTrain {get_pytrain_version()})\n"
+        else:
+            expected_output = f"PyCab-Qt {expected}\n"
+        assert report["exit_code"] == 0, report
+        assert report["stdout"] == expected_output, report
+        assert report["stderr"] == "", report
     assert result.stderr == ""
