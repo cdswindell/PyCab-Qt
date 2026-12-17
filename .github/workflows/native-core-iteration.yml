@@ -254,7 +254,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-core-${{ github.run_id }}-iteration-${{ inputs.invocation }}
+          name: native-core-${{ github.run_id }}-${{ inputs.qualification && 'qualification' || inputs.focused && 'focused' || 'full' }}-${{ inputs.invocation }}
           path: |
             passive-evidence/
             passive-results/
