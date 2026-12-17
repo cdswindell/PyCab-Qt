@@ -1,0 +1,16 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
+<component name="CopyrightManager">
+  <copyright>
+    <option name="keyword" value="PyCab-Qt:|PyTrain:|Copyright|SPDX-License-Identifier|^#\s*$" />
+    <option name="notice" value="PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.&#10;&#10;Copyright (c) 2024-&amp;#36;today.year Dave Swindell &lt;pytraininfo.gmail.com&gt;&#10;&#10;SPDX-FileCopyrightText: 2024-&amp;#36;today.year Dave Swindell &lt;pytraininfo.gmail.com&gt;&#10;SPDX-License-Identifier: LGPL-3.0-only" />
+    <option name="myName" value="PyCab-Qt Copyright" />
+  </copyright>
+</component>

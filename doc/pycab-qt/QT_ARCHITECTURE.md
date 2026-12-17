@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Qt architecture: PyCab and PyControls
 
 Implementation reference for PyCab-Qt developers. The architectural review dates from December 10, 2026; installation, entry-point, and package-boundary references were updated December 11. For end-user setup, see the [installation and launcher guide](../INSTALLATION.md).
@@ -367,6 +376,12 @@ Use the smallest affected native scenarios while developing. Before check-in, ru
 Routine local tox and GitHub checks run unit tests on Python 3.11–3.14 and the representative native GUI smoke suite. Full native verification runs before releases or on demand. The [local tox configuration](../../tox.ini) and [release-check workflow](../../.github/workflows/release-checks.yml) define the current selections and worker policy; software checks do not replace physical-device acceptance.
 
 `tox -p` uses three pytest workers per Python environment and dynamically rebalances pending test cases between workers so expensive subprocess cases do not pin an entire file to one worker. The worker count is bounded rather than derived from the CPU count because tox already runs four interpreters concurrently. All unit tests remain selected. On smaller machines, use `PYCAB_UNIT_WORKERS=2 tox -p`; use `PYCAB_UNIT_WORKERS=0 tox -e py313` for serial debugging. Plain `pytest` remains serial, and the native smoke suite retains its separate four-worker configuration. The CLI version matrix reuses imports within one child process per source/package layout; every launcher and both version aliases still have independent exit-code, output, and error-output assertions.
+
+### Copyright notices
+
+The shared PyCharm copyright profile is stored in `.idea/copyright/` and is the project default for all supported file types. It follows the PyLegacy PyCharm template, with the PyCab-Qt description, Dave Swindell attribution, a dynamic ending year, and LGPL-3.0-only SPDX identifiers. Use **Code → Update Copyright** on a file or the project to apply it. Python uses the same line-comment formatting as PyLegacy.
+
+Existing source, documentation, and configuration files contain comment headers. PNG and JSON files have adjacent `.license` files because their contents must stay unchanged; create the corresponding sidecar when adding one of these files. Asset sidecars are included in application packages. Existing notices and the upstream `LICENSE` text are preserved. Ignored files, generated version modules, build output, and virtual environments are outside this policy.
 
 ### Adding or changing a feature
 

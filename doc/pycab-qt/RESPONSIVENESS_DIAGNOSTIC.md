@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Responsiveness diagnostics
 
 Run `tox -e qt-performance`, or use **Qt responsiveness diagnostics** in GitHub Actions. These measurements run separately from functional tests and release publication. Routine `tox -p`, functional GUI verification, and release checks do not select `qt_performance`.

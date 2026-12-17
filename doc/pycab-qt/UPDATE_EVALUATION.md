@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Qt Update evaluation
 
 Evaluated December 9, 2026. Scope: investigate the existing path only. No updater code was changed, and no real git pull, pip installation, process replacement, or device update was executed.

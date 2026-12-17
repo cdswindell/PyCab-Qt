@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # make_pycab: set up your PyCab or PyControls launcher
 
 `make_pycab` remembers how you want **PyCab** or **PyControls** to start. You

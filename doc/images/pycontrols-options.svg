@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="510" viewBox="0 0 800 510" role="img" aria-label="PyControls Options overlay">
 <style>text{font-family:Arial,Helvetica,sans-serif} .body{fill:#f5f7fa}</style>
 <rect x="4" y="4" width="792" height="472" rx="12" fill="#102858" stroke="#b28aff" stroke-width="6"/>

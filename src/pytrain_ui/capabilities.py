@@ -1,3 +1,11 @@
+#
+#  PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+#
+#  Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#
+#  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#  SPDX-License-Identifier: LGPL-3.0-only
+#
 """Toolkit-neutral equipment operation capabilities.
 
 These tags are extracted from EngineGui's ENGINE_OPS_LAYOUT. They describe which

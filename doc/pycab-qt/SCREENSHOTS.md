@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Qt manual screenshot reference
 
 Baseline refreshed December 9, 2026 from **`ee421f25a`** on `qt-ui-rearchitecture`. Selected captures were updated December 10 with the source changes in this revision: Pi controls and Add Accessory; the Deck name keyboard; Crew/Tower/lighting dialogs; Pi/Deck state-value sliders; and the Train 20/53 Active Cars example. The [archived capture-era manual](../deprecated/pycab-qt/README.md) pairs the approved Raspberry Pi layout with the Steam Deck's two-pane interface. Current operating instructions are in the [PyCab guide](../PYCAB.md).

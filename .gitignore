@@ -1,3 +1,11 @@
+#
+#  PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+#
+#  Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#
+#  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#  SPDX-License-Identifier: LGPL-3.0-only
+#
 !.idea/
 !.idea/dictionaries/
 !.idea/dictionaries/project.xml
@@ -35,3 +43,12 @@ src/pytrain_ui/_version.py
 .pycab-launch.log
 buttons_pycab.py
 buttons_pycab.py.bak.*
+
+# Share copyright settings; keep other IDE state local.
+!.idea/
+!.idea/copyright/
+!.idea/copyright/*.xml
+# Keep the copyright holder's spelling portable without sharing personal dictionaries.
+!.idea/dictionaries/
+.idea/dictionaries/*
+!.idea/dictionaries/project.xml

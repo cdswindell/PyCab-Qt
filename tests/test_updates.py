@@ -1,3 +1,11 @@
+#
+#  PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+#
+#  Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#
+#  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#  SPDX-License-Identifier: LGPL-3.0-only
+#
 """Native updates target one GUI variant and do not restart after failures."""
 
 from importlib import metadata

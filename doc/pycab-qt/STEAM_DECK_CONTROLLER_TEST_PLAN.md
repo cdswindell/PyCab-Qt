@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Steam Deck controller verification and manual test plan
 
 Updated December 9, 2026 for the consolidated input/delivery behavior, profile-driven Help, editor conflict protection, current roster actions, fixed LCS module chooser, and the ee421f25a relative-control, Info, footer, and feedback refinements. Application: **PyCab Qt**, branch `qt-ui-rearchitecture`. This plan covers the source/Conda installation. Record the actual pulled commit and controller profile when running it.

@@ -1,3 +1,11 @@
+#
+#  PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+#
+#  Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#
+#  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#  SPDX-License-Identifier: LGPL-3.0-only
+#
 [build-system]
 requires = ["setuptools>=75", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
@@ -41,8 +49,8 @@ where = ["src"]
 include = ["pytrain_ui", "pytrain_ui.*"]
 
 [tool.setuptools.package-data]
-"pytrain_ui.controls" = ["*.json"]
-"pytrain_ui.qt.qml" = ["*.qml", "*.png"]
+"pytrain_ui.controls" = ["*.json", "*.license"]
+"pytrain_ui.qt.qml" = ["*.qml", "*.png", "*.license"]
 
 [tool.setuptools_scm]
 version_file = "src/pytrain_ui/_version.py"

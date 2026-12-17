@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 # Project Instructions
 
 - Preserve the approved Raspberry Pi GUI layout. Scope new layout experiments to Steam Deck mode and its explicit Mac preview unless the user requests a Pi change. Read `doc/pycab-qt/QT_ARCHITECTURE.md` before continuing Deck GUI work; evaluate both tile density and usable touch targets within the Deck's width and height.

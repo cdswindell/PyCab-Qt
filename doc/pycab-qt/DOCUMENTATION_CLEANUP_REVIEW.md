@@ -1,3 +1,12 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
 > December 14, 2026 update: operator guides now live in the [current guide set](../../README.md#documentation). The prior user guides discussed in this dated review are [archived](../deprecated/README.md); architecture and developer/test references remain active.
 
 # Documentation cleanup review

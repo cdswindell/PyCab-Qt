@@ -1,3 +1,11 @@
+#
+#  PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+#
+#  Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#
+#  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+#  SPDX-License-Identifier: LGPL-3.0-only
+#
 """Check launcher setup geometry and interaction on short and portrait Pi displays."""
 
 import os
