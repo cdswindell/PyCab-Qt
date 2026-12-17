@@ -93,3 +93,9 @@ The child-process cap bounds construction. The guard is canceled and retired whe
 returns, including error or cancellation paths. Constructor event dispatch cannot consume its
 interval. Completion sentinels and repeated 15-second stack dumps remain in place, and genuine
 hold, double-tap, cadence, and transport requirements keep their own explicit contracts.
+
+## December 17 watchdog crash investigation
+
+See the [native-test crash investigation](QT_CRASH_INVESTIGATION_2026-12-17.md) for the attributed
+CPython watchdog fault, synchronized diagnostic fix, completed first 100-run audit, and the
+confirmation campaign required before final closure.
