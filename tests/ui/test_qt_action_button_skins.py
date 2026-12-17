@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+from tests.ui.periodic_tracebacks import traceback_program
+
 from tests.ui.native_view_timing import VIEW_SETUP
 
 
@@ -28,7 +30,6 @@ def phase(name, *details):
           file=sys.stderr, flush=True)
 
 faulthandler.enable()
-faulthandler.dump_traceback_later(15, repeat=True)
 phase("child-enter")
 from pathlib import Path
 
@@ -327,7 +328,13 @@ def test_action_skins_preserve_native_input_and_request_feedback(profile: str) -
     environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     try:
         result = subprocess.run(
-            [sys.executable, "-c", ACTION_SKINS_CHILD, str(qml_directory), profile],
+            [
+                sys.executable,
+                "-c",
+                traceback_program(ACTION_SKINS_CHILD, interval=15, repeat=True),
+                str(qml_directory),
+                profile,
+            ],
             env=environment,
             capture_output=True,
             text=True,

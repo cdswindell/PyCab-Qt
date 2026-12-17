@@ -4,6 +4,8 @@ import sys
 
 import pytest
 
+from tests.ui.periodic_tracebacks import traceback_program
+
 from tests.ui.test_qt_deck import DECK_CHILD
 
 
@@ -289,13 +291,11 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_deck_accessory_back_and_options_return_to_the_previous_panel_without_commands():
-    # The diagnostic preamble uses Python's exact standard-library module name.
-    # noinspection SpellCheckingInspection
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + ACCESSORY_NAVIGATION_CHILD,
+            traceback_program(ACCESSORY_NAVIGATION_CHILD, interval=50),
         ],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,

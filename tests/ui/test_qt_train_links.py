@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
+from tests.ui.periodic_tracebacks import traceback_program
 from typing import Any
 
 from tests.ui.native_deck_support import run_native_program
@@ -1346,10 +1348,8 @@ TRAIN_LINK_CHILD = sequenced_train_link_program(TRAIN_LINK_CHILD)
 
 @pytest.mark.qt_gui
 def test_train_link_controls_target_car_while_sliders_keep_train_target(tmp_path: Path):
-    # The diagnostic preamble uses Python's exact standard-library module name.
-    # noinspection SpellCheckingInspection
     result = run_native_program(
-        "import faulthandler; faulthandler.dump_traceback_later(50)\n" + TRAIN_LINK_CHILD,
+        traceback_program(TRAIN_LINK_CHILD, interval=50),
         timeout=60,
         arguments=(str(tmp_path),),
     )

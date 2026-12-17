@@ -411,7 +411,6 @@ ROSTER_HAPTIC_CHILD = (
 import os
 import faulthandler
 faulthandler.enable()
-faulthandler.dump_traceback_later(5, repeat=True)
 from tests.ui.native_deck_support import when_native_ready, wait_for_native_target as ready_accessory_target
 from tests.ui.accessory_haptic_sequence import accessory_haptic_sequence, AccessoryResponseReceipt
 from tests.ui.native_accessory_timing import observe_scene, observed_signal
@@ -782,7 +781,9 @@ def factory(argv):
 @pytest.mark.parametrize("case", ["roster-mouse", "roster-touch", "route-edit", "availability"])
 def test_roster_feedback_and_route_editor_button_availability(case):
     try:
-        result = run_native_program(ROSTER_HAPTIC_CHILD, environment={"HAPTIC_CASE": case}, timeout=30)
+        result = run_native_program(
+            ROSTER_HAPTIC_CHILD, environment={"HAPTIC_CASE": case}, timeout=30, periodic_tracebacks=True
+        )
     except subprocess.TimeoutExpired as error:
         _fail_roster_timeout(error)
     # The NoReturn watchdog reports the captured timeout before leaving this branch.
@@ -816,7 +817,9 @@ ready_accessory_target = withhold_accessory_target
 """,
     )
     try:
-        result = run_native_program(source, environment={"HAPTIC_CASE": "roster-mouse"}, timeout=30)
+        result = run_native_program(
+            source, environment={"HAPTIC_CASE": "roster-mouse"}, timeout=30, periodic_tracebacks=True
+        )
     except subprocess.TimeoutExpired as error:
         _fail_roster_timeout(error)
     # The NoReturn watchdog reports the captured timeout before leaving this branch.
@@ -835,7 +838,9 @@ def test_accessory_haptic_sequence_rejects_noop_input_after_real_display_ready()
         anchor, "click=lambda row: print('WITHHELD_ACCESSORY_INPUT', flush=True), response=response)"
     )
     try:
-        result = run_native_program(source, environment={"HAPTIC_CASE": "roster-mouse"}, timeout=30)
+        result = run_native_program(
+            source, environment={"HAPTIC_CASE": "roster-mouse"}, timeout=30, periodic_tracebacks=True
+        )
     except subprocess.TimeoutExpired as error:
         _fail_roster_timeout(error)
     # The NoReturn watchdog reports the captured timeout before leaving this branch.
@@ -868,7 +873,7 @@ def test_roster_haptic_watchdog_preserves_partial_child_output(monkeypatch):
 @pytest.mark.qt_gui
 def test_roster_haptic_checks_cannot_be_skipped_by_a_successful_quit():
     source = ROSTER_HAPTIC_CHILD.replace("when_native_ready(app, checks,", "when_native_ready(app, lambda: app.quit(),")
-    result = run_native_program(source, environment={"HAPTIC_CASE": "route-edit"}, timeout=30)
+    result = run_native_program(source, environment={"HAPTIC_CASE": "route-edit"}, timeout=30, periodic_tracebacks=True)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Haptic native checks did not complete" in result.stderr
     assert "HAPTIC_CHECKS_COMPLETED" not in result.stdout
@@ -1130,6 +1135,8 @@ def test_sequential_double_gesture_cleanup_cancellation_overrides_ordinary_prima
     run, ledger, timer, signal = sequential_gesture
     ledger.fail = AssertionError("ordinary input failure")
     if stage == "disconnect":
+        # PyCharm does not expand both parametrized cleanup stages; this injection is intentional.
+        # noinspection PyUnreachableCode
         signal.disconnect = Mock(side_effect=failure)
     else:
         timer.setProperty = Mock(side_effect=failure)

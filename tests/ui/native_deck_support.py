@@ -473,7 +473,16 @@ def run_deck_checks(checks, *, controller_profile=None):
     assert completed == [True], "Native Deck checks did not complete"
 
 
-def run_native_program(source, *, arguments=(), environment=None, timeout=60):
+def run_native_program(
+    source,
+    *,
+    arguments=(),
+    environment=None,
+    timeout=60,
+    periodic_tracebacks=False,
+    traceback_interval=5,
+    repeat_tracebacks=True,
+):
     """Run a native program with deterministic rendering and captured diagnostics."""
     with TemporaryDirectory(prefix="pycab-native-settings-") as settings_directory:
         child_environment = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
@@ -486,6 +495,10 @@ def run_native_program(source, *, arguments=(), environment=None, timeout=60):
             f"_native_scenario = {source!r}\n"
             "exec(compile(_native_scenario, '<native Qt scenario>', 'exec'))"
         )
+        if periodic_tracebacks:
+            from tests.ui.periodic_tracebacks import traceback_program
+
+            bootstrap = traceback_program(bootstrap, interval=traceback_interval, repeat=repeat_tracebacks)
         try:
             return subprocess.run(
                 [sys.executable, "-c", bootstrap, *arguments],

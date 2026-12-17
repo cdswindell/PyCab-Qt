@@ -19,7 +19,6 @@ REALTIME_FILTER_CHILD = json.loads(Path(__file__).with_name("switch_realtime_pol
 # noinspection SpellCheckingInspection
 FILTER_CHILD = r"""
 import faulthandler
-faulthandler.dump_traceback_later(45)
 import json
 import sys
 import traceback
@@ -791,7 +790,9 @@ sys.exit(result)
 @pytest.mark.qt_gui
 def test_switch_filters_preserve_search_gestures_row_sizes_and_live_state_colors() -> None:
     pytest.importorskip("PySide6")
-    result = run_native_program(FILTER_CHILD, timeout=60)
+    result = run_native_program(
+        FILTER_CHILD, timeout=60, periodic_tracebacks=True, traceback_interval=45, repeat_tracebacks=False
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STATE_FILTERS_OK" in result.stdout
     for error in ("TypeError:", "ReferenceError:", "Binding loop detected", "Must construct a QGuiApplication"):
@@ -808,7 +809,9 @@ def test_native_row_size_choice_cannot_pass_when_the_real_ui_request_is_a_no_op(
         anchor,
         "            row_preferences._guard.request = lambda *_args, **_kwargs: None\n" + anchor,
     )
-    result = run_native_program(source, timeout=60)
+    result = run_native_program(
+        source, timeout=60, periodic_tracebacks=True, traceback_interval=45, repeat_tracebacks=False
+    )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "The native row-size action did not issue exactly one intent" in result.stderr
     assert "STATE_FILTERS_OK" not in result.stdout

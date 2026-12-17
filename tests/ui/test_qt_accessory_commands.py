@@ -9,6 +9,8 @@ from unittest.mock import Mock
 # noinspection PyPackageRequirements
 import pytest
 
+from tests.ui.periodic_tracebacks import traceback_program
+
 pytest.importorskip("PySide6.QtCore")
 
 from PySide6.QtCore import QCoreApplication
@@ -1284,7 +1286,6 @@ def assert_qml_scenario(source: str, *, timeout: int = 15) -> None:
     # noinspection SpellCheckingInspection
     source = (
         "import faulthandler\n"
-        f"faulthandler.dump_traceback_later({timeout - 5})\n"
         "from pytrain_ui.qt.qml_runtime import configure_qml_memory\n"
         "configure_qml_memory()\n"
         "from tests.ui.native_accessory_timing import (observe_scene, observed_signal, classifier, "
@@ -1293,7 +1294,7 @@ def assert_qml_scenario(source: str, *, timeout: int = 15) -> None:
         "named_popup, control_popup, click_popup)\n" + SEQUENTIAL_DOUBLE_TAP + source
     )
     result = subprocess.run(
-        [sys.executable, "-c", source, str(qml_directory)],
+        [sys.executable, "-c", traceback_program(source, interval=timeout - 5), str(qml_directory)],
         env=environment,
         capture_output=True,
         text=True,

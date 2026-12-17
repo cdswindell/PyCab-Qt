@@ -24,7 +24,6 @@ def phase(name, *details):
           file=sys.stderr, flush=True)
 
 faulthandler.enable()
-faulthandler.dump_traceback_later(15, repeat=True)
 phase("child-enter")
 import traceback
 from types import SimpleNamespace
@@ -471,7 +470,13 @@ def test_startup_window_preserves_runtime_selection_and_cab_key_geometry(mode, r
     pytest.importorskip("PySide6")
     started_at = monotonic()
     try:
-        result = run_native_program(WINDOW_CHECK, arguments=(mode,), timeout=NATIVE_PROCESS_WATCHDOG_SECONDS)
+        result = run_native_program(
+            WINDOW_CHECK,
+            arguments=(mode,),
+            timeout=NATIVE_PROCESS_WATCHDOG_SECONDS,
+            periodic_tracebacks=True,
+            traceback_interval=15,
+        )
     except subprocess.TimeoutExpired as error:
         output = error.stdout or b""
         diagnostic = error.stderr or b""
@@ -521,7 +526,13 @@ def test_startup_cannot_pass_when_the_event_loop_quits_without_running_checks(re
     assert source != WINDOW_CHECK
     started_at = monotonic()
     try:
-        result = run_native_program(source, arguments=("cab",), timeout=NATIVE_PROCESS_WATCHDOG_SECONDS)
+        result = run_native_program(
+            source,
+            arguments=("cab",),
+            timeout=NATIVE_PROCESS_WATCHDOG_SECONDS,
+            periodic_tracebacks=True,
+            traceback_interval=15,
+        )
     finally:
         record_native_elapsed(request.node.user_properties, started_at, reference_seconds=20)
     assert result.returncode == 1, result.stdout + result.stderr

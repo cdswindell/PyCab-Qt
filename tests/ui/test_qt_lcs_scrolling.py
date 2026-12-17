@@ -141,7 +141,6 @@ LCS_SCROLL_CHILD = (
     LCS_CHOOSER_SETUP
     + r"""
 import faulthandler
-faulthandler.dump_traceback_later(45)
 
 def factory(argv):
     app = QGuiApplication(argv)
@@ -397,7 +396,14 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 def test_deck_lcs_editor_scrolls_by_touch_mouse_and_joystick_with_visible_overflow_cues() -> None:
-    result = run_native_program(LCS_SCROLL_CHILD, timeout=60, environment={"LCS_IDLE_DIAGNOSTIC": "0"})
+    result = run_native_program(
+        LCS_SCROLL_CHILD,
+        timeout=60,
+        environment={"LCS_IDLE_DIAGNOSTIC": "0"},
+        periodic_tracebacks=True,
+        traceback_interval=45,
+        repeat_tracebacks=False,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Binding loop detected" not in result.stderr, result.stderr
     assert "TypeError:" not in result.stderr, result.stderr
@@ -923,7 +929,14 @@ def test_actual_address_retirement_restores_hooks_and_preserves_primary_failure(
 def test_lcs_scrollbar_idle_real_time_visibility_diagnostic():
     from tests.ui.native_deck_support import run_native_program
 
-    result = run_native_program(LCS_SCROLL_CHILD, timeout=60, environment={"LCS_IDLE_DIAGNOSTIC": "1"})
+    result = run_native_program(
+        LCS_SCROLL_CHILD,
+        timeout=60,
+        environment={"LCS_IDLE_DIAGNOSTIC": "1"},
+        periodic_tracebacks=True,
+        traceback_interval=45,
+        repeat_tracebacks=False,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
 
 

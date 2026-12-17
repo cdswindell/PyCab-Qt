@@ -11,6 +11,8 @@ from typing import Any
 from unittest.mock import Mock, call
 
 import pytest
+
+from tests.ui.periodic_tracebacks import traceback_program
 from tests.ui.native_liveness_support import (
     NATIVE_PROCESS_WATCHDOG_SECONDS,
     record_native_elapsed,
@@ -29,7 +31,6 @@ def phase(name, *details):
           file=sys.stderr, flush=True)
 
 faulthandler.enable()
-faulthandler.dump_traceback_later(15, repeat=True)
 phase("child-enter")
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -1580,7 +1581,7 @@ pane_qml.write_text(qml)""",
 @pytest.mark.qt_gui
 def test_layout_detail_publication_cannot_acknowledge_a_deferred_accessory_view():
     result = subprocess.run(
-        [sys.executable, "-c", LAYOUT_DETAIL_HELD_CHILD, "1"],
+        [sys.executable, "-c", traceback_program(LAYOUT_DETAIL_HELD_CHILD, interval=15, repeat=True), "1"],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,
@@ -1602,7 +1603,7 @@ def test_layout_host_at_pi_resolution_preserves_controls_and_pane_independence(p
             [
                 sys.executable,
                 "-c",
-                LAYOUT_CHILD,
+                traceback_program(LAYOUT_CHILD, interval=15, repeat=True),
                 str(panes),
                 *(["fullscreen"] if fullscreen else []),
             ],

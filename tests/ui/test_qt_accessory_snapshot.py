@@ -228,7 +228,6 @@ OPERATING_CHILD = (
     + r"""
 import faulthandler
 faulthandler.enable()
-faulthandler.dump_traceback_later(5, repeat=True)
 from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
 from threading import Event,Thread,get_ident
 from PySide6.QtCore import QCoreApplication,QEvent
@@ -371,7 +370,7 @@ def factory(argv):
 @pytest.mark.qt_gui
 def test_native_deck_operating_snapshot_does_not_block_both_panes():
     try:
-        result = run_native_program(OPERATING_CHILD, timeout=20)
+        result = run_native_program(OPERATING_CHILD, timeout=20, periodic_tracebacks=True)
     except subprocess.TimeoutExpired as error:
         _fail_child_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -399,7 +398,7 @@ def test_operating_snapshot_watchdog_preserves_partial_child_output(monkeypatch)
 @pytest.mark.qt_gui
 def test_operating_snapshot_checks_cannot_be_skipped_by_a_successful_quit():
     source = OPERATING_CHILD.replace("when_native_ready(app, checks,", "when_native_ready(app, lambda: app.quit(),")
-    result = run_native_program(source, timeout=20)
+    result = run_native_program(source, timeout=20, periodic_tracebacks=True)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Accessory native checks did not complete" in result.stderr
     assert "ACCESSORY_CHECKS_COMPLETED" not in result.stdout

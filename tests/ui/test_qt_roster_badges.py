@@ -4,6 +4,8 @@ import sys
 
 import pytest
 
+from tests.ui.periodic_tracebacks import traceback_program
+
 from tests.ui.test_qt_switch_filters import FILTER_CHILD
 
 
@@ -22,8 +24,6 @@ from tests.ui.native_row_size_steps import row_size_step
 from tests.ui.animation_steps import animation_steps
 
 # Inspect every model row after it is painted, not just the buffered delegates.
-faulthandler.cancel_dump_traceback_later()
-faulthandler.dump_traceback_later(150)
 
 title = "W" * 32
 # Exercise the presentation limit independently of Base memory serialization.
@@ -366,7 +366,7 @@ BADGE_CHILD = BADGE_CHILD.replace(_BADGE_POLICY_SAMPLE, _BADGE_ORDERED_SAMPLE)
 @pytest.mark.qt_gui
 def test_stacked_badges_and_wrapped_large_operations_preserve_other_roster_marquees(source=BADGE_CHILD):
     result = subprocess.run(
-        [sys.executable, "-c", source],
+        [sys.executable, "-c", traceback_program(source, interval=150)],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
         text=True,

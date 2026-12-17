@@ -9,6 +9,8 @@ from time import monotonic, sleep
 from unittest.mock import ANY, Mock
 
 import pytest
+
+from tests.ui.periodic_tracebacks import traceback_program
 from pytrain.comm.command_listener import CommandDispatcher
 from pytrain.controls.lcs_device_registry import AMC2, ASC2, BPC2, SENSOR_TRACK
 from pytrain.controls.lcs_id_map import LcsOccupant
@@ -483,6 +485,8 @@ def test_existing_record_edits_and_clear_delegate_to_base_state(state_info, monk
 def test_state_info_cannot_clear_bpc2_train(state_info, monkeypatch) -> None:
     controller, _ = state_info
     train = TrainState(CommandScope.TRAIN)
+    # The third-party command member is an enum at runtime; PyCharm infers an integer.
+    # noinspection PyTypeChecker
     train.update(Bpc2Req(20, PdiCommand.BPC2_SET, Bpc2Action.CONTROL1, state=1))
     assert train.is_bpc2
     assert not train.is_deletable
@@ -918,6 +922,8 @@ def test_switch_editor_cannot_clear_asc2_switch(monkeypatch) -> None:
     controller = module.OpsController(scope, action_submit=inline_action)
     assert controller.canClearRecord(19)
 
+    # The third-party command member is an enum at runtime; PyCharm infers an integer.
+    # noinspection PyTypeChecker
     switch.update(Asc2Req(19, PdiCommand.ASC2_SET, Asc2Action.CONTROL4, values=0, scope=scope))
     assert switch.is_lcs_component
     assert not switch.is_deletable
@@ -1614,13 +1620,11 @@ sys.exit(result)
 @pytest.mark.qt_gui
 def test_cab_and_accessory_info_tabs_preserve_navigation_and_confirm_discard() -> None:
     pytest.importorskip("PySide6")
-    # The diagnostic preamble uses Python's exact standard-library module name.
-    # noinspection SpellCheckingInspection
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import faulthandler; faulthandler.dump_traceback_later(50)\n" + INFO_TABS_CHILD,
+            traceback_program(INFO_TABS_CHILD, interval=50),
         ],
         env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
         capture_output=True,
