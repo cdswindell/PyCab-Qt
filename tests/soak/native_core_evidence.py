@@ -90,7 +90,9 @@ def snapshot(pid):
             capture_limits={
                 match[0]: {"soft": match[1], "hard": match[2], "units": "bytes"}
                 for match in re.findall(
-                    r"^(Max (?:core )?file size)\s+(\S+)\s+(\S+)\s+bytes$", (base / "limits").read_text(), re.MULTILINE
+                    r"^(Max (?:core )?file size)\s+(\S+)\s+(\S+)\s+bytes\s*$",
+                    (base / "limits").read_text(),
+                    re.MULTILINE,
                 )
             },
         )
@@ -594,6 +596,11 @@ def prepare(directory, pattern, output):
     if hard != resource.RLIM_INFINITY and hard < CORE_LIMIT:
         raise EvidenceError("Hard core limit cannot support the reviewed core budget")
     resource.setrlimit(resource.RLIMIT_CORE, (CORE_LIMIT, hard))
+    # Include file-backed private/shared pages so deleted Qt heap mappings remain
+    # available to the postmortem debugger. Preserve every inherited capture bit.
+    filter_path = Path("/proc/self/coredump_filter")
+    inherited_filter = int(filter_path.read_text().strip(), 16)
+    filter_path.write_text(f"0x{inherited_filter | 0x0C:x}\n")
     save(
         output / "capture-environment.json",
         {
