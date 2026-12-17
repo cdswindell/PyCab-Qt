@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       focused_only:
-        description: Repeat the two unchanged scenarios that previously crashed
+        description: Exercise unchanged crash scenarios with four native workers
         type: boolean
         default: false
       qualification_only:
@@ -19,7 +19,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: full-load-native-core-${{ github.ref }}
+  group: full-load-native-core-${{ github.ref }}-${{ inputs.focused_only && 'focused' || 'full' }}
   cancel-in-progress: false
 jobs:
   prepare:
