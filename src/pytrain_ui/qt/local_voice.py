@@ -70,6 +70,7 @@ class LocalVoiceController(QObject):
         self._message = ""
         self._approval = None
         self._ticket = None
+        self._input_owner = None
         self._worker = None
         self._capture = None
         self._buffer = None
@@ -188,12 +189,20 @@ class LocalVoiceController(QObject):
 
     @Slot()
     def press(self):
+        self._press("touch")
+
+    @Slot()
+    def pressGrip(self):
+        self._press("grip")
+
+    def _press(self, owner):
         if not self.ready or self._approval is not None or self._worker is None:
             return
         ticket = self._worker.begin()
         if ticket is None:
             return
         self._ticket = ticket
+        self._input_owner = owner
         self._buffer = AudioBuffer(self)
         self._buffer.overflow.connect(self.cancel, Qt.ConnectionType.QueuedConnection)
         try:
@@ -227,7 +236,14 @@ class LocalVoiceController(QObject):
 
     @Slot()
     def release(self):
-        if not self._recording:
+        self._release("touch")
+
+    @Slot()
+    def releaseGrip(self):
+        self._release("grip")
+
+    def _release(self, owner):
+        if not self._recording or self._input_owner != owner:
             return
         try:
             data = self._discard_audio()
@@ -249,6 +265,7 @@ class LocalVoiceController(QObject):
             self._status = "Recording failed; no automatic retry"
             log.exception("Voice capture release failed")
         self._ticket = None
+        self._input_owner = None
         self.changed.emit()
 
     @Slot()
@@ -260,6 +277,7 @@ class LocalVoiceController(QObject):
             log.exception("Voice capture cleanup failed; retaining owner for retry")
         finally:
             self._ticket = None
+            self._input_owner = None
             self._approval = None
             if self._worker is not None:
                 self._worker.cancel()
@@ -277,7 +295,7 @@ class LocalVoiceController(QObject):
         if self._enabled and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
             if event.key() == Qt.Key.Key_F8:
                 if not event.isAutoRepeat():
-                    self.press() if event.type() == QEvent.Type.KeyPress else self.release()
+                    self._press("keyboard") if event.type() == QEvent.Type.KeyPress else self._release("keyboard")
                 return True
         if event.type() == QEvent.Type.ApplicationDeactivate and self._enabled:
             self.cancel()

@@ -885,11 +885,11 @@ class QtDeckController(QObject):
             first = not self._voice_grips
             self._voice_grips.add(action.button)
             if first:
-                self._voice.press()
+                self._voice.pressGrip()
         elif action.phase == "released":
             self._voice_grips.discard(action.button)
             if not self._voice_grips:
-                self._voice.release()
+                self._voice.releaseGrip()
         return True
 
     @Property(str, notify=focusChanged)

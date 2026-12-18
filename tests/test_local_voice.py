@@ -94,6 +94,13 @@ worker.publish(dict(kind="approval", request_id=8, arguments=dict(scope="engine"
 worker.publish(dict(kind="state", ready=True, message="Hold to talk"))
 QCoreApplication.processEvents()
 assert not voice.approvalPending
+before = len(worker.submitted)
+voice.pressGrip()
+voice.release()
+voice.eventFilter(app, release)
+assert voice.recording
+voice.releaseGrip()
+assert not voice.recording and len(worker.submitted) == before + 1
 buffer = AudioBuffer()
 assert buffer.writeData(b"x" * 640001) == -1
 assert buffer.take() == b""
