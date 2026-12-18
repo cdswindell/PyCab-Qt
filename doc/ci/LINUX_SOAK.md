@@ -98,4 +98,4 @@ hold, double-tap, cadence, and transport requirements keep their own explicit co
 
 See the [native-test crash investigation](QT_CRASH_INVESTIGATION_2026-12-17.md) for the attributed
 CPython watchdog fault, synchronized diagnostic fix, completed first 100-run audit, and the
-confirmation campaign required before final closure.
+confirmation campaign whose iteration-84 liveness failure keeps the investigation open.

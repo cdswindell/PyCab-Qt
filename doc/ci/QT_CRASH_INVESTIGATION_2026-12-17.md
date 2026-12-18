@@ -9,10 +9,11 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 # Qt native-test crash investigation — December 17, 2026
 
-**Status: confirmation soak in progress; investigation remains open pending its complete raw-report audit.**
+**Status: OPEN. The completed confirmation soak finished 99 passed / 1 failed / zero missing. Final closure is blocked by iteration 84.**
 
 The first post-fix acceptance soak passed all 100 iterations. The user requested one additional
-100-iteration soak before final closure. Its acceptance conditions are recorded below.
+100-iteration soak before final closure. That campaign completed with one liveness failure; its
+original evidence and final audit are recorded below.
 
 ## Root cause and evidence
 
@@ -119,9 +120,45 @@ failures, errors, skips, provenance/cohort mismatches, changed limits, or emerge
 paginated job and the workflow summary must agree with the independent JSON/XML audit. Any failed
 iteration must be reported and its original evidence retained without hiding it behind a rerun.
 
-The investigation will be marked **closed** only after these conditions pass. Both campaigns remain
+Iteration 84 (seed 12484, job `154739890635`) failed the unchanged 20-second native-child watchdog in
+`tests.ui.test_qt_accessory_snapshot::test_native_deck_operating_snapshot_does_not_block_both_panes`.
+Its 3,687 unit cases passed; its 339 functional cases contained one failure. The child printed
+`ACCESSORY_CHECKS_STARTED`, `ACCESSORY_CAPTURE_ENTERED`, `ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED`,
+and `ACCESSORY_CHECKS_COMPLETED`, but did not exit before the child deadline. Retained diagnostic
+stacks place the main thread in `engine.load(...)` at `pytrain_ui/qt/app.py:496` in the actual
+qualified wheel. No SIGSEGV is recorded in this failure report. This does not demonstrate a
+recurrence of the original asynchronous native fault; the precise cause of the liveness failure
+is still unproven. Original logs and raw JSON/XML were preserved without a rerun or relaxed limits.
+The unchanged campaign completed all 100 iterations without reruns. Its summary correctly failed
+because of this original test failure.
+
+The investigation remains **open** because the confirmation campaign failed. Both campaigns remain
 individually identifiable. Closure applies to the demonstrated diagnostic failure on the qualified
 source and environment; later master revisions with newer dependencies have separate validation.
+
+## Final confirmation results
+
+The confirmation completed at approximately 04:03 UTC on December 18, 2026 (11:03 PM Eastern on
+December 17). The independent raw audit and downloaded workflow summary agree:
+
+| Property | Audited result |
+| --- | --- |
+| Iterations | 99 passed; 1 failed (iteration 84); zero missing |
+| Raw reports | All 100 iteration JSON reports and 200 JUnit XML reports audited |
+| Raw test cases | 402,600; one failure, zero errors or skips |
+| Provenance and policy | Source, harness, runtime, packages, all original test identities, and phase limits matched |
+| Phase timeout/emergency cleanup | None; the one native-child timeout is retained as a functional test failure |
+| Jobs | 102 accounted for: preparation and 99 iterations passed; iteration 84 and the aggregate summary failed |
+| Reruns, relaxed assertions, or extended deadlines | None |
+
+Across both post-fix campaigns: **200 iterations; 199 passed, one failed; 805,200 raw cases with one
+failure, zero errors/skips, and no missing iteration reports**. The first campaign remains a clean
+100/100 result; it does not erase the confirmation failure. Final closure was not performed.
+
+The remaining work is to establish and resolve the accessory scenario's startup/exit liveness
+failure while preserving its assertions and deadlines, then obtain passing confirmation evidence.
+The existing native watchdog fault attribution remains supported; the new timeout's exact cause
+must not be inferred solely from its last Python stack location.
 
 ## Evidence retention
 
@@ -135,10 +172,12 @@ evidence, qualification receipt, and independent audits were preserved locally u
 
 The first campaign's `FINAL_RAW_AUDIT.json`, `FINAL_ACCEPTANCE.json`, and `soak-summary/summary.json`
 record per-report hashes and reconciled results. The confirmation campaign uses its own
-`confirmation-soak/` evidence directory and does not overwrite the first campaign.
+`confirmation-soak/` evidence directory and does not overwrite the first campaign. Its
+`ALL_REPORTS_RAW_AUDIT.json`, `FINAL_CONFIRMATION_RESULT.json`, `FAILED_ITERATION_84.json`, original
+failed job log, failure detail, and raw iteration artifacts retain the failed outcome and hashes.
 
 ## Pull request status
 
-At the start of the confirmation campaign, the GitHub open-PR lists were empty for both
+At the start and completion of the confirmation campaign, the GitHub open-PR lists were empty for both
 `cdswindell/PyCab-Qt` and `cdswindell/PyLegacy`. The watchdog fix was already committed and pushed
 directly to master; no outstanding pull request was required to deliver it.
