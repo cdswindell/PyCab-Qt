@@ -251,6 +251,13 @@ It retains the existing 20-minute diagnostic job limit, uses a 60-second diagnos
 (smaller than the original 300-second unit-phase limit), changes no normal assertion or deadline,
 and stops each diagnostic shard on its first failed exposure. The investigation remains open.
 
+The first unit-prefix diagnostic [50394037186](https://github.com/cdswindell/PyCab-Qt/actions/runs/50394037186)
+completed one 2,114-case exposure on each of four VMs. Each failed the existing CLI-version assertion
+because the diagnostic incorrectly used a shallow source checkout, producing a source-version
+warning on stderr. No connection hang or child timeout was reproduced. All four original failed
+results remain retained. The corrected diagnostic uses the same full-history checkout as the soak,
+keeps that assertion, and requests 30 exposures per VM within the unchanged 20-minute job limit.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash
