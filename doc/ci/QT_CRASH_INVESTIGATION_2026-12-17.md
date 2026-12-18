@@ -185,6 +185,24 @@ failure while preserving its assertions and deadlines, then obtain passing confi
 The existing native watchdog fault attribution remains supported; the new timeout's exact cause
 must not be inferred solely from its last Python stack location.
 
+## Sequence repair follow-up: investigation remains open
+
+Commit `a7dad37e25e3e157c743a749d81fd48f9b827b4e` passed the complete Linux
+qualification [50342154347](https://github.com/cdswindell/PyCab-Qt/actions/runs/50342154347):
+3,689 unit cases and 341 native cases on Python 3.13, with the other supported Python jobs passing.
+The subsequent [100-iteration campaign 50344506372](https://github.com/cdswindell/PyCab-Qt/actions/runs/50344506372)
+failed at iteration 37, seed 12437, in the same accessory child watchdog. All four accessory completion
+markers were captured; earlier periodic dumps show QML loading and a later dump shows the main loop.
+Those separately captured streams do not establish the exact time of each marker or the timeout's cause.
+The sequence conversion therefore has not resolved the timeout, and closure is blocked.
+
+The manual `Accessory call receipts` diagnostic reuses the original scenario and every original AST
+assertion, preserves the 20-second child watchdog, and records call entry/return for QML loading,
+the main executor, quit, and application return. It runs against the immutable `a7dad37` application
+wheel and the failed campaign's frozen dependencies. Elapsed readings are diagnostic receipts, never
+functional pass criteria. Diagnostic exposures are separate from the unchanged acceptance cohort.
+The original failed campaign continues to completion and retains its failure; no failed job is rerun.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash

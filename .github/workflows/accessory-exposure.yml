@@ -1,0 +1,83 @@
+name: Accessory call receipts
+run-name: Accessory call receipts · unchanged a7dad37 · 160 exposures
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exposure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: a7dad37e25e3e157c743a749d81fd48f9b827b4e
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.18'
+      - name: Install Qt dependencies using signed Ubuntu sources only
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$qt_ubuntu_sources"
+          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
+          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
+          sudo chown root:root "$qt_apt_lists"
+          sudo chmod 755 "$qt_apt_lists"
+          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+                          -o "Dir::State::lists=$qt_apt_lists")
+          sudo apt-get "${qt_apt_options[@]}" update
+          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
+      - uses: actions/download-artifact@v8
+        with:
+          name: soak-inputs
+          path: soak-inputs
+          run-id: 50344506372
+          github-token: ${{ github.token }}
+      - name: Verify unchanged source and frozen inputs
+        run: |
+          python source/tests/soak/runner.py check-inputs --directory soak-inputs --source-sha a7dad37e25e3e157c743a749d81fd48f9b827b4e --harness-sha a7dad37e25e3e157c743a749d81fd48f9b827b4e
+          python -m pip install -r soak-inputs/requirements-soak.txt
+          python -m pip install --no-deps soak-inputs/*.whl
+          python -m pip check
+          python -m pip freeze > frozen-environment.txt
+          cp harness/tests/ui/native_accessory_exposure.py source/tests/ui/native_accessory_exposure.py
+          git -C source rev-parse HEAD > source-revision.txt
+          git -C harness rev-parse HEAD > harness-revision.txt
+      - name: Expose unchanged assertions and child watchdog with call receipts
+        working-directory: source
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          PYTHONHASHSEED: '12437'
+          PYCAB_ACCESSORY_EXPOSURES: '40'
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -o addopts= -n 4 --dist=load -vv -o junit_logging=all --tb=short --junitxml=../receipts.xml tests/ui/native_accessory_exposure.py 2>&1 | tee ../receipts.log
+      - name: Preserve every result including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: accessory-receipts-${{ matrix.shard }}
+          path: |
+            receipts.xml
+            receipts.log
+            frozen-environment.txt
+            source-revision.txt
+            harness-revision.txt
+          if-no-files-found: error
+          retention-days: 7
