@@ -281,7 +281,7 @@ waits. It checks that construction scheduled the real loader timer, emits that t
 signal, observes exactly one real worker submission and whole-call return, delivers the actual queued
 completion, then immediately checks the original status, loading, command-availability, and command
 assertions. The whole-worker guard remains one second. All ten original explicit assertions and all
-original mock call assertions remain, with five additional sequence/ownership assertions. Controller
+original mock call assertions remain, with six additional sequence/ownership assertions. Controller
 cleanup covers all 25 controller-owning parameter cases in the file.
 
 Local validation passed all 26 management unit cases, all six real native management cases, and the
@@ -290,6 +290,25 @@ A clean committed-source Linux qualification and a fresh 100-run audit remain re
 The unchanged-source full ordinary CLI diagnostic is
 [50398952860](https://github.com/cdswindell/PyCab-Qt/actions/runs/50398952860); its results are retained
 separately from validation of this lifecycle correction.
+
+
+The complete original CLI diagnostic reproduced a native lock inversion in shard 3, exposure 19
+of [run 50398952860](https://github.com/cdswindell/PyCab-Qt/actions/runs/50398952860).
+The main thread was blocked in `QBasicMutex::lockInternal` / `QObjectPrivate::connectImpl` while
+connecting the management test's exit signal. A background `QtStateChangeBridge._receive` thread
+was performing CPython cyclic collection: `gc_collect_main` / `delete_garbage` / `subtype_clear`
+entered `QObject::~QObject`, which attempted `PySide::SignalManager::retrieveMetaObject` /
+`Shiboken::GilState` / `take_gil`. Thus background collection was deleting a Qt graph while the
+GUI thread held the GIL and waited for Qt connection synchronization. The native debugger capture
+completed successfully before the unchanged 60-second diagnostic guard retired the hung child.
+Its missing JUnit report is retained as missing, never counted as passed.
+
+This establishes the reproduced deadlock mechanism and supports explicit owner-thread retirement
+of the management tests' Qt graphs. It is consistent with the original iteration 84's connection
+hang; that historical run lacks a native stack, so its exact object and lock identity cannot be
+proved retroactively. The corrected tests now also record the actual `destroyed` signal's thread
+and assert exactly one destruction on the owner thread for every controller-owning case. No
+background collection scheduling, assertion, or normal test deadline is disabled or relaxed.
 
 ## Evidence retention
 

@@ -9,6 +9,7 @@
 """Management actions respect node selection, synchronization, and normal shutdown."""
 
 from contextlib import contextmanager
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -18,7 +19,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 
 # The binding runtime ships with PySide6 and provides deterministic native object retirement.
 # noinspection PyPackageRequirements
@@ -35,11 +36,15 @@ from tests.ui.worker_return_receipts import cleanup_owned, WorkerReturns
 def managed_controller(network):
     """Retire each test's Qt graph on its owner thread before constructing another."""
     controller = module.AdminController(network)
+    owner_thread = get_ident()
+    destruction_threads = []
+    controller.destroyed.connect(lambda: destruction_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
     try:
         yield controller
     finally:
         cleanup_owned(controller.close, lambda: delete(controller))
         assert not isValid(controller), "The test must destroy its closed controller"
+        assert destruction_threads == [owner_thread], "Qt destruction must occur on the test owner thread"
 
 
 # Observe the real loader's submission and queued-delivery boundaries, not desired state.

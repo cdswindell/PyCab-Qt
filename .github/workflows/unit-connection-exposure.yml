@@ -1,7 +1,12 @@
 name: Unit connection receipts
-run-name: Unit connection receipts · unchanged a7dad37 · original ordinary CLI
+run-name: Unit connection receipts · unchanged a7dad37 · ${{ inputs.controller_receipts && 'owner-thread controller cleanup' || 'original ordinary CLI' }}
 on:
   workflow_dispatch:
+    inputs:
+      controller_receipts:
+        description: Use the harness controller tests to validate explicit owner-thread retirement
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -59,6 +64,17 @@ jobs:
           cp harness/tests/ui/unit_connection_exposure.py source/tests/ui/unit_connection_exposure.py
           git -C source rev-parse HEAD > source-revision.txt
           git -C harness rev-parse HEAD > harness-revision.txt
+      - name: Select and record the management-test lifecycle contract
+        env:
+          CONTROLLER_RECEIPTS: ${{ inputs.controller_receipts }}
+        run: |
+          if [ "$CONTROLLER_RECEIPTS" = "true" ]; then
+            cp harness/tests/ui/test_qt_admin_quit.py source/tests/ui/test_qt_admin_quit.py
+            git -C harness rev-parse HEAD > controller-test-revision.txt
+          else
+            git -C source rev-parse HEAD > controller-test-revision.txt
+          fi
+          sha256sum source/tests/ui/test_qt_admin_quit.py > controller-test-sha256.txt
       - name: Expose the original unit CLI and capture any native blocking stack
         working-directory: source
         env:
@@ -75,5 +91,7 @@ jobs:
             runner-resources.json
             source-revision.txt
             harness-revision.txt
+            controller-test-revision.txt
+            controller-test-sha256.txt
           if-no-files-found: error
           retention-days: 7
