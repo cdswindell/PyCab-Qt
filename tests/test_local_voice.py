@@ -18,6 +18,8 @@ import io
 import wave
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtGui import QGuiApplication, QKeyEvent
 from pytrain_ui.qt.local_voice import AudioBuffer, LocalVoiceController
@@ -104,6 +106,30 @@ assert not voice.recording and len(worker.submitted) == before + 1
 buffer = AudioBuffer()
 assert buffer.writeData(b"x" * 640001) == -1
 assert buffer.take() == b""
+# Permission dialogs must never start recording after the initiating key is released.
+worker.publish(dict(kind="state", ready=True, message="Hold to talk"))
+QCoreApplication.processEvents()
+permission = [Qt.PermissionStatus.Undetermined]
+callbacks = []
+permission_app = SimpleNamespace(
+    checkPermission=lambda _: permission[0],
+    requestPermission=lambda _permission, _context, callback: callbacks.append(callback),
+)
+# Inject only the microphone boundary; all actual captures above use the fake source.
+# noinspection PyProtectedMember
+voice._capture_factory = None
+with patch("pytrain_ui.qt.local_voice.sys", SimpleNamespace(platform="darwin")), \
+     patch("pytrain_ui.qt.local_voice.QCoreApplication", SimpleNamespace(instance=lambda: permission_app)):
+    before = len(worker.submitted)
+    voice.press()
+    assert not voice.recording and not voice.ready and len(callbacks) == 1
+    voice.release()
+    callbacks[0](SimpleNamespace(status=lambda: Qt.PermissionStatus.Granted))
+    assert voice.ready and not voice.recording and len(worker.submitted) == before
+    permission[0] = Qt.PermissionStatus.Denied
+    voice.press()
+    assert not voice.recording and len(callbacks) == 1
+    assert "System Settings" in voice.status
 voice.close()
 voice.close()
 assert worker.closed == 2 and monitor.unsubscribed == 1

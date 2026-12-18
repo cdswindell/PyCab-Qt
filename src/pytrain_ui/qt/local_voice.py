@@ -13,12 +13,24 @@ from __future__ import annotations
 import io
 import json
 import logging
+import sys
 import wave
 import weakref
 from threading import Lock
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QIODevice, QObject, Property, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import (
+    QCoreApplication,
+    QMicrophonePermission,
+    QEvent,
+    QIODevice,
+    QObject,
+    Property,
+    QTimer,
+    Qt,
+    Signal,
+    Slot,
+)
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +83,7 @@ class LocalVoiceController(QObject):
         self._approval = None
         self._ticket = None
         self._input_owner = None
+        self._permission_pending = False
         self._worker = None
         self._capture = None
         self._buffer = None
@@ -124,7 +137,7 @@ class LocalVoiceController(QObject):
 
     @Property(bool, notify=changed)
     def ready(self):
-        return self._ready and not self._recording and not self._closed
+        return self._ready and not self._recording and not self._closed and not self._permission_pending
 
     @Property(bool, notify=changed)
     def recording(self):
@@ -187,6 +200,45 @@ class LocalVoiceController(QObject):
             raise RuntimeError("Could not start microphone capture")
         return capture
 
+    def _microphone_allowed(self):
+        if self._capture_factory is not None or sys.platform != "darwin":
+            return True
+        app = QCoreApplication.instance()
+        permission = QMicrophonePermission()
+        status = app.checkPermission(permission)
+        if status == Qt.PermissionStatus.Granted:
+            return True
+        if status == Qt.PermissionStatus.Denied:
+            self._status = "Allow microphone access in macOS System Settings, then try again"
+            self.changed.emit()
+            return False
+        self._permission_pending = True
+        self._status = "Allow microphone access, then hold to talk again"
+        self.changed.emit()
+        reference = weakref.ref(self)
+
+        def completed(result):
+            controller = reference()
+            if controller is None or controller._closed:
+                return
+            controller._permission_pending = False
+            controller._status = (
+                "Microphone allowed — hold to talk again"
+                if result.status() == Qt.PermissionStatus.Granted
+                else "Microphone access denied; check macOS System Settings"
+            )
+            controller.changed.emit()
+
+        try:
+            app.requestPermission(permission, self, completed)
+        except Exception:
+            self._permission_pending = False
+            self._status = "Microphone permission unavailable; check macOS System Settings"
+            self.changed.emit()
+            log.exception("Unable to request microphone permission")
+        # Never begin recording automatically after an asynchronous permission dialog.
+        return False
+
     @Slot()
     def press(self):
         self._press("touch")
@@ -197,6 +249,8 @@ class LocalVoiceController(QObject):
 
     def _press(self, owner):
         if not self.ready or self._approval is not None or self._worker is None:
+            return
+        if not self._microphone_allowed():
             return
         ticket = self._worker.begin()
         if ticket is None:

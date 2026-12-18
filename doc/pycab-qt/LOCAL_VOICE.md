@@ -73,3 +73,23 @@ Source validation covers mocked recognition, real Qt capture interfaces with a
 fake microphone, grip exclusivity, selection synchronization and existing speed
 approval checks. Real Deck audio, physical grip input, suspend/resume and Flatpak
 Vulkan/audio permissions must still be validated in the packaged application.
+
+## Mac cab support
+
+The normal Mac cab also accepts `-voice-config /absolute/path/to/voice.json`.
+Select `"backend": "metal"` in the configuration and provision a matching native
+Mac build and the pinned small.en model. The `-deck` preview remains available;
+normal Pi cab and layout interfaces do not accept the voice configuration.
+
+The Mac cab reserves a voice footer only when explicitly configured. Hold the
+on-screen button or F8, then release to submit. Capture, stale selection rejection,
+text fallback and speed approval use the same controller/session as the Deck.
+The approval row expands within the footer while the existing emergency controls
+remain enabled. macOS microphone permission is requested on an explicit capture
+attempt; granting it never starts recording automatically. Press again afterward.
+
+The private Mac pilot launcher supplies a native app identity and microphone
+purpose string while running its isolated virtual environment. A signed Mac
+application must retain that purpose string and appropriate signing/entitlements.
+See PyTrainMcp's `doc/mac-voice.md` for the private bundle, model cache and Metal
+build instructions. The existing installed PyCab and Deck pilot remain separate.

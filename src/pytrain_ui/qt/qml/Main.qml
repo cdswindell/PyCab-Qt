@@ -20,6 +20,7 @@ ScaledCabWindow {
     }
     readonly property var activeTarget: workspaceItem.activeTarget
     property alias activeScope: workspaceItem.activeScope
+    readonly property var voice: typeof localVoiceController !== "undefined" ? localVoiceController : null
     property Item workspace: workspaceItem
     property var context_cabController: cabController
     property var context_managePyTrainController: managePyTrainController
@@ -32,9 +33,17 @@ ScaledCabWindow {
     property var context_routeOpsController: routeOpsController
     property var context_lcsConfigController: lcsConfigController
     property var context_showCatalogAtStartup: showCatalogAtStartup
+    LocalVoiceBar {
+        id: voiceBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        voice: host.voice
+    }
     CabWorkspace {
         id: workspaceItem
         anchors.fill: parent
+        anchors.bottomMargin: voiceBar.visible ? voiceBar.height + 2 : 0
         cabController: host.context_cabController
         managePyTrainController: host.context_managePyTrainController
         stateInfoController: host.context_stateInfoController

@@ -52,6 +52,7 @@ def run_cab(
     initial_scope: str | None = None,
     startup_mode: str | None = None,
     scale_by: float = 1.0,
+    voice_config: str | None = None,
 ) -> int:
     """Run the Qt cab for an already-initialized PyTrain runtime."""
     from pytrain.utils.host_info import is_steam_deck
@@ -68,6 +69,7 @@ def run_cab(
             "controller_profile": controller_profile,
             "initial_scope": initial_scope,
             "startup_mode": startup_mode,
+            "voice_config": voice_config,
         }.items()
         if value is not None
     }
@@ -229,6 +231,8 @@ def _run(
     cab_scale_by=1.0,
     voice_config=None,
 ) -> int:
+    if voice_config is not None and not deck and (sys.platform != "darwin" or layout_panels or standalone_panel):
+        raise ValueError("Voice configuration requires the Mac cab or Deck interface")
     if not isfinite(cab_scale_by) or cab_scale_by <= 0:
         raise ValueError("The control scale must be finite and positive")
     if row_height is not None and row_height not in ("small", "large"):
@@ -465,12 +469,16 @@ def _run(
         engine.rootContext().setContextProperty("deckController", gamepad)
         engine.rootContext().setContextProperty("deckWindowWidth", width)
         engine.rootContext().setContextProperty("deckWindowHeight", height)
+    if deck or voice_config is not None:
         from ..selection import cab_selection
         from .local_voice import LocalVoiceController
 
         voice = LocalVoiceController(voice_config, PyTrain.current(raise_exception=False), cab_selection, app)
-        gamepad.setVoiceController(voice)
-        gamepad.focusChanged.connect(voice.cancel)
+        if deck:
+            gamepad.setVoiceController(voice)
+            gamepad.focusChanged.connect(voice.cancel)
+        else:
+            emergency_stop.stopped.connect(voice.cancel)
         engine.rootContext().setContextProperty("localVoiceController", voice)
         if voice.enabled:
             app.installEventFilter(voice)
