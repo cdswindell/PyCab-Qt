@@ -310,6 +310,19 @@ proved retroactively. The corrected tests now also record the actual `destroyed`
 and assert exactly one destruction on the owner thread for every controller-owning case. No
 background collection scheduling, assertion, or normal test deadline is disabled or relaxed.
 
+
+## Concurrent feature validation
+
+While the owner-thread correction was being qualified, separate feature commit `1bdf478` added
+three ordinary cases and one native voice case to `master`. The final cohort therefore retains
+all 4,030 original cases and includes these four additional cases. Targeted Linux check
+[50401235270](https://github.com/cdswindell/PyCab-Qt/actions/runs/50401235270) exposed a portable-path
+bug in that new native test: its real screenshot-save assertion used macOS-only `/private/tmp`.
+The test now obtains the platform temporary directory from Python and retains the same actual
+image-save assertion, all input and emergency-control checks, and its existing watchdog. This
+separate portability failure is preserved and is not evidence of a Qt deadlock or accessory timeout.
+A clean-source qualification of the combined final tests is required before the acceptance soak.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash

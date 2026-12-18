@@ -18,6 +18,8 @@ from tests.ui.native_deck_support import run_native_program
 # Qt API and embedded program names are intentionally spelled as required by their libraries.
 # noinspection SpellCheckingInspection
 DECK_CHECK = r"""
+from pathlib import Path
+from tempfile import gettempdir
 from unittest.mock import patch
 from PySide6.QtCore import QObject
 from PySide6.QtQml import QQmlEngine
@@ -75,7 +77,7 @@ def checks(_app, window, deck):
     assert voice.recording
     deck.handleVoiceAction(DeckAction("voice_push_to_talk", "global", 0, "released", 17))
     assert not voice.recording
-    assert window.grabWindow().save("/private/tmp/pycab-local-voice-pilot.png")
+    assert window.grabWindow().save(str(Path(gettempdir()) / "pycab-local-voice-pilot.png"))
     print("LOCAL_VOICE_DECK_OK")
 with patch("pytrain_ui.qt.local_voice.LocalVoiceController", Controller), patch(
     "pytrain_ui.qt.app.run_deck", side_effect=lambda *a, **k: run_deck(*a, **k, voice_config="test.json")
