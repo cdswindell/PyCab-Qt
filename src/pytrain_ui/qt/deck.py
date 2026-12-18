@@ -373,6 +373,21 @@ class QtDeckPane:
         if not self.input_contexts and not self.catalog_visible:
             self.cab.setSpeed(value)
 
+    def on_native_volume(self, command):
+        """Hardware volume keys operate only the visible engine/train cab."""
+        state = self.input_state
+        if (
+            self.controls_visible
+            or state.get("blocked")
+            or state.get("catalog")
+            or state.get("manage")
+            or state.get("routeBuilder")
+            or state.get("scope") not in {"ENGINE", "TRAIN"}
+            or self.cab.tmccId <= 0
+        ):
+            return
+        self.on_engine_command(command)
+
     def on_engine_command(self, commands, data=0):
         if self.input_contexts or self.catalog_visible:
             return
@@ -754,6 +769,14 @@ class QtDeckInputRouter(DeckInputRouter):
             self._handle(action)
 
     def _handle(self, action):
+        if action.native_key is not None:
+            # These keys are not gamepad bindings and must never be remapped by
+            # accessory contexts or captured by a roster/slider navigation role.
+            pane = self._target_gui("focused")
+            command = {"volume_up": "VOLUME_UP", "volume_down": "VOLUME_DOWN"}.get(action.name)
+            if pane is not None and command is not None and action.phase == "pressed":
+                pane.on_native_volume(command)
+            return
         if action.name == QUILLING_HORN and action.touchpad in (0, 1) and action.value <= 0:
             self._quill_feedback.pop((action.touchpad, action.target), None)
         pane = self._target_gui(action.target)

@@ -53,6 +53,7 @@ from .accessory_bindings import (
     resolve_axis,
 )
 
+from .native_volume import VOLUME_KEYS, VolumeKeyReader
 from .ui_bindings import UiBindings
 
 log = logging.getLogger(__name__)
@@ -635,6 +636,7 @@ class DeckAction:
     jump_modifier: bool = False
     # Physical provenance is feedback metadata, not part of the command identity.
     touchpad: int | None = field(default=None, compare=False, repr=False)
+    native_key: int | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -1107,6 +1109,8 @@ class SteamDeckInputProvider:
         # hidraw nodes whose open/read error has already been logged, so a
         # permission problem is reported once rather than every poll.
         self._hidraw_errors: set[str] = set()
+        self._volume_reader: VolumeKeyReader | None = None
+        self._retired_volume_readers: list[VolumeKeyReader] = []
         self._started = False
 
     def start(self) -> None:
@@ -1151,6 +1155,10 @@ class SteamDeckInputProvider:
             for device_index in range(self._pygame.joystick.get_count()):
                 self._add_device(device_index)
             self._start_hidraw_readers()
+            if self._volume_reader is not None:
+                self._retired_volume_readers.append(self._volume_reader)
+            self._volume_reader = VolumeKeyReader()
+            self._volume_reader.start()
             self._started = True
         except ImportError as exc:
             raise ControllerUnavailable("pygame is not installed; touch controls remain available") from exc
@@ -1338,6 +1346,9 @@ class SteamDeckInputProvider:
         return []
 
     def stop(self) -> None:
+        for reader in [self._volume_reader, *self._retired_volume_readers]:
+            if reader is not None:
+                reader.stop()
         self._stop_hidraw_readers()
         for joystick in self._joysticks.values():
             try:
@@ -1384,6 +1395,11 @@ class SteamDeckInputProvider:
         # events, so fold in any pad motion read directly from hidraw first (a
         # no-op on other hardware / when no reader is running).
         actions: list[DeckAction] = self._drain_hidraw_pads()
+        if self._volume_reader is not None:
+            actions.extend(
+                DeckAction(VOLUME_KEYS[code], "focused", 1.0, "pressed", native_key=code)
+                for code in self._volume_reader.drain()
+            )
         for event in self._pygame.event.get():
             if event.type == self._pygame.JOYAXISMOTION:
                 if event.axis in _DECK_STICK_AXES and self._uses_native_deck_controls(event):
