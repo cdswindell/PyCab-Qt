@@ -1,5 +1,5 @@
 name: Unit connection receipts
-run-name: Unit connection receipts · unchanged a7dad37 · exact admin prefix
+run-name: Unit connection receipts · unchanged a7dad37 · original ordinary CLI
 on:
   workflow_dispatch:
 permissions:
@@ -12,11 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {shard: 1, gc_threshold: 0}
-          - {shard: 2, gc_threshold: 0}
-          - {shard: 3, gc_threshold: 50}
-          - {shard: 4, gc_threshold: 50}
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,12 +59,11 @@ jobs:
           cp harness/tests/ui/unit_connection_exposure.py source/tests/ui/unit_connection_exposure.py
           git -C source rev-parse HEAD > source-revision.txt
           git -C harness rev-parse HEAD > harness-revision.txt
-      - name: Expose the original unit prefix and capture any native blocking stack
+      - name: Expose the original unit CLI and capture any native blocking stack
         working-directory: source
         env:
           PYTHONHASHSEED: '12484'
-          GC_THRESHOLD: ${{ matrix.gc_threshold }}
-        run: python -m tests.ui.unit_connection_exposure --attempts 30 --gc-threshold "$GC_THRESHOLD" --native-stack --output ../unit-receipts
+        run: python -m tests.ui.unit_connection_exposure --attempts 24 --full-cli --native-stack --output ../unit-receipts
       - name: Preserve every result including failures
         if: always()
         uses: actions/upload-artifact@v7

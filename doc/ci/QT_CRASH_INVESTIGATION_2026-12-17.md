@@ -258,6 +258,14 @@ warning on stderr. No connection hang or child timeout was reproduced. All four 
 results remain retained. The corrected diagnostic uses the same full-history checkout as the soak,
 keeps that assertion, and requests 30 exposures per VM within the unchanged 20-minute job limit.
 
+The corrected full-history prefix diagnostic
+[50394674032](https://github.com/cdswindell/PyCab-Qt/actions/runs/50394674032) passed all 120
+exposures (253,680 raw cases; zero failures/errors/skips). It did not reproduce the connection
+hang. A follow-up diagnostic invokes the complete original ordinary suite through plain
+`python -m pytest`, rather than the prefix wrapper, preserving default collection settings and
+fresh XDG profiles. It requests 24 exposures per VM within the same 20-minute job limit and
+retains the 60-second diagnostic process guard; no normal assertion or deadline changes.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash

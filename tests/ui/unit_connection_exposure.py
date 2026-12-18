@@ -25,6 +25,7 @@ import pytest
 
 TARGET = "tests/ui/test_qt_admin_quit.py::test_quit_respects_node_selection_and_normal_shutdown[True-True]"
 EXPECTED_CASES = 2114
+EXPECTED_FULL_CASES = 3689
 
 
 class _Prefix:
@@ -65,7 +66,7 @@ def _native_stack(pid: int, output: Path):
             log.write(f"\nUnable to capture native stack: {error}\n")
 
 
-def _attempt(index: int, threshold: int, directory: Path, native_stack: bool):
+def _attempt(index: int, threshold: int, directory: Path, native_stack: bool, full_cli: bool):
     output = directory / f"attempt-{index}"
     output.mkdir()
     command = [
@@ -78,7 +79,19 @@ def _attempt(index: int, threshold: int, directory: Path, native_stack: bool):
         "--output",
         str(output),
     ]
-    environment = dict(os.environ)
+    expected_cases = EXPECTED_CASES
+    if full_cli:
+        command = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-vv",
+            "-o",
+            "faulthandler_timeout=10",
+            f"--junitxml={output / 'units.xml'}",
+        ]
+        expected_cases = EXPECTED_FULL_CASES
+    environment = dict(os.environ, PYTHONUNBUFFERED="1")
     for variable, name in (("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data")):
         profile = output / "profile" / name
         profile.mkdir(parents=True)
@@ -125,9 +138,11 @@ def _attempt(index: int, threshold: int, directory: Path, native_stack: bool):
         "failures": failures,
         "errors": errors,
         "skipped": skipped,
+        "mode": "full_pytest_cli" if full_cli else "selected_prefix",
+        "expected_cases": expected_cases,
         "passed": process.returncode == 0
         and not timed_out
-        and cases == EXPECTED_CASES
+        and cases == expected_cases
         and failures == errors == skipped == 0,
     }
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -140,6 +155,7 @@ def main():
     parser.add_argument("--attempts", type=int, default=40)
     parser.add_argument("--gc-threshold", type=int, default=0)
     parser.add_argument("--native-stack", action="store_true")
+    parser.add_argument("--full-cli", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
     output = options.output.resolve()
@@ -152,9 +168,10 @@ def main():
             plugins=[_Prefix(output / "selected-nodes.json")],
         )
     assert options.attempts > 0 and options.gc_threshold >= 0
+    assert not options.full_cli or options.gc_threshold == 0, "The full CLI preserves default collection settings"
     results = []
     for index in range(1, options.attempts + 1):
-        result = _attempt(index, options.gc_threshold, output, options.native_stack)
+        result = _attempt(index, options.gc_threshold, output, options.native_stack, options.full_cli)
         results.append(result)
         print(json.dumps(result), flush=True)
         (output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
