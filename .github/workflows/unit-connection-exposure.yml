@@ -1,0 +1,83 @@
+name: Unit connection receipts
+run-name: Unit connection receipts · unchanged a7dad37 · exact admin prefix
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exposure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shard: 1, gc_threshold: 0}
+          - {shard: 2, gc_threshold: 0}
+          - {shard: 3, gc_threshold: 50}
+          - {shard: 4, gc_threshold: 50}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: a7dad37e25e3e157c743a749d81fd48f9b827b4e
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.18'
+      - name: Install Qt dependencies using signed Ubuntu sources only
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt_ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$qt_ubuntu_sources"
+          qt_apt_lists=$(mktemp -d /tmp/pycab-qt-apt.XXXXXX)
+          trap 'sudo rm -rf -- "$qt_apt_lists"' EXIT
+          sudo chown root:root "$qt_apt_lists"
+          sudo chmod 755 "$qt_apt_lists"
+          qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
+                          -o "Dir::State::lists=$qt_apt_lists")
+          sudo apt-get "${qt_apt_options[@]}" update
+          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0 gdb
+      - uses: actions/download-artifact@v8
+        with:
+          name: soak-inputs
+          path: soak-inputs
+          run-id: 50344506372
+          github-token: ${{ github.token }}
+      - name: Verify unchanged source and frozen inputs
+        run: |
+          python source/tests/soak/runner.py check-inputs --directory soak-inputs --source-sha a7dad37e25e3e157c743a749d81fd48f9b827b4e --harness-sha a7dad37e25e3e157c743a749d81fd48f9b827b4e
+          python -m pip install -r soak-inputs/requirements-soak.txt
+          python -m pip install --no-deps soak-inputs/*.whl
+          python -m pip check
+          python -m pip freeze > frozen-environment.txt
+          python -c 'import json, os; print(json.dumps({"cpu_count": os.cpu_count(), "affinity": sorted(os.sched_getaffinity(0))}))' > runner-resources.json
+          cp harness/tests/ui/unit_connection_exposure.py source/tests/ui/unit_connection_exposure.py
+          git -C source rev-parse HEAD > source-revision.txt
+          git -C harness rev-parse HEAD > harness-revision.txt
+      - name: Expose the original unit prefix and capture any native blocking stack
+        working-directory: source
+        env:
+          PYTHONHASHSEED: '12484'
+          GC_THRESHOLD: ${{ matrix.gc_threshold }}
+        run: python -m tests.ui.unit_connection_exposure --attempts 40 --gc-threshold "$GC_THRESHOLD" --native-stack --output ../unit-receipts
+      - name: Preserve every result including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-connection-receipts-${{ matrix.shard }}
+          path: |
+            unit-receipts/**
+            frozen-environment.txt
+            runner-resources.json
+            source-revision.txt
+            harness-revision.txt
+          if-no-files-found: error
+          retention-days: 7

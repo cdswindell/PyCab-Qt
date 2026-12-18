@@ -232,6 +232,25 @@ no retries. Versioned policy `units-and-functional-v2` records the scheduling ch
 reinterpreting earlier failed reports. Full qualification and a fresh 100-run audit are still required;
 **the investigation remains open**.
 
+## Separate ordinary-unit hang in the sequence campaign
+
+Iteration 84 of [campaign 50344506372](https://github.com/cdswindell/PyCab-Qt/actions/runs/50344506372)
+(seed 12484) hit the unchanged 300-second unit-phase bound. Its last started case was
+`test_quit_respects_node_selection_and_normal_shutdown[True-True]`; the retained Python dump
+shows `BackgroundTasks.__init__` at its `destroyed.connect` call during `AdminController`
+construction. No unit JUnit file was produced; emergency cleanup and the failed outcome remain
+recorded. The subsequent full native phase passed all 341 cases. This is distinct from the earlier
+confirmation campaign's accessory child timeout at the same iteration number and seed.
+
+The exact 2,114-case ordinary prefix passed locally under controlled collection pressure, as did
+isolated background-task and admin-controller construction probes. Those results do not establish
+the original native lock's cause. The manual `Unit connection receipts` diagnostic repeats that
+unchanged prefix on the original Linux runtime and frozen application wheel; if a child stalls,
+it preserves Python diagnostics and attempts a native debugger stack before its bounded retirement.
+It retains the existing 20-minute diagnostic job limit, uses a 60-second diagnostic child guard
+(smaller than the original 300-second unit-phase limit), changes no normal assertion or deadline,
+and stops each diagnostic shard on its first failed exposure. The investigation remains open.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash
