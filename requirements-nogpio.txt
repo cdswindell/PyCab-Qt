@@ -8,4 +8,4 @@
 #
 # macOS, Steam Deck, and other systems without GPIO.
 -r requirements-common.txt
-pytrain-ogr-nogpio>=2.20.0,<4
+pytrain-ogr-nogpio>=2.20.1,<4

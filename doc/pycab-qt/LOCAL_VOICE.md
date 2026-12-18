@@ -1,0 +1,75 @@
+# Optional local voice pilot
+
+PyCab owns push-to-talk, bounded microphone capture, displayed feedback and speed
+approval buttons. PyTrainMcp owns a warm local whisper.cpp Vulkan server, roster
+vocabulary, optional OpenAI text interpretation and the shared command session.
+PyTrain owns the live roster and command delivery. One existing runtime is shared;
+voice does not start another layout client or run benchmark scripts.
+
+Install compatible source builds of PyCab-Qt and PyTrainMcp, with
+`pytrain-ogr-nogpio` 2.20.1 on the Deck. Keep only one PyTrain distribution installed.
+The PyTrainMcp `openai` extra supplies optional cloud interpretation dependencies;
+local interpretation can run without OpenAI credentials or its SDK. The native
+binary and cached small.en model from the completed benchmark are reusable for
+this source pilot; an installable Flatpak still needs release packaging.
+
+Create an explicit JSON configuration, adjusting these example paths:
+
+```json
+{
+  "enabled": true,
+  "native_dir": "/home/deck/Downloads/PyTrainSpeechDeck/whisper-vulkan",
+  "model_dir": "/home/deck/Downloads/PyTrainSpeechDeck/models/ggml-small.en",
+  "vocabulary_file": "/home/deck/Downloads/PyTrainSpeechDeck/railway-vocabulary.txt",
+  "roster_vocabulary": true,
+  "cloud_env_file": ".env"
+}
+```
+
+Relative paths are relative to the JSON file. `cloud_env_file` designates the
+existing `.env` key check; it requires a literal `OPENAI_API_KEY` in that file.
+An inherited key alone does not enable fallback. Model availability is checked;
+`cloud_model` in JSON or `PYTRAIN_MCP_MODEL` in that file selects the model. Omit
+`cloud_env_file` for local-only interpretation. Cloud fallback receives text and
+its usual command/tool context; microphone recordings stay local. No automatic
+cloud audio fallback or automatic retry of a control is enabled.
+
+Launch with:
+
+```bash
+pycab-qt -deck -voice-config /absolute/path/to/voice.json
+```
+
+Hold **L4 or R4** to record; release to send to the focused pane. If both grips
+are held, release both to send. While voice is enabled those grips replace their
+volume bindings. **L5 still sends engineer chatter; R5 still sends tower chatter.**
+The separate Steam Deck volume-key integration is unchanged. Touch hold-to-talk
+and keyboard F8 are alternatives. Capture is limited to 20 seconds; Cancel,
+focus/target changes, disconnect, emergency halt and shutdown discard pending
+input. Only speed increases/unknown positive changes require on-screen approval.
+
+A 56-pixel voice bar is reserved only when explicitly configured. The two-pane
+layout and both All Stop keys remain available. No microphone, MCP worker, model
+or cloud client is created for ordinary PyCab. Raspberry Pi layouts are unchanged.
+The first pilot uses the default microphone supporting 16 kHz mono PCM; select
+that input in system audio settings before starting. Unsupported/missing input
+leaves manual controls usable and reports a voice error.
+
+Roster hints call `ComponentState.road_name_words()` from PyTrain/nogpio 2.20.1
+at startup and before each utterance. All five default scopes contribute unique
+words; case-insensitive duplicates and number-only tokens are omitted. Context
+is bounded to 64 additional words and 2048 total UTF-8 bytes, with count-only
+warnings if shortened. No model reload or retraining is needed. Set
+`roster_vocabulary: false` to compare against the fixed hint. Roster-enriched
+recognition still needs real-user validation beyond the fixed-hint study.
+
+The tested `[BLANK_AUDIO]` and `(keyboard clicking)` outputs are discarded before
+interpretation. Ambiguous annotation-bearing output is rejected without rewriting
+commands or negations. This is an initial pilot, not a complete silence or false
+activation guarantee. No audio/feedback collection is enabled; consent-based
+correction collection remains on the roadmap.
+
+Source validation covers mocked recognition, real Qt capture interfaces with a
+fake microphone, grip exclusivity, selection synchronization and existing speed
+approval checks. Real Deck audio, physical grip input, suspend/resume and Flatpak
+Vulkan/audio permissions must still be validated in the packaged application.

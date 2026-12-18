@@ -203,6 +203,11 @@ class QtCabCommand(CommandBase):
                     width=options.width or 1280,
                     height=options.height or 800,
                     controller_profile=options.controller_profile,
+                    **(
+                        {"voice_config": options.voice_config}
+                        if isinstance(getattr(options, "voice_config", None), str)
+                        else {}
+                    ),
                     **row_options,
                     **window_options,
                     **scale_options,
@@ -344,6 +349,9 @@ class QtCabCli(CliBase):
         parser.add_argument(
             "-track-id", "--track-id", type=int, choices=range(1, 100), help="Optional Launch Pad track-power accessory"
         )
+        parser.add_argument(
+            "-voice-config", "--voice-config", help="Explicit local voice JSON configuration; requires -deck"
+        )
         parser.add_argument("-deck", "--deck", action="store_true", help="Open the two-pane Steam Deck Qt interface")
         parser.add_argument(
             "-width",
@@ -395,6 +403,8 @@ class QtCabCli(CliBase):
             raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
         if self._args.layout and self._args.row_height is not None:
             raise ValueError("PyControls uses compact rows; remove -row-height and use -scale-by for sizing")
+        if self._args.voice_config and not self._args.deck:
+            raise ValueError("Local voice configuration requires -deck")
         if self._args.layout and self._args.deck:
             raise ValueError("-layout and -deck cannot be combined")
         if self._args.startup_mode is not None and self._args.initial_scope is None:

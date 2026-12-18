@@ -855,7 +855,42 @@ class QtDeckController(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(20)
         self._timer.timeout.connect(self.poll)
+        self._voice = None
+        self._voice_grips = set()
         self._tokens = None
+
+    def setVoiceController(self, voice):
+        self._voice = voice
+        if voice.enabled:
+            self._provider.set_voice_buttons((16, 17))
+            self._apply_voice_guide()
+            self.controlsChanged.emit()
+
+    def _apply_voice_guide(self):
+        if self._voice is None or not self._voice.enabled:
+            return
+        for section in self._controls_guide:
+            for column in section.get("columns", []):
+                for group in column.get("groups", []):
+                    for row in group.get("rows", []):
+                        if row.get("control") in ("L4", "R4"):
+                            row.update(
+                                action="Voice command", note="Hold to record; release to send.", target="Focused pane"
+                            )
+
+    def handleVoiceAction(self, action):
+        if action.name != "voice_push_to_talk" or self._voice is None:
+            return False
+        if action.phase == "pressed":
+            first = not self._voice_grips
+            self._voice_grips.add(action.button)
+            if first:
+                self._voice.press()
+        elif action.phase == "released":
+            self._voice_grips.discard(action.button)
+            if not self._voice_grips:
+                self._voice.release()
+        return True
 
     @Property(str, notify=focusChanged)
     def focusedPane(self):
@@ -872,6 +907,8 @@ class QtDeckController(QObject):
 
     @Slot()
     def emergencyStop(self):
+        if self._voice is not None and self._voice.enabled:
+            self._voice.cancel()
         self.release()
         self._router.emergency_stop()
 
@@ -952,6 +989,9 @@ class QtDeckController(QObject):
         ):
             rows.extend(["", title])
             for index, binding in bindings.items():
+                if title == "Buttons" and index in (16, 17) and self._voice is not None and self._voice.enabled:
+                    rows.append(f"{label(index)}: Hold to talk (focused pane)")
+                    continue
                 note = action_note(binding.action, self._profile)
                 if getattr(binding, "repeat", False):
                     interval = binding.repeat_interval or self._profile.repeat_interval
@@ -1016,6 +1056,7 @@ class QtDeckController(QObject):
                 "Engine / Train",
             )
             self._controls_guide = build_controls_guide(self._profile, self._controls_context)
+            self._apply_voice_guide()
         self.release()
         self._controls_visible = not self._controls_visible
         self.controlsChanged.emit()
@@ -1028,6 +1069,9 @@ class QtDeckController(QObject):
 
     @Slot()
     def release(self):
+        self._voice_grips.clear()
+        if self._voice is not None and self._voice.enabled and self._voice.recording:
+            self._voice.cancel()
         self._router.clear()
         self.helpInputReset.emit()
         self.left.release()
@@ -1043,8 +1087,10 @@ class QtDeckController(QObject):
             self._tokens = tokens
             for action in self._provider.poll():
                 if action.name == "disconnect":
+                    if self._voice is not None and self._voice.enabled:
+                        self._voice.cancel()
                     self.release()
-                else:
+                elif not self.handleVoiceAction(action):
                     self._router.handle(action)
             self._router.tick(time.monotonic())
         except Exception as exc:

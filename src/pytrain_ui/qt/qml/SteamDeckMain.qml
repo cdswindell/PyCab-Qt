@@ -16,16 +16,18 @@ ScaledCabWindow {
     height: deckWindowHeight
     onActiveChanged: if (!active) deckController.release()
     minimumWidth: 960
-    minimumHeight: 640
+    minimumHeight: host.voice && host.voice.enabled ? 696 : 640
     title: "PyTrain — " + (deckController.focusedPane === "left" ? leftWorkspace.activePanelTitle : rightWorkspace.activePanelTitle)
     function selectApplicationTarget(scope, tmccId) {
         return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).selectApplicationTarget(scope, tmccId)
     }
     readonly property var activeTarget: deckController.focusedPane === "left" ? leftWorkspace.activeTarget : rightWorkspace.activeTarget
+    readonly property var voice: typeof localVoiceController !== "undefined" ? localVoiceController : null
     property Item leftPane: leftWorkspace
     property Item rightPane: rightWorkspace
     RowLayout {
         anchors.fill: parent
+        anchors.bottomMargin: host.voice && host.voice.enabled ? 58 : 0
         spacing: 2
         Rectangle {
             Layout.fillWidth: true
@@ -88,4 +90,62 @@ ScaledCabWindow {
         controller: deckController
         workspace: deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace
     }
+    Rectangle {
+        objectName: "localVoiceBar"
+        visible: host.voice !== null && host.voice.enabled
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 56
+        color: "#162c46"
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 4
+            spacing: 8
+            Button {
+                objectName: "localVoicePushToTalk"
+                text: host.voice && host.voice.recording ? "Listening…" : "Hold L4 / R4 to talk"
+                Layout.preferredWidth: 190
+                Layout.fillHeight: true
+                enabled: host.voice !== null && (host.voice.ready || host.voice.recording)
+                onPressed: host.voice.press()
+                onReleased: host.voice.release()
+                onCanceled: host.voice.cancel()
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Label {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: host.voice ? host.voice.status : ""
+                }
+                Label {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: host.voice ? host.voice.message : ""
+                }
+            }
+            Button {
+                text: "Cancel"
+                Layout.fillHeight: true
+                onClicked: host.voice.cancel()
+            }
+            Button {
+                visible: host.voice !== null && host.voice.approvalPending
+                text: "Approve speed increase"
+                Layout.fillHeight: true
+                onClicked: host.voice.decide(true)
+            }
+            Button {
+                visible: host.voice !== null && host.voice.approvalPending
+                text: "Decline"
+                Layout.fillHeight: true
+                onClicked: host.voice.decide(false)
+            }
+        }
+    }
+
 }

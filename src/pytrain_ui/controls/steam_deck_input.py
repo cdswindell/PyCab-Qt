@@ -1030,6 +1030,8 @@ class SteamDeckInputProvider:
         # any non-landscape caller want.
         self._fires_on_press = fires_on_press
         self._ui_resolver: Callable[[DeckAction], bool] | None = None
+        self._voice_buttons: frozenset[int] = frozenset()
+        self._voice_held: set[int] = set()
         self._ui_held_buttons: set[int] = set()
         self._joysticks: dict[int, Any] = {}
         # The optional pygame._sdl2.controller module used to open devices as
@@ -1354,6 +1356,7 @@ class SteamDeckInputProvider:
         self._trigger_pressed.clear()
         self._trigger_long_press_pressed_at.clear()
         self._trigger_long_press_fired.clear()
+        self._voice_held.clear()
         self._held_buttons.clear()
         self._ui_held_buttons.clear()
         self._fired_chords.clear()
@@ -1755,7 +1758,22 @@ class SteamDeckInputProvider:
         self._touch_fingers.pop(touch_id, None)
         return [DeckAction(binding.action, binding.target, 0.0, "changed", touchpad=touch_id)]
 
+    def set_voice_buttons(self, buttons) -> None:
+        """Reserve physical voice grips before bindings/chords; disabled by default."""
+        self._voice_buttons = frozenset(buttons)
+        self._voice_held.clear()
+
     def _button_actions(self, button: int, pressed: bool) -> list[DeckAction]:
+        if button in self._voice_buttons:
+            if pressed == (button in self._voice_held):
+                return []
+            if pressed:
+                self._voice_held.add(button)
+            else:
+                self._voice_held.discard(button)
+            return [
+                DeckAction("voice_push_to_talk", "global", float(pressed), "pressed" if pressed else "released", button)
+            ]
         actions: list[DeckAction] = []
         # A button can reach this from two routes -- SDL, and the raw HID reader for
         # the back paddles -- and in Desktop Mode both see the same paddle. Treat
@@ -1978,6 +1996,7 @@ class SteamDeckInputProvider:
         self._trigger_pressed.clear()
         self._trigger_long_press_pressed_at.clear()
         self._trigger_long_press_fired.clear()
+        self._voice_held.clear()
         self._held_buttons.clear()
         self._ui_held_buttons.clear()
         self._fired_chords.clear()

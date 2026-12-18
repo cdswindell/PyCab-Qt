@@ -93,6 +93,7 @@ def run_deck(
     scale_by: float = 1.0,
     initial_scope: str | None = None,
     startup_mode: str | None = None,
+    voice_config: str | None = None,
 ) -> int:
     """Run two independent cabs in one Steam Deck window and one Qt event loop."""
     if width <= 0 or height <= 0:
@@ -100,6 +101,8 @@ def run_deck(
     if not isfinite(scale_by) or scale_by <= 0:
         raise ValueError("The control scale must be finite and positive")
     options = {} if row_height is None else {"row_height": row_height}
+    if voice_config is not None:
+        options["voice_config"] = voice_config
     if scale_by != 1.0:
         options["cab_scale_by"] = scale_by
     if initial_scope is not None:
@@ -224,6 +227,7 @@ def _run(
     standalone_panel=None,
     standalone_scale_by=1.0,
     cab_scale_by=1.0,
+    voice_config=None,
 ) -> int:
     if not isfinite(cab_scale_by) or cab_scale_by <= 0:
         raise ValueError("The control scale must be finite and positive")
@@ -453,6 +457,7 @@ def _run(
     engine.rootContext().setContextProperty("startFullscreen", fullscreen)
     engine.rootContext().setContextProperty("cabScaleBy", cab_scale_by)
     gamepad = None if deck or layout_panels or standalone_panel else QtGamepadInput(QtCabInputSink(cab), cab)
+    voice = None
     if deck:
         from .deck import QtDeckController
 
@@ -460,6 +465,15 @@ def _run(
         engine.rootContext().setContextProperty("deckController", gamepad)
         engine.rootContext().setContextProperty("deckWindowWidth", width)
         engine.rootContext().setContextProperty("deckWindowHeight", height)
+        from ..selection import cab_selection
+        from .local_voice import LocalVoiceController
+
+        voice = LocalVoiceController(voice_config, PyTrain.current(raise_exception=False), cab_selection, app)
+        gamepad.setVoiceController(voice)
+        gamepad.focusChanged.connect(voice.cancel)
+        engine.rootContext().setContextProperty("localVoiceController", voice)
+        if voice.enabled:
+            app.installEventFilter(voice)
 
     if gamepad is not None:
         emergency_stop.stopped.connect(gamepad.emergencyStop)
@@ -503,6 +517,11 @@ def _run(
         with as_file(qml) as qml_path:
             engine.load(QUrl.fromLocalFile(str(qml_path)))
     except BaseException:
+        if voice is not None:
+            try:
+                voice.close()
+            except Exception:
+                log.exception("Unable to stop local voice after QML construction failed")
         if row_preferences is not None:
             try:
                 row_preferences.close()
@@ -538,6 +557,8 @@ def _run(
         selection_observer = StartupSelectionObserver(window, interface, app)
         # Parent ownership keeps the observer alive throughout the event loop.
         selection_observer.publish()
+        if voice is not None:
+            window.activeChanged.connect(lambda: voice.cancel() if not window.isActive() else None)
 
     def process_python_signals() -> None:
         # Returning to Python lets pending SIGINT handlers run while Qt is idle.
@@ -578,6 +599,8 @@ def _run(
             # Python frame teardown otherwise leaves their destruction order undefined.
             ("QML view", lambda: delete(engine)),
         ]
+        if voice is not None:
+            cleanup.insert(0, ("local voice", voice.close))
         for observer in session_observers:
             cleanup.insert(0, ("pane session preferences", observer.close))
         if selection_observer is not None:
