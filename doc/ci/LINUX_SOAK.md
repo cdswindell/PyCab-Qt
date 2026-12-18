@@ -20,8 +20,13 @@ gh workflow run linux-soak.yml -R cdswindell/PyCab-Qt --ref master \
 
 The prepare job resolves the source and diagnostic harness to immutable commits, builds one no-GPIO
 wheel, and freezes its installed dependencies. Each iteration installs those same inputs on a fresh
-Ubuntu VM with Python 3.13. At most four iterations run concurrently. Each executes units, all
-functional GUI tests with four pytest workers and `--dist=loadfile`. Performance diagnostics run separately on the same pinned SHA.
+Ubuntu VM with Python 3.13. At most four iterations per campaign run concurrently. Campaigns with different source refs use
+independent concurrency groups so a failed historical campaign can drain while its replacement
+validates; campaigns sharing a source ref remain serialized. Each executes units, all
+functional GUI tests with two pytest workers and `--dist=loadfile`. Performance diagnostics run separately on the same pinned SHA.
+Two native workers per VM leave resources for Qt rendering and background work; the four-VM
+campaign concurrency, complete case selection, assertions, and all deadlines remain unchanged.
+New reports use `units-and-functional-v2` to distinguish this scheduling policy from earlier runs.
 Every phase gets a fresh pytest process; native phases use the standard offscreen/software settings.
 Each VM has a fresh home directory; its XDG configuration/cache/data directories are private to the
 iteration. The runner retires each phase's private process group before starting the next phase.

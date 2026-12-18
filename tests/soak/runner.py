@@ -35,12 +35,15 @@ class Phase:
         self.native = native
 
 
-PHASE_POLICY = "units-and-functional-v1"
+PHASE_POLICY = "units-and-functional-v2"
 DIAGNOSTIC_WORKFLOW = "qt-performance.yml"
 # Preserve the subprocess API field in retained JSON artifacts.
 # noinspection SpellCheckingInspection
 RETURN_CODE = "returncode"
 
+# Two Qt applications leave CPU headroom for rendering and background work.
+# Four parallel full Deck startups reproduced 20-second child timeouts after
+# assertions completed; reducing concurrency preserves every test and deadline.
 PHASES = (
     Phase("units", ("-vv", "-o", "faulthandler_timeout=60"), 300),
     Phase(
@@ -51,7 +54,7 @@ PHASES = (
             "-m",
             "qt_gui and not qt_performance",
             "-n",
-            "4",
+            "2",
             "--dist=loadfile",
             "-vv",
             "--tb=short",
@@ -151,6 +154,7 @@ def execute(
             if process is not None:
                 cleanup_needed = cleanup_process_group(process)
                 process.wait()
+    assert process is not None, "A completed phase must own its process"
     return {
         RETURN_CODE: process.returncode,
         "timed_out": timed_out,
@@ -238,7 +242,7 @@ def run_iteration(
         "platform": platform.platform(),
         "runner_image": os.environ.get("ImageVersion", "unknown"),
         "packages": package_versions(),
-        "ordering": "Default pytest collection order; four-worker loadfile scheduling for functional GUI tests",
+        "ordering": "Default pytest collection order; two-worker loadfile scheduling for functional GUI tests",
         "phase_policy": PHASE_POLICY,
         "diagnostics": {"status": "not_run", "workflow": DIAGNOSTIC_WORKFLOW},
         "phases": [],

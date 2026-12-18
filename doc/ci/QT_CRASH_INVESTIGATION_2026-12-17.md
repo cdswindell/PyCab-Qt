@@ -203,6 +203,35 @@ wheel and the failed campaign's frozen dependencies. Elapsed readings are diagno
 functional pass criteria. Diagnostic exposures are separate from the unchanged acceptance cohort.
 The original failed campaign continues to completion and retains its failure; no failed job is rerun.
 
+## Accessory timeout reproduction and scheduling correction
+
+The [four-worker diagnostic 50368802549](https://github.com/cdswindell/PyCab-Qt/actions/runs/50368802549)
+retained 160 original accessory exposures: 157 passed and three timed out. All three completed every
+accessory assertion, called quit, emitted `aboutToQuit`, and returned from the main executor before
+the process watchdog killed the child. QML loading took 13.05–13.52 seconds in those failures;
+assertions completed at 17.32–17.65 seconds, leaving little of the unchanged 20-second total bound for
+production teardown and interpreter exit. One timeout even recorded `run_deck` returning at 19.46
+seconds. This reproduces budget exhaustion without a blocked snapshot assertion or a lost quit call.
+These diagnostic receipts explain the reproduced failure mechanism; the old iteration-84 capture
+alone did not contain equivalent timestamps and cannot independently prove that attribution.
+
+The [two-worker comparison 50370005655](https://github.com/cdswindell/PyCab-Qt/actions/runs/50370005655)
+used the same immutable application wheel, frozen dependencies, hash seed, scenario, and assertions.
+All 160 exposures passed, with zero errors/skips; all four VMs reported four available CPUs.
+Median child wall time changed from 14.43 to 9.84 seconds; the maximum passing comparison child
+was 12.55 seconds. These durations are observations, never functional acceptance thresholds.
+All 320 original raw cases and source/harness receipts were audited and retained, including all
+three diagnostic failures.
+
+Linux native qualification and soak scheduling now use two pytest workers per VM so concurrent Qt
+applications have CPU headroom. The four independent soak VMs, complete test cohort, real windows
+and input, snapshot barriers, close-during-capture assertions, and provider teardown remain intact.
+The child timeout stays 20 seconds; step guards stay three seconds, the held-state barrier eight
+seconds, and holder retirement one second. Unit/native phase caps stay 300/1800 seconds. There are
+no retries. Versioned policy `units-and-functional-v2` records the scheduling change rather than
+reinterpreting earlier failed reports. Full qualification and a fresh 100-run audit are still required;
+**the investigation remains open**.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash
