@@ -34,7 +34,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: linux-qt-soak-${{ inputs.source_ref }}
+  group: linux-qt-soak-${{ inputs.campaign }}
   cancel-in-progress: false
 jobs:
   prepare:
