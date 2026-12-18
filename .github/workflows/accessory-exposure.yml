@@ -1,7 +1,13 @@
 name: Accessory call receipts
-run-name: Accessory call receipts · unchanged a7dad37 · 160 exposures
+run-name: Accessory call receipts · unchanged a7dad37 · 160 exposures · ${{ inputs.workers }} workers
 on:
   workflow_dispatch:
+    inputs:
+      workers:
+        description: Parallel unchanged native applications per VM
+        type: choice
+        options: ['2', '4']
+        default: '4'
 permissions:
   contents: read
   actions: read
@@ -54,6 +60,7 @@ jobs:
           python -m pip install --no-deps soak-inputs/*.whl
           python -m pip check
           python -m pip freeze > frozen-environment.txt
+          python -c 'import json, os; print(json.dumps({"cpu_count": os.cpu_count(), "affinity": sorted(os.sched_getaffinity(0))}))' > runner-resources.json
           cp harness/tests/ui/native_accessory_exposure.py source/tests/ui/native_accessory_exposure.py
           git -C source rev-parse HEAD > source-revision.txt
           git -C harness rev-parse HEAD > harness-revision.txt
@@ -64,10 +71,11 @@ jobs:
           QT_QUICK_BACKEND: software
           PYTHONHASHSEED: '12437'
           PYCAB_ACCESSORY_EXPOSURES: '40'
+          NATIVE_WORKERS: ${{ inputs.workers }}
         shell: bash
         run: |
           set -o pipefail
-          python -m pytest -o addopts= -n 4 --dist=load -vv -o junit_logging=all --tb=short --junitxml=../receipts.xml tests/ui/native_accessory_exposure.py 2>&1 | tee ../receipts.log
+          python -m pytest -o addopts= -n "$NATIVE_WORKERS" --dist=load -vv -o junit_logging=all --tb=short --junitxml=../receipts.xml tests/ui/native_accessory_exposure.py 2>&1 | tee ../receipts.log
       - name: Preserve every result including failures
         if: always()
         uses: actions/upload-artifact@v7
@@ -77,6 +85,7 @@ jobs:
             receipts.xml
             receipts.log
             frozen-environment.txt
+            runner-resources.json
             source-revision.txt
             harness-revision.txt
           if-no-files-found: error
