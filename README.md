@@ -128,6 +128,8 @@ to prepare your Pi, install the software, and set it up for your railroad.
 Each guide has a table of contents, a glossary, and a topic index. Screen examples
 use demonstration names and addresses.
 
+For Steam Deck hardware volume-key setup, see [Native volume keys](doc/pycab-qt/NATIVE_VOLUME_KEYS.md).
+
 ## For contributors
 
 Start with [Qt and PySide explained](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/QT_PYSIDE.md), then the
