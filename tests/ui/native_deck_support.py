@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
 from contextlib import ExitStack
 import os
 import subprocess
@@ -91,7 +93,9 @@ def native_window(app, kind):
     return matches[0] if matches else None
 
 
-def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
+def when_native_ready(
+    app, checks: Callable[[], Any], *, window_query: Callable[[], Any], on_failure: Callable[[str], None], timeout=10
+):
     """Schedule checks after the real window is exposed and has painted.
 
     Each probe returns to Qt instead of nesting an event loop during application
@@ -101,17 +105,20 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
     window does not reset that budget. Never force-show a production-hidden view.
     """
     from PySide6.QtCore import QTimer
+
+    # PySide6 supplies and pins this matching binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
     from tests.ui.native_mainloop_support import mainloop_admission
 
     admission = mainloop_admission(app)
-    step_runner = [None]
+    step_runner: list[Any] = [None]
     timer = QTimer(app)
     timer.setInterval(10)
     registered_at = monotonic()
     started_at = None
     deadline = None
-    observed = [None]
+    observed: list[Any] = [None]
     frames = [0]
     stopped = [False]
 
@@ -162,7 +169,9 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
                     result = checks()
                     from types import GeneratorType
 
-                    if isinstance(result, GeneratorType):
+                    from tests.ui.native_snapshot_steps import NativeSnapshotSteps, SnapshotScenario
+
+                    if isinstance(result, (GeneratorType, SnapshotScenario)):
                         from tests.ui.native_row_size_steps import NativeRowSizeSteps
 
                         def completed_steps():
@@ -177,9 +186,12 @@ def when_native_ready(app, checks, *, window_query, on_failure, timeout=10):
                             arguments = tuple(
                                 arg for arg in error.args if type(arg) in (str, int, float, bool, type(None))
                             )
-                            report_failure(f"{stack}Native row-size steps failed: {type(error).__name__}: {arguments}")
+                            report_failure(f"{stack}Native scenario steps failed: {type(error).__name__}: {arguments}")
 
-                        step_runner[0] = NativeRowSizeSteps(app, result, completed_steps, failed_steps)
+                        if isinstance(result, SnapshotScenario):
+                            step_runner[0] = NativeSnapshotSteps(app, result.steps, completed_steps, failed_steps)
+                        else:
+                            step_runner[0] = NativeRowSizeSteps(app, result, completed_steps, failed_steps)
                     else:
                         registration.outcome = "completed"
                     return
@@ -229,6 +241,9 @@ def wait_for_native_target(window, resolve_item, *, timeout=3):
     """
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtQuick import QQuickItem
+
+    # PySide6 supplies and pins this matching binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import getCppPointer, isValid
 
     frames = [0]
@@ -259,7 +274,7 @@ def wait_for_native_target(window, resolve_item, *, timeout=3):
                 and item.window() is not None
                 and getCppPointer(item.window())[0] == getCppPointer(window)[0]
             )
-            if usable:
+            if usable and item is not None:
                 point = item.mapToScene(item.boundingRect().center())
                 pointer = item.property("pointerTarget")
                 pointer = pointer if isinstance(pointer, QQuickItem) else item
@@ -307,6 +322,9 @@ def wait_for_native_layout(window, resolve_items, *, timeout=3):
     receipts may establish stability after the actual layout work has completed.
     """
     from PySide6.QtCore import QCoreApplication
+
+    # PySide6 supplies and pins this matching binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import getCppPointer, isValid
 
     from tests.ui.native_polish_support import polish_pending
@@ -481,6 +499,8 @@ def run_deck_checks(checks, *, controller_profile=None):
     assert completed == [True], "Native Deck checks did not complete"
 
 
+# TemporaryDirectory propagates child exceptions; every actual path returns or raises.
+# noinspection PyInconsistentReturns
 def run_native_program(
     source,
     *,

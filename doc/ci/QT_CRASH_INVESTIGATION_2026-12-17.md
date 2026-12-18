@@ -15,6 +15,31 @@ The first post-fix acceptance soak passed all 100 iterations. The user requested
 100-iteration soak before final closure. That campaign completed with one liveness failure; its
 original evidence and final audit are recorded below.
 
+## Accessory sequence repair under validation
+
+The follow-up removes the accessory native scenario's nested `processEvents()`/sleep loops and
+its waits for desired motor values. Snapshot completion and real target frames now resume short
+scenario steps through the selected Qt dispatcher. Motor values are asserted immediately after
+native input. The actual loader must have scheduled work before the test delivers its scheduled
+callback; a no-op refresh is rejected. A queued owner publication also wakes the observation when
+the worker emitted completion before observation began.
+
+All 26 original explicit native assertions remain. The child cap remains 20 seconds; completion
+and target guards remain 3 seconds, the held-state barrier remains 8 seconds, and holder retirement
+remains 1 second. Real input, close-while-capture-blocked, whole-worker return, publication/discard,
+completion sentinels, and shutdown checks remain. No elapsed duration is a functional pass criterion.
+
+The original scenario deterministically fails when nested event pumping is forbidden. The new
+scenario passes that control. A separate real-loader regression proves that an already queued
+completion cannot lose its owner-delivery acknowledgment. These controls establish the test
+sequence defects being removed; the exact historical C-level cause of iteration 84's final blocked
+location is not independently proven by its retained Python dumps.
+
+Local validation: 3,689 ordinary tests passed; the full functional native run passed 340 cases,
+with the subsequently added no-op-refresh native control also passing in the affected selection.
+The new source still requires full Linux qualification and a new independently audited 100-run
+soak before final acceptance and closure. Historical failed evidence below remains unchanged.
+
 ## Root cause and evidence
 
 A spontaneous SIGSEGV during the unchanged roster-mouse haptic scenario was captured in

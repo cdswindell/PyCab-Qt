@@ -10,11 +10,12 @@
 
 import subprocess
 from threading import Event, Thread, get_ident
-from time import monotonic, sleep
 from types import SimpleNamespace
 from typing import NoReturn
 from unittest.mock import Mock
 
+# This test-only dependency is declared in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -39,14 +40,6 @@ from pytrain_ui.qt.state_snapshot import detached_state
 from tests.ui.native_deck_support import run_native_program
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD, SEQUENTIAL_DOUBLE_TAP
 from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
-
-
-def wait_for(app, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.002)
-    assert predicate()
 
 
 @pytest.fixture
@@ -236,28 +229,24 @@ OPERATING_CHILD = (
     + r"""
 import faulthandler
 faulthandler.enable()
-from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
+from tests.ui.native_deck_support import when_native_ready
+from tests.ui.native_snapshot_steps import SnapshotScenario, NativeTargetStep, snapshot_idle
 from threading import Event,Thread,get_ident
 from PySide6.QtCore import QCoreApplication,QEvent
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_info_snapshot import require_release
-from time import monotonic,sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain_ui.qt import accessory_snapshot as reads_module
 from pytrain.pdi.pdi_req import PdiReq
 applications=[]
 completed=[]
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
     held,release,expired=Event(),Event(),Event()
     def checks():
+        return SnapshotScenario(steps())
+    def steps():
         print("ACCESSORY_CHECKS_STARTED", flush=True)
         window=None
         holder=None
@@ -270,17 +259,18 @@ def factory(argv):
             catalog=pane.controllers["accessoryCatalogController"]
             state=store.get_state(CommandScope.ACC,25)
             state.update(PdiReq.from_bytes(bytes.fromhex("d1461903190000000202020303010100000000000000000077df")))
-            catalog.reload()
-            wait_until(lambda: any(row["kind"]=="AMC2" for row in catalog.rows))
+            yield snapshot_idle((catalog._loader,), request=catalog.reload)
+            assert any(row["kind"]=="AMC2" for row in catalog.rows)
             key=next(row["key"] for row in catalog.rows if row["kind"]=="AMC2")
             pane.evaluate('window.changeScope("ACCESSORY", false)')
             pane.evaluate('accessoryCatalog.accessoryRequested("'+key+'")')
-            on,_=wait_for_native_target(window,lambda: visual_named(pane.workspace,"amc2On1"))
+            target=NativeTargetStep(window,lambda: visual_named(pane.workspace,"amc2On1"))
+            yield target
+            on,_=target.result
             assert on.isVisible()
             operating_loader=catalog._operating_loader
             relevant_loaders=(catalog._loader,operating_loader)
-            wait_until(lambda: all(not loader._pending and not loader._timer.isActive()
-                                   and not loader._dirty for loader in relevant_loaders))
+            yield snapshot_idle(relevant_loaders)
             receipts=SnapshotReadReceipts(operating_loader._read,operating_loader._submit,
                                           operating_loader._closed)
             operating_loader._read,operating_loader._submit=receipts.read,receipts.submit
@@ -306,9 +296,13 @@ def factory(argv):
                 assert held.wait(1)
                 checkpoint=len(receipts.requests)
                 catalog._refresh_operating()
-                wait_until(lambda: len(receipts.requests)>checkpoint
-                           and receipts.requests[checkpoint].component_entered.is_set())
+                assert operating_loader._timer.isActive(), "The operating refresh must schedule its actual loader"
+                # Deliver this loader's real scheduled timeout exactly once.
+                operating_loader._timer.stop()
+                operating_loader._timer.timeout.emit()
+                assert len(receipts.requests)==checkpoint+1
                 selected=receipts.requests[checkpoint]
+                assert selected.component_entered.wait(3), "The selected worker must enter its capture"
                 assert not selected.component_finished.is_set()
                 assert not receipts.worker_complete(selected)
                 print("ACCESSORY_CAPTURE_ENTERED", flush=True)
@@ -320,10 +314,10 @@ def factory(argv):
                 sequential_double_tap(window,on,on,timer,on.doubleClicked,
                                       (QPointF(point),QPointF(point)),
                                       current=lambda: visual_named(pane.workspace,"amc2On1"))
-                wait_until(lambda: catalog.operatingView(key)["motors"][0]["level"]==100)
+                assert catalog.operatingView(key)["motors"][0]["level"]==100
                 sync=visual_named(pane.workspace,"amc2SynchronizeMotors")
                 QTest.mouseClick(window,Qt.LeftButton,pos=sync.mapToScene(sync.boundingRect().center()).toPoint())
-                wait_until(lambda: catalog.operatingView(key)["motors"][1]["level"]==100)
+                assert catalog.operatingView(key)["motors"][1]["level"]==100
                 other=visual_named(deck.right.workspace,"scopeButton-ROUTE")
                 QTest.mouseClick(window,Qt.LeftButton,pos=other.mapToScene(other.boundingRect().center()).toPoint())
                 assert deck.right.workspace.property("activeScope")=="ROUTE"
@@ -335,12 +329,13 @@ def factory(argv):
                 closed_before_release=operating_loader._closed.is_set()
                 print("ACCESSORY_CLOSED_WHILE_CAPTURE_BLOCKED", flush=True)
                 release.set()
-                wait_until(lambda: receipts.worker_returned(selected))
+                selected.worker_thread.join(3)
+                assert receipts.worker_returned(selected)
                 # The selected worker returned after posting any completion;
                 # drain only this loader's already-queued calls before checking
                 # publication versus its legitimate closed-owner discard path.
                 QCoreApplication.sendPostedEvents(operating_loader,QEvent.MetaCall)
-                wait_until(lambda: receipts.delivered(selected) or operating_loader._closed.is_set())
+                assert receipts.delivered(selected) or operating_loader._closed.is_set()
                 QCoreApplication.sendPostedEvents(operating_loader,QEvent.MetaCall)
                 if operating_loader._closed.is_set():
                     receipts.assert_discarded(selected)
@@ -380,7 +375,7 @@ def test_native_deck_operating_snapshot_does_not_block_both_panes():
     try:
         result = run_native_program(OPERATING_CHILD, timeout=20, periodic_tracebacks=True)
     except subprocess.TimeoutExpired as error:
-        _fail_child_timeout(error)
+        return _fail_child_timeout(error)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -409,4 +404,29 @@ def test_operating_snapshot_checks_cannot_be_skipped_by_a_successful_quit():
     result = run_native_program(source, timeout=20, periodic_tracebacks=True)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Accessory native checks did not complete" in result.stderr
+    assert "ACCESSORY_CHECKS_COMPLETED" not in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_operating_snapshot_sequence_never_nests_an_event_pump():
+    line = "    result = run_deck(CommandScope.ENGINE, 1, [], full_screen=False)"
+    assert OPERATING_CHILD.count(line) == 1
+    source = OPERATING_CHILD.replace(
+        line,
+        '    with patch("PySide6.QtCore.QCoreApplication.processEvents", '
+        'side_effect=AssertionError("FORBIDDEN_NESTED_EVENT_PUMP")), '
+        'patch("tests.ui.native_deck_support.sleep", side_effect=AssertionError("FORBIDDEN_SLEEP")):\n    ' + line,
+    )
+    result = run_native_program(source, timeout=20, periodic_tracebacks=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ACCESSORY_CHECKS_COMPLETED" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_operating_snapshot_sequence_rejects_a_refresh_that_never_schedules_its_worker():
+    source = OPERATING_CHILD.replace("                catalog._refresh_operating()", "                pass")
+    assert source != OPERATING_CHILD
+    result = run_native_program(source, timeout=20, periodic_tracebacks=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "The operating refresh must schedule its actual loader" in result.stderr
     assert "ACCESSORY_CHECKS_COMPLETED" not in result.stdout
