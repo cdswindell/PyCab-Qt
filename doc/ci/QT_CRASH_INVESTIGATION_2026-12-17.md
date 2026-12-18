@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 # Qt native-test crash investigation — December 17, 2026
 
-**Status: OPEN. The completed confirmation soak finished 99 passed / 1 failed / zero missing. Final closure is blocked by iteration 84.**
+**Status: OPEN. The confirmation accessory timeout has a sequence and native-worker scheduling correction. Fresh acceptance is running; a distinct ordinary-unit hang also requires validation. No failed campaign has been relabeled as passed.**
 
 The first post-fix acceptance soak passed all 100 iterations. The user requested one additional
 100-iteration soak before final closure. That campaign completed with one liveness failure; its
@@ -265,6 +265,31 @@ hang. A follow-up diagnostic invokes the complete original ordinary suite throug
 `python -m pytest`, rather than the prefix wrapper, preserving default collection settings and
 fresh XDG profiles. It requests 24 exposures per VM within the same 20-minute job limit and
 retains the 60-second diagnostic process guard; no normal assertion or deadline changes.
+
+
+## Deterministic management-test ownership and status delivery
+
+The management tests closed their controllers but left their native Qt object graphs to later
+Python collection. They now close and explicitly destroy each test-owned controller on its owner
+thread before the next construction, assert native invalidation, and use the existing best-effort
+cleanup helper so cancellation identity and cleanup attempts are preserved. This removes a concrete
+lifecycle dependency; it does **not** prove the C-level cause of the historical `destroyed.connect`
+hang, which has not yet been reproduced with a native blocking stack.
+
+The initial status test no longer polls the desired synchronization value with 100 ten-millisecond
+waits. It checks that construction scheduled the real loader timer, emits that timer's actual timeout
+signal, observes exactly one real worker submission and whole-call return, delivers the actual queued
+completion, then immediately checks the original status, loading, command-availability, and command
+assertions. The whole-worker guard remains one second. All ten original explicit assertions and all
+original mock call assertions remain, with five additional sequence/ownership assertions. Controller
+cleanup covers all 25 controller-owning parameter cases in the file.
+
+Local validation passed all 26 management unit cases, all six real native management cases, and the
+complete current workspace ordinary suite (3,718 cases, including separate concurrent feature work).
+A clean committed-source Linux qualification and a fresh 100-run audit remain required before closure.
+The unchanged-source full ordinary CLI diagnostic is
+[50398952860](https://github.com/cdswindell/PyCab-Qt/actions/runs/50398952860); its results are retained
+separately from validation of this lifecycle correction.
 
 ## Evidence retention
 
