@@ -24,9 +24,9 @@ class StartupSelectionObserver(QObject):
         self._selecting = False
         window.activeTargetChanged.connect(self.publish)
         self.selectionRequested.connect(self._apply_request, Qt.ConnectionType.QueuedConnection)
-        cab_selection.bind_controller(self._select, self.selectionRequested.emit)
+        cab_selection.bind_controller(self._select, self.selectionRequested.emit, roster_search=self._search_roster)
         if interface is not None and interface is not cab_selection:
-            interface.bind_controller(self._select, self.selectionRequested.emit)
+            interface.bind_controller(self._select, self.selectionRequested.emit, roster_search=self._search_roster)
 
     @Slot(object)
     def _apply_request(self, action) -> None:
@@ -43,6 +43,11 @@ class StartupSelectionObserver(QObject):
             self.publish()
         if (cab_selection.scope, cab_selection.tmcc_id) != (scope, tmcc_id):
             raise RuntimeError("The cab could not select the requested target")
+
+    def _search_roster(self, scope, query) -> None:
+        search = getattr(self._window, "searchApplicationRoster", None)
+        if search is None or not search(scope.name, query):
+            raise RuntimeError("The roster is unavailable or the current panel has unsaved changes")
 
     @Slot()
     def publish(self) -> None:

@@ -15,6 +15,9 @@ ScaledCabWindow {
     minimumWidth: 480
     minimumHeight: workspaceItem.devicePreviewActive ? 400 : 720
     title: "PyTrain — " + workspaceItem.activePanelTitle
+    function searchApplicationRoster(scope, query) {
+        return workspaceItem.searchApplicationRoster(scope, query)
+    }
     function selectApplicationTarget(scope, tmccId) {
         return workspaceItem.selectApplicationTarget(scope, tmccId)
     }

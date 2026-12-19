@@ -65,7 +65,10 @@ Rectangle {
 
     property bool manageVisible: false
     property bool engineCatalogVisible: showCatalogAtStartup
+    property var applicationRosterOrigin: null
     readonly property var activeTarget: {
+        if (applicationRosterOrigin)
+            return {scope: applicationRosterOrigin.scope, tmccId: applicationRosterOrigin.tmccId}
         if (!cabController || !trainLinkController || !switchOpsController || !routeOpsController)
             return {scope: "", tmccId: 0}
         if (activeScope === "ENGINE" || activeScope === "TRAIN") {
@@ -380,6 +383,7 @@ Rectangle {
 
     function controllerHideRoster() {
         if (controllerInputState.blocked) return
+        if (window.applicationRosterOrigin && closeApplicationRosterSearch()) return
         if (engineScope && cabController.restoreScope(activeScope))
             engineCatalogVisible = false
         else if (activeScope === "ACCESSORY" && activeAccessoryKey) {
@@ -411,6 +415,7 @@ Rectangle {
             if (!cabController.selectAddress(stateInfoScope, stateInfoId))
                 return
             activeScope = stateInfoScope
+            applicationRosterOrigin = null
             if (stateInfoScope === "ENGINE")
                 selectedEngineController.selectEngine(stateInfoId)
         }
@@ -428,6 +433,32 @@ Rectangle {
             (stateInfoVisible && (stateInfoAccessoryContext ? (stateInfoFromTab ? accessoryOperatingView.infoHasUnsavedChanges : accessoryInfo.hasUnsavedChanges) : operatingCabView.stateInfoHasUnsavedChanges))
     }
 
+    function searchApplicationRoster(scope, query) {
+        if ((scope !== "ENGINE" && scope !== "TRAIN") ||
+                discardChanges.pendingAction || hasUnsavedNavigationChanges())
+            return false
+        closeOpenPanels()
+        if (!applicationRosterOrigin)
+            applicationRosterOrigin = {scope: activeTarget.scope, tmccId: activeTarget.tmccId,
+                                       workspaceScope: activeScope}
+        activeScope = scope
+        engineCatalogVisible = true
+        engineCatalog.directTmccId = 0
+        engineCatalog.engineTypeFilter = "ALL"
+        engineCatalog.trainTypeFilter = "ALL"
+        engineCatalog.searchText = query
+        return true
+    }
+
+    function closeApplicationRosterSearch() {
+        if (!applicationRosterOrigin)
+            return false
+        activeScope = applicationRosterOrigin.workspaceScope
+        applicationRosterOrigin = null
+        engineCatalogVisible = false
+        return true
+    }
+
     function selectApplicationTarget(scope, tmccId) {
         if (discardChanges.pendingAction || hasUnsavedNavigationChanges())
             return false
@@ -436,6 +467,7 @@ Rectangle {
         closeOpenPanels()
         trainLinkController.clearSelection()
         activeScope = scope
+        applicationRosterOrigin = null
         engineCatalogVisible = false
         if (scope === "ENGINE")
             selectedEngineController.selectEngine(tmccId)
@@ -468,6 +500,7 @@ Rectangle {
     }
 
     function changeScope(scope, showKeypad) {
+        applicationRosterOrigin = null
         const sameAccessoryScope = scope === "ACCESSORY" && window.activeScope === "ACCESSORY"
         const showAccessoryRoster = sameAccessoryScope && window.accessoryOperatingVisible
         const selectedAccessoryKey = sameAccessoryScope ? window.activeAccessoryKey : ""
@@ -725,6 +758,7 @@ Rectangle {
                         }
                         onCabMenuRequested: cabMenu.open()
                         onEngineSelected: {
+                            window.applicationRosterOrigin = null
                             window.engineCatalogVisible = false
                         }
                         onPowerControlsRequested: function(scope) {
@@ -735,6 +769,7 @@ Rectangle {
                         }
                         onVisibleChanged: if (visible && enabled) engineCatalogController.reload()
                         onCloseRequested: {
+                            if (window.closeApplicationRosterSearch()) return
                             if (cabController.restoreScope(engineCatalog.scope))
                                 window.engineCatalogVisible = false
                         }

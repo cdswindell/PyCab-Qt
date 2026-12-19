@@ -18,6 +18,9 @@ ScaledCabWindow {
     minimumWidth: 960
     minimumHeight: host.voice && host.voice.enabled ? 696 : 640
     title: "PyTrain — " + (deckController.focusedPane === "left" ? leftWorkspace.activePanelTitle : rightWorkspace.activePanelTitle)
+    function searchApplicationRoster(scope, query) {
+        return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).searchApplicationRoster(scope, query)
+    }
     function selectApplicationTarget(scope, tmccId) {
         return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).selectApplicationTarget(scope, tmccId)
     }

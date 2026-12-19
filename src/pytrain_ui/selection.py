@@ -60,6 +60,8 @@ class CabSelectionMonitor:
         self._closed = False
         self._controller: tuple[Callable[[CommandScope, int], None], Callable[[Callable[[], None]], None]] | None = None
         self._requests: set[Future[CabSelection]] = set()
+        self._roster_requests: set[Future[None]] = set()
+        self._roster_search: Callable[[CommandScope, str], None] | None = None
 
     @property
     def current(self) -> CabSelection:
@@ -100,6 +102,8 @@ class CabSelectionMonitor:
         self,
         select: Callable[[CommandScope, int], None],
         dispatch: Callable[[Callable[[], None]], None],
+        *,
+        roster_search: Callable[[CommandScope, str], None] | None = None,
     ) -> None:
         """Attach the GUI owner and its thread-safe dispatcher after construction."""
         with self._condition:
@@ -108,6 +112,7 @@ class CabSelectionMonitor:
             if self._controller is not None:
                 raise RuntimeError("The cab already has a selection controller")
             self._controller = (select, dispatch)
+            self._roster_search = roster_search
 
     def request_selection(self, scope: CommandScope | str, tmcc_id: int) -> Future[CabSelection]:
         """Queue an engine/train selection from any thread and return its completion.
@@ -156,6 +161,56 @@ class CabSelectionMonitor:
                 dispatch(apply)
             except Exception:
                 self._requests.discard(future)
+                raise
+        return future
+
+    def request_roster_search(self, scope: CommandScope | str, query: str) -> Future[None]:
+        """Open an engine/train roster with its search box seeded, without selecting.
+
+        Queue from any worker thread. Completion means the GUI has displayed the
+        filter, not that a component was chosen. User selection is reported by
+        the existing subscription. Never wait on this future from the GUI thread.
+        """
+        if isinstance(scope, str):
+            try:
+                scope = CommandScope[scope.strip().upper()]
+            except KeyError:
+                raise ValueError(f"Invalid command scope: {scope!r}") from None
+        if scope not in (CommandScope.ENGINE, CommandScope.TRAIN):
+            raise ValueError("Roster search requests require ENGINE or TRAIN scope")
+        if not isinstance(query, str) or not query.strip() or len(query) > 2000:
+            raise ValueError("Roster search requires 1-2000 characters")
+        if any(ord(character) < 32 for character in query):
+            raise ValueError("Roster search must be a single line of plain text")
+        future: Future[None] = Future()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("The cab has closed")
+            controller, search = self._controller, self._roster_search
+            if controller is None or search is None:
+                raise RuntimeError("The cab is not ready for roster search requests")
+            self._roster_requests.add(future)
+
+            def apply() -> None:
+                with self._condition:
+                    self._roster_requests.discard(future)
+                    if self._closed or self._controller is not controller:
+                        future.cancel()
+                        return
+                    if not future.set_running_or_notify_cancel():
+                        return
+                try:
+                    search(scope, query.strip())
+                    future.set_result(None)
+                except BaseException as exc:
+                    future.set_exception(exc)
+                    if not isinstance(exc, Exception):
+                        raise
+
+            try:
+                controller[1](apply)
+            except Exception:
+                self._roster_requests.discard(future)
                 raise
         return future
 
@@ -211,8 +266,10 @@ class CabSelectionMonitor:
         with self._condition:
             self._closed = True
             self._controller = None
-            requests = tuple(self._requests)
+            requests = (*self._requests, *self._roster_requests)
             self._requests.clear()
+            self._roster_requests.clear()
+            self._roster_search = None
             self._selection = CabSelection(revision=self._selection.revision)
             self._subscribers.clear()
             self._condition.notify_all()

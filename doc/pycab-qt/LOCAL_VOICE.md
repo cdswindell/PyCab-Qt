@@ -6,7 +6,7 @@ PyTrain owns the live roster and command delivery. One existing runtime is share
 voice does not start another layout client or run benchmark scripts.
 
 The optional `voice` extra installs the published shared library
-`pytrain-mcp[openai,local-voice]==0.9.1`. Normal PyCab installations do not require
+`pytrain-mcp[openai,local-voice]==0.9.2`. Normal PyCab installations do not require
 MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
 existing PyTrain dependency rather than adding a second PyTrain distribution.
 For an installed no-GPIO release containing this extra:
@@ -15,7 +15,7 @@ For an installed no-GPIO release containing this extra:
 python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
-The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.1
+The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.2
 from PyPI. It checks the installed MCP version before starting. The existing Deck
 source pilot still uses bundled wheels; Flatpak voice packaging is a later step.
 Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
@@ -124,8 +124,24 @@ result until the next recording. Newer shared workers distinguish transcription
 from command processing and provide separate speech/command times. Older workers
 remain supported but do not publish these optional timing fields.
 
+With MCP 0.9.2, ambiguous voice selections open the matching filtered roster.
 With MCP 0.9.1 or newer, a failed voice selection blocks
 subsequent component controls until a successful voice or GUI selection. This
 prevents "Start up" from operating the old engine when a name was misrecognized.
 Global HALT remains available. Always verify the displayed engine after selection;
 queued commands do not confirm physical execution.
+
+## Programmatic roster search
+
+`cab_selection.request_roster_search("ENGINE", "Union Pacific GP35")` opens the
+focused cab's engine roster and seeds its search box. `TRAIN` is also supported.
+The method is available on `QtCabGui` handles as well. It returns a concurrent
+future that completes after the filter is displayed, not after a row is chosen.
+Do not wait on it on the GUI thread. Closing the GUI cancels queued requests;
+unsaved editors refuse a request without discarding changes.
+
+Opening the search retains the operating target. Choosing a result publishes the
+normal selection notification, so voice follows that selection. Closing without
+choosing restores the previous cab scope. The optional MCP adapter uses this
+interface for ambiguous engine/train selection; older adapters simply do not call
+it. No layout control is sent by a search request.

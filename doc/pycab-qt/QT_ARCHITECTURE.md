@@ -96,6 +96,14 @@ cab = QtCabGui(deck=True)
 
 `QtCabGui.selection` is an atomic `CabSelection(scope, tmcc_id, revision)`. Subscribers receive committed selection changes on the UI thread and must return promptly. A worker can use `wait_for_selection_change()` instead. Selection is distinct from ordinary speed/state feedback; `active_state` looks up an existing record without creating one. In Deck mode the public selection follows the focused pane. Train Link can report a selected car while the main throttle remains assigned to its train.
 
+`cab_selection.request_roster_search(scope, query)` and the inherited
+`QtCabGui` method queue an ENGINE/TRAIN roster filter on the focused pane.
+Completion reports that the search UI is ready; it does not select a component.
+The committed target stays unchanged until the user chooses a result, and the
+existing selection subscription then reports the choice. The same Qt dispatcher
+owns both public requests. Pending requests cancel on close and unsaved editors
+refuse navigation without losing drafts.
+
 ## 5. Application composition and ownership
 
 [`app.py`](../../src/pytrain_ui/qt/app.py) is the composition root. It constructs the application, controllers, state bridge, command senders, preferences, assets, and QML engine. The Qt Quick Basic style supports the custom visual controls consistently across platforms.

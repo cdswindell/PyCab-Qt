@@ -171,17 +171,38 @@ from tests.ui.native_deck_support import (
 )
 
 phrase = sys.argv[1]
-expected = 737 if phrase == "Select my Amtrak switcher" else 1
+expected = {"Select my Amtrak switcher": 737, "- Select my Camelback.": 10}.get(phrase, 1)
 store = populate_deck_store()
 state = store.get_state(CommandScope.ENGINE, 737)
 state.initialize(CommandScope.ENGINE, 737)
 state.comp_data.road_name = "Amtrak SW1"
 state.comp_data.control_type = 1
 state.comp_data.engine_type = 0
+camelback = store.get_state(CommandScope.ENGINE, 10)
+camelback.initialize(CommandScope.ENGINE, 10)
+camelback.comp_data.road_name = "Atlantic City RR Camelback"
+camelback.comp_data.control_type = 1
+camelback.comp_data.engine_type = 0
+for address, number in ((53, "0753"), (72, "0742")):
+    engine = store.get_state(CommandScope.ENGINE, address)
+    engine.initialize(CommandScope.ENGINE, address)
+    engine.comp_data.control_type = 1
+    engine.comp_data.engine_type = 0
+    # Seed synchronized metadata for the real roster search, without a live client.
+    # noinspection PyProtectedMember
+    engine._road_name = "Union Pacific GP35"
+    # noinspection PyProtectedMember
+    engine._road_number = number
 backend = DemoBackend()
 backend._rows["engine"] = [
     dict(scope="engine", tmcc_id=1, road_name="Deck engine 1", control="legacy", speed=0),
     dict(scope="engine", tmcc_id=737, road_name="Amtrak SW1", engine_type="diesel switcher",
+         control="legacy", speed=0, is_known=True),
+    dict(scope="engine", tmcc_id=10, road_name="Atlantic City RR Camelback",
+         control="legacy", speed=0, is_known=True),
+    dict(scope="engine", tmcc_id=53, road_name="Union Pacific GP35", road_number="0753",
+         control="legacy", speed=0, is_known=True),
+    dict(scope="engine", tmcc_id=72, road_name="Union Pacific GP35", road_number="0742",
          control="legacy", speed=0, is_known=True),
 ]
 transcriber = SimpleNamespace(
@@ -206,6 +227,7 @@ class Controller(LocalVoiceController):
 def create_application(argv):
     app = QGuiApplication(argv)
     def checks():
+        selected_id = expected
         try:
             window = native_window(app, "cab")
             voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
@@ -222,18 +244,30 @@ def create_application(argv):
             target = window.property("activeTarget")
             if hasattr(target, "toVariant"):
                 target = target.toVariant()
-            assert target["scope"] == "ENGINE" and target["tmccId"] == expected
+            assert target["scope"] == "ENGINE" and target["tmccId"] == selected_id
             assert not backend.events, "Selection must not send a physical control"
             assert voice.transcript == phrase
-            if expected == 737:
-                assert voice.message == "Selected engine 737."
+            if selected_id != 1:
+                assert voice.message == f"Selected engine {selected_id}."
                 label = visual_named(window.contentItem(), "engineIdentity")
-                assert "737" in label.property("text")
+                assert str(selected_id) in label.property("text")
+            elif phrase == "Select my Union Pacific GP35":
+                assert "53" in voice.message and "72" in voice.message
+                workspace = window.property("workspace")
+                catalog = workspace.inspectInput("engineCatalog")
+                if hasattr(catalog, "toQObject"):
+                    catalog = catalog.toQObject()
+                assert workspace.property("engineCatalogVisible")
+                assert catalog.property("searchText") == "Union Pacific GP35"
+                # Use the roster row's selection signal; pointer handling has its own test.
+                catalog.engineRequested.emit(72)
+                wait_until(lambda: voice.ready and window.property("activeTarget").toVariant()["tmccId"] == 72)
+                selected_id = 72
             else:
                 assert "Selection did not change" in voice.message
             speak()
-            if expected == 737:
-                assert backend.events[-1]["tmcc_id"] == 737
+            if selected_id != 1:
+                assert backend.events[-1]["tmcc_id"] == selected_id
                 assert backend.events[-1]["action"] == "startup_delayed"
             else:
                 assert not backend.events, "Failed selection must not start the old engine"
@@ -266,7 +300,15 @@ print("MAC_VOICE_SELECTION_OK")
 
 
 @pytest.mark.qt_gui
-@pytest.mark.parametrize("phrase", ["Select my Amtrak switcher", "Select my new track switcher"])
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Select my Amtrak switcher",
+        "Select my new track switcher",
+        "- Select my Camelback.",
+        "Select my Union Pacific GP35",
+    ],
+)
 def test_mac_voice_selection_commits_display_before_followup_control(phrase):
     pytest.importorskip("pytrain_mcp", reason="The shared voice package is optional")
     result = run_native_program(SELECTION_CHECK, arguments=(phrase,), timeout=45)

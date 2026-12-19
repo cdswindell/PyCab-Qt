@@ -22,7 +22,7 @@ def test_shared_voice_dependency_is_optional_and_pinned():
     assert len(voice) == 1
     dependency = voice[0]
     assert dependency.name == "pytrain-mcp"
-    assert dependency.specifier == SpecifierSet("==0.9.1")
+    assert dependency.specifier == SpecifierSet("==0.9.2")
     assert dependency.extras == {"openai", "local-voice"}
     # PyCab already supplies the platform's PyTrain distribution.
     assert "native" not in dependency.extras
