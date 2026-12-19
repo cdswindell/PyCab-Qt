@@ -99,8 +99,10 @@ returns, including error or cancellation paths. Constructor event dispatch canno
 interval. Completion sentinels and repeated 15-second stack dumps remain in place, and genuine
 hold, double-tap, cadence, and transport requirements keep their own explicit contracts.
 
-## December 17 watchdog crash investigation
+## December 17–19 native-test crash investigation
 
-See the [native-test crash investigation](QT_CRASH_INVESTIGATION_2026-12-17.md) for the attributed
-CPython watchdog fault, synchronized diagnostic fix, completed first 100-run audit, and the
-confirmation campaign whose iteration-84 liveness failure keeps the investigation open.
+The [native-test crash investigation](QT_CRASH_INVESTIGATION_2026-12-17.md) is closed after the
+final corrected-source confirmation passed 100/100 iterations and an independent audit verified
+all 407,300 raw cases with zero failures, errors, skips, or missing reports. The report documents
+the CPython watchdog fault, call-sequence and owner-thread lifecycle corrections, native-worker
+scheduling evidence, unchanged assertions/deadlines, and all retained historical failed campaigns.
