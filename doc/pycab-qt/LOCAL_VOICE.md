@@ -6,7 +6,7 @@ PyTrain owns the live roster and command delivery. One existing runtime is share
 voice does not start another layout client or run benchmark scripts.
 
 The optional `voice` extra installs the published shared library
-`pytrain-mcp[openai,local-voice]==0.9.0`. Normal PyCab installations do not require
+`pytrain-mcp[openai,local-voice]==0.9.1`. Normal PyCab installations do not require
 MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
 existing PyTrain dependency rather than adding a second PyTrain distribution.
 For an installed no-GPIO release containing this extra:
@@ -15,7 +15,7 @@ For an installed no-GPIO release containing this extra:
 python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
-The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.0
+The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.1
 from PyPI. It checks the installed MCP version before starting. The existing Deck
 source pilot still uses bundled wheels; Flatpak voice packaging is a later step.
 Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
@@ -124,7 +124,7 @@ result until the next recording. Newer shared workers distinguish transcription
 from command processing and provide separate speech/command times. Older workers
 remain supported but do not publish these optional timing fields.
 
-With a shared-library release newer than 0.9.0, a failed voice selection blocks
+With MCP 0.9.1 or newer, a failed voice selection blocks
 subsequent component controls until a successful voice or GUI selection. This
 prevents "Start up" from operating the old engine when a name was misrecognized.
 Global HALT remains available. Always verify the displayed engine after selection;
