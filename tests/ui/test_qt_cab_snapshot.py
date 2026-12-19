@@ -9,11 +9,14 @@
 """Cab presentation and intent capture stay usable while Core work is blocked."""
 
 import gc
+from time import monotonic
 from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 from weakref import ref
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -33,7 +36,7 @@ from pytrain_ui.qt.command_sender import QueuedCommandSender
 from tests.ui.delivery_support import DeliveryRecorder
 from tests.ui.test_qt_cab_selection import DelayedStateAdapter
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
-from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
 from tests.ui.test_qt_record_transactions import records as records
 
 
@@ -178,6 +181,12 @@ def test_cab_preparation_is_ordered_off_owner_and_keeps_captured_target(captured
 
     monkeypatch.setitem(vars(commands_module), "PyTrainCabStateAdapter", adapter)
     monkeypatch.setattr(commands_module.PyTrainCabCommandAdapter, "perform", perform)
+
+    def returned():
+        deadline = monotonic() + 2
+        for item in deliveries.admitted:
+            assert item.completed.wait(max(0, deadline - monotonic()))
+
     try:
         cab.triggerAction("reset")
         assert entered.wait(1)
@@ -187,7 +196,7 @@ def test_cab_preparation_is_ordered_off_owner_and_keeps_captured_target(captured
         assert not calls and all(not item.completed.is_set() for item in deliveries.admitted)
         assert len(deliveries.admitted) == 2
         release.set()
-        wait_for(app, lambda: all(item.completed.is_set() for item in deliveries.admitted))
+        returned()
         assert all(
             item.completion_count == 1 and item.error_type is None and item.callback_error_type is None
             for item in deliveries.admitted
@@ -197,7 +206,7 @@ def test_cab_preparation_is_ordered_off_owner_and_keeps_captured_target(captured
         assert states[CommandScope.ENGINE][8] is not states[CommandScope.ENGINE][9]
     finally:
         release.set()
-        wait_for(app, lambda: all(item.completed.is_set() for item in deliveries.admitted))
+        returned()
         cab.request_sender = original_sender
         # Restore only the current command port after accepted work retired.
         # noinspection PyProtectedMember
@@ -218,8 +227,18 @@ def test_delayed_intent_rejects_replaced_record(captured_cab, monkeypatch):
 def test_throttle_preparation_failure_does_not_abandon_target_worker(captured_cab, monkeypatch, caplog):
     app, states, _cab, _ordinary = captured_cab
     sender = QueuedCommandSender()
-    delivered = Event()
+    delivered, idle = Event(), Event()
     threads = []
+    # Observe the actual target worker reentering its queue after cleanup.
+    # noinspection PyProtectedMember
+    original_wait = sender._lock.wait_for
+
+    def await_next(predicate, timeout=None):
+        if not sender.throttle_pending(CommandScope.ENGINE, 8):
+            idle.set()
+        return original_wait(predicate, timeout)
+
+    monkeypatch.setitem(vars(sender._lock), "wait_for", await_next)
 
     def build(address, speed, scope):
         threads.append(get_ident())
@@ -229,12 +248,12 @@ def test_throttle_preparation_failure_does_not_abandon_target_worker(captured_ca
     monkeypatch.setitem(vars(commands_module), "RampSpeedReq", build)
     try:
         sender.submit(CabThrottleIntent(CommandScope.ENGINE, 8, 11, object()))
-        wait_for(app, lambda: "Unable to prepare Deck throttle intent" in caplog.text)
+        assert idle.wait(2)
+        assert "Unable to prepare Deck throttle intent" in caplog.text
+        idle.clear()
         sender.submit(CabThrottleIntent(CommandScope.ENGINE, 8, 12, states[CommandScope.ENGINE][8]))
-        wait_for(
-            app,
-            lambda: delivered.is_set() and not sender.throttle_pending(CommandScope.ENGINE, 8),
-        )
+        assert idle.wait(2)
+        assert delivered.is_set() and not sender.throttle_pending(CommandScope.ENGINE, 8)
         assert threads and all(thread != get_ident() for thread in threads)
     finally:
         sender.close()
@@ -244,15 +263,35 @@ def test_missing_new_target_waits_for_capture_without_creating_core_state(captur
     app, states, cab, _sender = captured_cab
     new = states[CommandScope.ENGINE][10]
     new.initialize(CommandScope.ENGINE, 10)
-    assert cab.selectAddress("ENGINE", 10)
-    wait_for(app, lambda: cab.tmccId == 10)
+    # Observe the scheduled capture before selecting the absent cached target.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(cab.presentation_cache._loader)
+    try:
+        assert cab.selectAddress("ENGINE", 10)
+        selected = pending.start()
+        pending.returned(app, selected)
+        pending.deliver(selected)
+        assert cab.tmccId == 10
+    finally:
+        pending.close(app)
     assert cab.scope == "ENGINE"
 
 
 def test_retirement_callbacks_do_not_own_the_qt_cab(records, monkeypatch):
-    app, _states = records
+    _app, _states = records
     from pytrain_ui.qt.retirement import RetirementWorkers
 
+    from pytrain_ui.qt import retirement as retirement_module
+
+    retirement_threads = []
+    original_thread = retirement_module.Thread
+
+    def observed_thread(*args, **kwargs):
+        captured_worker = original_thread(*args, **kwargs)
+        retirement_threads.append(captured_worker)
+        return captured_worker
+
+    monkeypatch.setitem(vars(retirement_module), "Thread", observed_thread)
     retirement = RetirementWorkers()
     monkeypatch.setitem(vars(cab_controller), "retirements", retirement)
     entered, release = Event(), Event()
@@ -288,7 +327,12 @@ def test_retirement_callbacks_do_not_own_the_qt_cab(records, monkeypatch):
         assert ports[0].listener is not None
     finally:
         release.set()
-        wait_for(app, lambda: retirement.pending_count == 0)
+        deadline = monotonic() + 2
+        assert retirement_threads
+        for worker in retirement_threads:
+            worker.join(max(0, deadline - monotonic()))
+            assert not worker.is_alive()
+        assert retirement.pending_count == 0
         assert ports[0].listener is None
 
 
@@ -297,12 +341,15 @@ CAB_CAPTURE_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event,Thread
-from PySide6.QtCore import QCoreApplication,QEvent
+from PySide6.QtCore import QCoreApplication,QEvent,QObject,Signal
+from tests.ui.native_snapshot_steps import SnapshotScenario,SnapshotStep,snapshot_idle
 from PySide6.QtQml import QQmlEngine
 from pytrain.db.state_changes import StateChange
 from pytrain_ui.qt import cab_snapshot
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_info_snapshot import require_release
+class CaptureCalls(QObject):
+    entered=Signal()
 applications=[]
 completed=[]
 def factory(argv):
@@ -313,19 +360,22 @@ def factory(argv):
         held,release,entered,expired=Event(),Event(),Event(),Event()
         holder=None
         receipts=None
+        calls=CaptureCalls()
         try:
             deck=QQmlEngine.contextForObject(window).contextProperty("deckController")
             deck._timer.stop()
             cab=deck.left.cab
             loader=cab.presentation_cache._loader
-            wait_until(lambda:not loader._pending and not loader._dirty and not loader._timer.isActive())
+            yield snapshot_idle((loader,))
             receipts=SnapshotReadReceipts(loader._read,loader._submit,loader._closed)
             loader._read,loader._submit=receipts.read,receipts.submit
             loader.ready.connect(receipts.published)
             state=store.get_state(CommandScope.ENGINE,1)
             original=cab_snapshot.detached_state
             def capture(value,copies):
-                if value is state and receipts.current is not None: entered.set()
+                if value is state and receipts.current is not None:
+                    entered.set()
+                    calls.entered.emit()
                 return original(value,copies)
             def hold():
                 with state.synchronizer:
@@ -336,7 +386,7 @@ def factory(argv):
                 holder.start()
                 assert held.wait(1)
                 cab.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE,1)}))
-                wait_until(entered.is_set)
+                yield SnapshotStep(entered.is_set,(calls.entered,))
                 assert len(receipts.requests)==1
                 selected=receipts.requests[0]
                 assert not receipts.worker_complete(selected)
@@ -350,7 +400,7 @@ def factory(argv):
                 assert not receipts.worker_complete(selected)
                 closed_before_release=loader._closed.is_set()
                 release.set()
-                wait_until(lambda:receipts.worker_returned(selected))
+                receipts.wait_returned((selected,),timeout=3)
                 QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
                 if loader._closed.is_set():
                     receipts.assert_discarded(selected)
@@ -369,10 +419,10 @@ def factory(argv):
                 assert not holder.is_alive()
                 assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
+                receipts.wait_returned(receipts.requests,timeout=3)
             window.close()
             app.quit()
-    when_native_ready(app,checks,window_query=lambda:native_window(app,'deck'),on_failure=failures.append)
+    when_native_ready(app,lambda:SnapshotScenario(checks()),window_query=lambda:native_window(app,'deck'),on_failure=failures.append)
     return app
 """
     + DECK_CHILD[DECK_CHILD.index('with patch("PySide6.QtGui.QGuiApplication"') :].replace(

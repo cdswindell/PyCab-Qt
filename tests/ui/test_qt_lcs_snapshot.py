@@ -12,9 +12,15 @@ from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from typing import Any, cast
+
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QCoreApplication, QEvent
 
 from pytrain.db.component_state_store import ComponentStateStore
 from pytrain.pdi.bpc2_req import Bpc2Req
@@ -25,7 +31,6 @@ from pytrain.pdi.pdi_listener import PdiDispatcher
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import lcs_snapshot as module
 from pytrain_ui.qt.lcs_controller import LcsConfigController
-from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.worker_return_receipts import cleanup_owned
@@ -43,7 +48,7 @@ def configurator(records, monkeypatch):
         PdiStateStore, "get", lambda: SimpleNamespace(keys=lambda: [PdiDevice.BPC2], get_all=lambda _key: packets)
     )
     sender = Mock()
-    controller = LcsConfigController(command_sender=sender, background_refresh=True)
+    controller = cast(Any, LcsConfigController(command_sender=sender, background_refresh=True))
     controller.selectConfiguredModule("bpc2", 8, "ACC")
     yield app, states, controller, sender, packets
     controller.close()
@@ -66,7 +71,7 @@ def address_reads(configurator):
     finally:
 
         def returned():
-            wait_for(app, lambda: all(reads.worker_returned(request) for request in reads.requests))
+            reads.wait_returned(reads.requests, timeout=2)
 
         def restore():
             loader._read, loader._submit = original_read, original_submit
@@ -79,7 +84,7 @@ def address_reads(configurator):
 
 # Verify the actual post-action capture, publication and current owner assignment.
 # noinspection PyProtectedMember
-def address_publication(app, controller, observer, action):
+def address_publication(_app, controller, observer, action):
     reads, loader = observer
     checkpoint = len(reads.requests)
     action()
@@ -97,7 +102,7 @@ def address_publication(app, controller, observer, action):
             for request in reads.requests[checkpoint:]
         )
 
-    wait_for(app, current)
+    reads.settle(loader, timeout=2)
     assert current(), "The originating address capture must be applied to its current controller"
 
 
@@ -135,7 +140,11 @@ def test_lcs_queries_edits_configure_and_close_do_not_wait_on_live_component(
         assert held.wait(1)
         for _ in range(1000):
             controller.refreshModules()
-        wait_for(app, entered.is_set)
+        reads, loader = address_reads
+        assert loader._timer.isActive()
+        loader._timer.stop()
+        loader._timer.timeout.emit()
+        assert entered.wait(2)
         # No configurator property should consult the live stores after capture.
         original = ComponentStateStore.get
 
@@ -158,11 +167,11 @@ def test_lcs_queries_edits_configure_and_close_do_not_wait_on_live_component(
             sender.submit.assert_called_once()
         assert not finished.is_set()
         release.set()
-        wait_for(app, finished.is_set)
+        assert finished.wait(2)
         reads, loader = address_reads
         selected = reads.requests[-1]
-        wait_for(app, lambda: reads.worker_returned(selected))
-        app.processEvents()
+        reads.wait_returned((selected,), timeout=2)
+        QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
         if close_pending:
             reads.assert_discarded(selected)
             changed.assert_not_called()
@@ -244,7 +253,11 @@ def test_close_does_not_wait_for_readback_subscription_cleanup(configurator, mon
         workers.append(worker)
         return worker
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(retirement_module, "Thread", observed_thread)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(lcs_module, "retirements", retirement_module.RetirementWorkers())
     dispatcher = Mock()
     dispatcher.unsubscribe.side_effect = unsubscribe
@@ -254,13 +267,13 @@ def test_close_does_not_wait_for_readback_subscription_cleanup(configurator, mon
     try:
         controller.close()
         sender.close.assert_called_once()
-        wait_for(app, entered.is_set)
+        assert entered.wait(2)
         assert not finished.is_set()
         assert threads and all(thread != owner for thread in threads)
     finally:
 
         def returned():
-            wait_for(app, finished.is_set)
+            assert finished.wait(2)
             assert workers
             for worker in workers:
                 worker.join(1)
@@ -278,12 +291,16 @@ def test_close_continues_remaining_resources_after_ordinary_cleanup_failure(conf
     original = assets.close
     failed = Mock(side_effect=RuntimeError("asset cleanup failed"))
     # noinspection PyProtectedMember
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(assets, "close", failed)
     controller.close()
     failed.assert_called_once()
     sender.close.assert_called_once()
     # Restore the resource and exercise the explicit retry without gating exit.
     # noinspection PyProtectedMember
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(assets, "close", original)
     controller.close()
     assert sender.close.call_count == 2
@@ -336,7 +353,7 @@ def test_late_initial_configuration_populates_only_untouched_options(
 
 
 @pytest.mark.parametrize("fault", ["old", "held", "unpublished", "wrong_owner", "dirty", "pending", "timer", None])
-def test_address_capture_admission_rejects_unfinished_or_unapplied_source(monkeypatch, fault):
+def test_address_capture_admission_rejects_unfinished_or_unapplied_source(fault):
     result = object()
     record = SimpleNamespace(result=result)
     requests = [record] if fault == "old" else []
@@ -345,6 +362,7 @@ def test_address_capture_admission_rejects_unfinished_or_unapplied_source(monkey
         worker_returned=lambda _request: fault != "held",
         worker_complete=lambda _request: True,
         delivered=lambda _request: fault != "unpublished",
+        settle=lambda _loader, **_kwargs: None,
     )
     loader = SimpleNamespace(
         _dirty=fault == "dirty", _pending=fault == "pending", _timer=SimpleNamespace(isActive=lambda: fault == "timer")
@@ -355,10 +373,6 @@ def test_address_capture_admission_rejects_unfinished_or_unapplied_source(monkey
         if fault != "old":
             requests.append(record)
 
-    def require(_app, predicate):
-        assert predicate(), "An unfinished or unapplied capture must not admit the original oracle"
-
-    monkeypatch.setitem(address_publication.__globals__, "wait_for", require)
     if fault is None:
         address_publication(None, controller, (reads, loader), action)
     else:

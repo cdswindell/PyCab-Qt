@@ -10,16 +10,17 @@
 
 from pathlib import Path
 from threading import Event, get_ident
-from time import monotonic, sleep
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 from typing import Any
 
 from tests.ui.native_deck_support import run_native_program
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
 
 from pytrain_ui.qt import artwork as module
 from pytrain_ui.qt.artwork import ArtworkLoader
@@ -28,12 +29,13 @@ from tests.ui.worker_return_receipts import cleanup_owned, TaskResultReceipt
 from tests.ui.test_qt_command_sender import held_gate as held_gate, sender_thread_returned
 
 
-def wait_for(app, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.002)
-    assert predicate()
+def publish_ready(application, cache):
+    """Deliver the real coalescing timer only after completion scheduled it."""
+    assert cache.thread() == application.thread()
+    timer = next(timer for timer in cache.findChildren(QTimer) if timer.interval() == 16)
+    assert timer.isSingleShot() and timer.isActive()
+    timer.stop()
+    timer.timeout.emit()
 
 
 @pytest.fixture
@@ -55,7 +57,8 @@ def test_asset_requests_share_work_and_coalesce_ready_notifications(application)
             done(queued_read(), None)
         assert cache.request("first", first) == "one"
         assert cache.request("second", second) == "two"
-        wait_for(application, lambda: len(results) == 1)
+        publish_ready(application, cache)
+        assert len(results) == 1
         assert set(results[0]) == {"first", "second"}
         first.assert_called_once()
         second.assert_called_once()
@@ -76,7 +79,8 @@ def test_invalidated_asset_results_and_failures_cannot_replace_new_revision(appl
         old_done(old_work(), None)
         assert not results
         new_done(new_work(), None)
-        wait_for(application, lambda: bool(results))
+        publish_ready(application, cache)
+        assert bool(results)
         assert cache.request("asset", lambda: pytest.fail("Repeated lookup")) == "new"
         cache.invalidate()
         cache.request("asset", lambda: None, "placeholder")
@@ -109,9 +113,9 @@ def test_blocked_file_lookup_leaves_qt_free_and_close_does_not_join(application,
         cache.close()
         assert not done.is_set()
         release.set()
-        wait_for(application, done.is_set)
+        assert done.wait(2)
         sender_thread_returned(cache._tasks._worker)
-        wait_for(application, receipt.retired)
+        receipt.deliver(timeout=2)
         assert calls == [("button.png", calls[0][1])] and calls[0][1] != get_ident()
     finally:
 
@@ -119,8 +123,10 @@ def test_blocked_file_lookup_leaves_qt_free_and_close_does_not_join(application,
             if cache._tasks._worker is not None:
                 sender_thread_returned(cache._tasks._worker)
             if receipt is not None:
-                wait_for(application, receipt.retired)
+                receipt.deliver(timeout=2)
 
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
         cleanup_owned(release.set, cache.close, retired, lambda: receipt.restore() if receipt is not None else None)
 
 
@@ -157,6 +163,8 @@ def test_artwork_request_and_cached_result_never_probe_files_on_qt(
     monkeypatch.setattr(Path, boundary, probe)
     monkeypatch.setattr(module, "cached_artwork", prepare)
     loader = ArtworkLoader()
+    published = Event()
+    loader.prepared.connect(lambda *_args: published.set(), Qt.ConnectionType.DirectConnection)
     loader.artworkReady.connect(completed.append)
     try:
         assert loader.request(source) == source
@@ -164,7 +172,9 @@ def test_artwork_request_and_cached_result_never_probe_files_on_qt(
         assert loader.request(source) == source and len(calls) == 1
         application.processEvents()
         release.set()
-        wait_for(application, lambda: bool(completed))
+        assert published.wait(2), "The actual artwork producer did not publish its result"
+        QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
+        assert bool(completed)
         assert prepared.is_set() and completed == [source]
         assert loader.request(source) == "prepared.png"
         assert len(calls) == 1, "Cached getters must not stat the prepared image"
@@ -185,12 +195,12 @@ from tempfile import mkdtemp
 from shutil import rmtree
 from contextlib import nullcontext
 from threading import local
-from PySide6.QtCore import QCoreApplication,QEvent
+from PySide6.QtCore import QCoreApplication,QEvent,QObject,Signal
 from threading import Event, get_ident, current_thread
 from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 from tests.ui.test_qt_command_sender import sender_thread_returned
 from tests.ui.worker_return_receipts import cleanup_owned
-from time import monotonic, sleep
+from tests.ui.native_snapshot_steps import SnapshotScenario, SnapshotStep
 from types import SimpleNamespace
 from PySide6.QtQml import QQmlEngine
 from PySide6.QtGui import QImage
@@ -245,18 +255,18 @@ def retire_asset_test():
     cleanup_owned(returned,discard,release_io)
     if returned_ok[0] and sys.exception() is None: print("ASSET_WORKERS_RETURNED",flush=True)
 
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
+class AssetCalls(QObject):
+    entered = Signal()
+
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
     entered,release,finished=Event(),ExplicitReleaseGate(),Event()
     asset_gates.append(release)
+    progress = AssetCalls(app)
     def checks():
+        return SnapshotScenario(steps())
+    def steps():
         window=native_window(app, 'deck')
         try:
             deck=QQmlEngine.contextForObject(window).contextProperty("deckController")
@@ -284,6 +294,7 @@ def factory(argv):
                     assert get_ident()!=owner
                     if current_thread() not in asset_workers: asset_workers.append(current_thread())
                     entered.set()
+                    progress.entered.emit()
                     assert release.wait(8)
                     finished.set()
                 def find(filename,**kwargs):
@@ -308,10 +319,9 @@ def factory(argv):
                 own_patch(patch.object(Path,"stat",stat))
                 with nullcontext():
                     cab.refreshArtwork()
-                    def probe():
-                        assert isinstance(cab.artworkSource,str)
-                        return entered.is_set()
-                    wait_until(probe)
+                    assert isinstance(cab.artworkSource,str)
+                    yield SnapshotStep(entered.is_set, (progress.entered,))
+                    assert entered.is_set()
                     other=visual_named(deck.right.workspace,"scopeButton-ROUTE")
                     QTest.mouseClick(window,Qt.LeftButton,pos=other.mapToScene(other.boundingRect().center()).toPoint())
                     assert deck.right.workspace.property("activeScope")=="ROUTE"
@@ -319,7 +329,8 @@ def factory(argv):
                     window.close()
                     assert not finished.is_set(), "Closing must not wait for blocked asset work"
                     release.set()
-                    wait_until(finished.is_set)
+                    assert finished.wait(3)
+                    assert finished.is_set()
                     assert not release.expired
         except BaseException:
             traceback.print_exc()
@@ -335,7 +346,7 @@ def factory(argv):
 
 @pytest.mark.qt_gui
 @pytest.mark.parametrize("boundary", ["discovery", "json", "stat"])
-def test_real_deck_remains_interactive_during_blocked_artwork_work(boundary):
+def test_real_deck_remains_interactive_during_blocked_artwork_work(boundary: str):
 
     from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 
@@ -378,6 +389,7 @@ def test_actual_asset_probe_guards_selected_file_without_intercepting_unrelated_
         "entered": Event(),
         "release": Event(),
     }
+    assert isinstance(function, ast.FunctionDef)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "<actual selected filesystem guard>", "exec"), namespace)
     if selected:
         with pytest.raises(AssertionError, match="Filesystem probe ran on Qt"):
@@ -436,6 +448,7 @@ def test_actual_asset_retirement_retains_worker_owned_io_until_real_return(retur
         for node in ast.parse(ASSET_CHILD).body
         if isinstance(node, ast.FunctionDef) and node.name == "retire_asset_test"
     )
+    assert isinstance(function, ast.FunctionDef)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "<actual asset resource retirement>", "exec"), namespace)
     primary = None if primary_kind is None else primary_kind("body failure")
 

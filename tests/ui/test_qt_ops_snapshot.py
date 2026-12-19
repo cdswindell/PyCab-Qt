@@ -12,6 +12,8 @@ from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -22,8 +24,9 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import ops_controller as module
 from pytrain_ui.qt.ops_controller import OpsController
 from pytrain_ui.qt.state_snapshot import detached_state
-from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
 from tests.ui.test_qt_record_transactions import records as records
+from tests.ui.worker_return_receipts import TransactionCalls, WorkerReturns, cleanup_owned
 
 
 @pytest.fixture
@@ -40,6 +43,37 @@ def operations(records, monkeypatch):
     yield app, states, controllers
     for controller in controllers:
         controller.close()
+
+
+# Preserve the original capture and apply callbacks while scheduling the selected timer.
+# noinspection PyProtectedMember
+@pytest.fixture
+def route_reads(operations):
+    app, _states, (_switches, routes) = operations
+    pending = PendingSnapshots(routes._loader)
+
+    def publish():
+        request = pending.start()
+        pending.returned(app, request)
+        pending.deliver(request)
+
+    try:
+        yield publish
+    finally:
+        pending.close(app)
+
+
+# Observe submissions before fast workers can publish their results.
+# noinspection PyProtectedMember
+@pytest.fixture
+def switch_actions(operations, monkeypatch):
+    _app, _states, (switches, _routes) = operations
+    calls = TransactionCalls(switches._tasks)
+    monkeypatch.setattr(switches, "_submit_action", calls.submit)
+    try:
+        yield calls
+    finally:
+        cleanup_owned(calls.restore)
 
 
 def test_detached_route_owns_alignment_and_component_data(operations):
@@ -157,18 +191,19 @@ def test_switch_and_route_editor_getters_and_drafts_never_wait_for_live_records(
         pending.close(app)
 
 
-def test_related_switch_name_refreshes_open_route_editor_without_changing_its_draft(operations):
+def test_related_switch_name_refreshes_open_route_editor_without_changing_its_draft(operations, route_reads):
     app, states, (_switches, routes) = operations
     assert routes.openRouteBuilder(8) == ""
     assert routes.addRouteComponent("SWITCH", 9) == ""
     states[CommandScope.SWITCH][8].comp_data.road_name = "Renamed turnout"
     routes.reload()
-    wait_for(app, lambda: routes.property("routeComponents")[0]["name"] == "Renamed turnout")
+    route_reads()
+    assert routes.property("routeComponents")[0]["name"] == "Renamed turnout"
     assert [row["tmccId"] for row in routes.property("routeComponents")] == [8, 9]
     assert routes.property("routeBuilderDirty")
 
 
-def test_address_programming_revalidates_cached_lcs_ownership_in_worker(operations, monkeypatch):
+def test_address_programming_revalidates_cached_lcs_ownership_in_worker(operations, monkeypatch, switch_actions):
     app, _states, (switches, _routes) = operations
     delivered = Mock()
     monkeypatch.setattr(module.CommandReq, "send", delivered)
@@ -184,7 +219,8 @@ def test_address_programming_revalidates_cached_lcs_ownership_in_worker(operatio
     finished = Mock()
     switches.editFinished.connect(finished)
     assert switches.programSwitchAddress(8) == ""
-    wait_for(app, lambda: finished.call_count == 1)
+    switch_actions.deliver(timeout=2)
+    assert finished.call_count == 1
     assert finished.call_args.args == ("address", 8, "This switch address belongs to an ASC2 port.")
     delivered.assert_not_called()
     assert calls and all(thread != owner for thread in calls)
@@ -210,8 +246,16 @@ def test_clear_uses_captured_identity_and_validates_it_off_qt(operations, monkey
     busy_transitions = []
     switches.changed.connect(lambda: busy_transitions.append(switches.property("clearBusy")))
     switches.clearFinished.connect(finished)
+    workers = WorkerReturns()
+    # Capture the separate record-clear submission, not the action task queue.
+    # noinspection PyProtectedMember
+    monkeypatch.setattr(switches, "_submit_clear", workers.submit)
     assert switches.clearRecord(8) == ""
-    wait_for(app, lambda: finished.call_count == 1)
+    workers.returned(timeout=2)
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(switches, QEvent.Type.MetaCall)
+    assert finished.call_count == 1
     assert finished.call_args.args == (8, "" if cleared else "The record could not be cleared.")
     clear.assert_called_once_with(notify=True, clear_db=True)
     assert True in busy_transitions and busy_transitions[-1] is False

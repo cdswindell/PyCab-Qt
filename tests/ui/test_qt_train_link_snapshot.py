@@ -11,6 +11,8 @@
 from threading import Event, Thread, get_ident
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -23,7 +25,6 @@ from pytrain.db.state_changes import StateChange
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt import train_link_controller as module
 from pytrain_ui.qt.train_link_controller import TrainLinkController
-from tests.ui.test_qt_info_snapshot import wait_for
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 from tests.ui.worker_return_receipts import cleanup_owned
@@ -53,7 +54,11 @@ def membership_reads(membership, monkeypatch):
     loader = controller._loader
     assert loader is not None
     reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(loader, "_read", reads.read)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(loader, "_submit", reads.submit)
     loader.ready.connect(reads.published)
     try:
@@ -61,7 +66,7 @@ def membership_reads(membership, monkeypatch):
     finally:
 
         def returned():
-            wait_for(app, lambda: all(reads.worker_returned(request) for request in reads.requests))
+            reads.wait_returned(reads.requests, timeout=2)
             QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
 
         def disconnect():
@@ -72,7 +77,7 @@ def membership_reads(membership, monkeypatch):
 
 # The captured current target/result is independent of expected tile text or counts.
 # noinspection PyProtectedMember
-def settled_membership(app, controller, reads, checkpoint):
+def settled_membership(_app, controller, reads, checkpoint):
     loader = controller._loader
 
     # Inspect the actual source ownership fields, independently of expected tile values.
@@ -90,7 +95,8 @@ def settled_membership(app, controller, reads, checkpoint):
             for request in reads.requests[checkpoint:]
         )
 
-    wait_for(app, applied)
+    reads.settle(loader, timeout=2)
+    assert applied(), "The selected membership capture must be applied to its owner"
 
 
 @pytest.mark.parametrize("locked_scope", [CommandScope.TRAIN, CommandScope.ENGINE])
@@ -127,7 +133,11 @@ def test_membership_refresh_keeps_input_and_close_free_during_state_lock(
         assert [row["tmccId"] for row in controller.property("rows")] == [8]
         for _ in range(1000):
             controller.refresh()
-        wait_for(app, entered.is_set)
+        loader = controller._loader
+        assert loader._timer.isActive()
+        loader._timer.stop()
+        loader._timer.timeout.emit()
+        assert entered.wait(2)
         assert not finished.is_set()
         assert [row["tmccId"] for row in controller.property("rows")] == [8]
         if close_pending:
@@ -135,10 +145,10 @@ def test_membership_refresh_keeps_input_and_close_free_during_state_lock(
             changed = Mock()
             controller.changed.connect(changed)
             release.set()
-            wait_for(app, finished.is_set)
+            assert finished.wait(2)
             assert membership_reads.requests
             request = membership_reads.requests[0]
-            wait_for(app, lambda: membership_reads.worker_returned(request))
+            membership_reads.wait_returned((request,), timeout=2)
             QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
             app.processEvents()
             membership_reads.assert_discarded(request)

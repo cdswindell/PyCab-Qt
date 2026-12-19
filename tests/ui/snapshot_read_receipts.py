@@ -11,6 +11,7 @@
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from threading import Event, Thread, current_thread, local
+from time import monotonic
 
 
 @dataclass(eq=False)
@@ -38,7 +39,7 @@ class SnapshotReadReceipts:
         self.publications = []
 
     @property
-    def current(self):
+    def current(self) -> SnapshotReadReceipt | None:
         return getattr(self._current, "request", None)
 
     def read(self):
@@ -96,6 +97,47 @@ class SnapshotReadReceipts:
         request.inline_returned = request.worker_finished.is_set()
         assert request.inline_returned, "The inline work did not execute the selected job"
         return result
+
+    def wait_returned(self, requests, *, timeout: float = 2):
+        """Acknowledge actual whole calls under one unchanged aggregate guard."""
+        deadline = monotonic() + timeout
+        for request in requests:
+            assert request in self.requests, "The selected request must belong to this observer"
+            assert request.worker_finished.wait(max(0, deadline - monotonic())), "The selected body did not finish"
+            if isinstance(request.submission, Future):
+                try:
+                    request.submission.result(timeout=max(0, deadline - monotonic()))
+                except TimeoutError as error:
+                    if request.submission.done():
+                        raise
+                    raise AssertionError("The selected whole submitted call did not return") from error
+            elif request.worker_thread is not request.submitting_thread:
+                assert request.worker_thread is not None
+                request.worker_thread.join(max(0, deadline - monotonic()))
+            assert self.worker_returned(request), "The selected whole submitted call did not return"
+
+    # Observe the real loader's scheduled callbacks and queued owner application.
+    # noinspection PyProtectedMember
+    def settle(self, loader, *, timeout: float = 2):
+        """Deliver scheduled captures in call order under one aggregate guard."""
+        from PySide6.QtCore import QCoreApplication, QEvent, QThread
+
+        assert QThread.currentThread() == loader.thread()
+        deadline = monotonic() + timeout
+        while loader._timer.isActive() or loader._pending or loader._dirty:
+            assert not loader._closed.is_set(), "A closed loader cannot settle a publication"
+            if loader._timer.isActive():
+                assert not loader._pending
+                checkpoint = len(self.requests)
+                loader._timer.stop()
+                loader._timer.timeout.emit()
+                assert len(self.requests) == checkpoint + 1, "The scheduled callback must submit a real capture"
+            assert self.requests and loader._pending, "Dirty capture has no scheduled producer"
+            request = self.requests[-1]
+            self.wait_returned((request,), timeout=max(0, deadline - monotonic()))
+            QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
+            assert not loader._pending, "The real completed call was not applied on its owner"
+            assert monotonic() <= deadline, "The capture sequence exceeded its existing guard"
 
     @staticmethod
     def worker_returned(request):

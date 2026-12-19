@@ -18,10 +18,15 @@ from threading import Event, get_ident
 from time import monotonic
 import weakref
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
+
+# PySide6 installs its matching shiboken6 binding dependency.
+# noinspection PyPackageRequirements
 from shiboken6 import isValid
 
 from pytrain_ui.qt.background_tasks import BackgroundTasks
@@ -32,11 +37,43 @@ def application():
     return QCoreApplication.instance() or QCoreApplication([])
 
 
-def drive_until(application, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        application.processEvents()
-    assert predicate()
+# The observer retains only plain queue data; it must not keep the QObject alive.
+# noinspection PyProtectedMember
+def result_return(tasks):
+    state = tasks._state
+    original = state.results
+    tokens = tuple(tasks._jobs)
+    arrived, releases = Event(), []
+    assert len(tokens) == 1
+
+    class Results:
+        @staticmethod
+        def put(item):
+            assert item[0] == tokens[0]
+            releases.append(item[3])
+            original.put(item)
+            arrived.set()
+
+        @staticmethod
+        def get_nowait():
+            return original.get_nowait()
+
+    state.results = Results()
+
+    def returned():
+        deadline = monotonic() + 2
+        assert arrived.wait(max(0, deadline - monotonic()))
+        assert len(releases) == 1
+        assert releases[0].wait(max(0, deadline - monotonic()))
+        state.results = original
+
+    return returned
+
+
+def deliver_completions(application):
+    pump = getattr(application, "_pycab_completion_pump")
+    assert pump.timer.isActive(), "The original completion pump must be scheduled"
+    pump.timer.timeout.emit()
 
 
 def worker_for(tasks):
@@ -78,11 +115,14 @@ def test_work_and_exception_callbacks_retire_object_ownership_on_gui_thread(appl
     tasks.submit(owner.work, owner.complete)
     worker = worker_for(tasks)
     assert entered.wait(1)
+    returned = result_return(tasks)
     del owner, tasks
     gc.collect()
     try:
         release.set()
-        drive_until(application, lambda: bool(completions))
+        returned()
+        deliver_completions(application)
+        assert completions
         # A result must not leave its bound work/completion (or traceback) as the
         # worker's last reference to a QObject while it waits for another job.
         remaining = tasks_reference()
@@ -248,7 +288,8 @@ def test_thread_cancellation_propagates_and_retires_queued_ownership_on_gui(appl
         release.set()
         worker.join(1)
         assert not worker.is_alive()
-        drive_until(application, lambda: reference() is None)
+        deliver_completions(application)
+        assert reference() is None
         assert exceptions == [SystemExit]
         assert destroyed == [get_ident()] and not completions
     finally:

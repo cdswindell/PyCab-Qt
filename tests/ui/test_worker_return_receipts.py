@@ -11,6 +11,8 @@
 from threading import Event
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.worker_return_receipts import WorkerReturns, release_and_return
@@ -74,8 +76,6 @@ def test_causal_guard_rejects_owner_wait_without_using_a_latency_threshold():
 
 
 def test_transaction_receipt_requires_actual_post_return_release_and_owner_retirement():
-    from time import monotonic, sleep
-
     from PySide6.QtCore import QCoreApplication
 
     from pytrain_ui.qt.background_tasks import BackgroundTasks
@@ -94,6 +94,7 @@ def test_transaction_receipt_requires_actual_post_return_release_and_owner_retir
     tasks.submit(work, completed)
     assert entered.wait(1)
     receipt = TaskResultReceipt(tasks)
+    assert tasks.thread() == app.thread()
     try:
         assert not receipt.retired()
         # Removing a token alone is not proof that the selected work returned.
@@ -102,10 +103,7 @@ def test_transaction_receipt_requires_actual_post_return_release_and_owner_retir
         assert not receipt.retired()
         tasks._jobs[token] = job
         release.set()
-        deadline = monotonic() + 2
-        while not receipt.retired() and monotonic() < deadline:
-            app.processEvents()
-            sleep(0.002)
+        receipt.deliver(timeout=2)
         assert receipt.retired()
         completed.assert_called_once_with("selected", None)
     finally:
@@ -148,8 +146,12 @@ def test_transaction_retirement_rejects_other_tokens_and_unreleased_results_and_
     tasks._state.results.put((8, None, None, other))
     tasks._jobs.clear()
     assert not receipt.retired(), "A foreign result cannot retire the selected token"
+    with pytest.raises(AssertionError, match="selected result was not queued"):
+        receipt.deliver(timeout=0)
     tasks._state.results.put((7, None, None, current))
     assert not receipt.retired(), "Queue insertion precedes the actual worker reference-release fence"
+    with pytest.raises(AssertionError, match="references were not released"):
+        receipt.deliver(timeout=0)
     current.set()
     assert receipt.retired()
     foreign = Queue()
@@ -182,3 +184,76 @@ def test_selected_nonblocking_probes_and_unrelated_thread_start_are_not_forbidde
         release.set()
         selected.join(1)
         assert not selected.is_alive()
+
+
+def test_fast_submission_is_observed_before_the_actual_worker_can_publish():
+    from PySide6.QtCore import QCoreApplication
+    from pytrain_ui.qt.background_tasks import BackgroundTasks
+    from tests.ui.worker_return_receipts import TaskResultReceipt, cleanup_owned
+
+    application = QCoreApplication.instance() or QCoreApplication([])
+    tasks = BackgroundTasks()
+    assert tasks.thread() == application.thread()
+    completed = Mock()
+    receipt = TaskResultReceipt(tasks, submit=lambda: tasks.submit(lambda: "fast result", completed))
+    try:
+        receipt.deliver(timeout=2)
+        completed.assert_called_once_with("fast result", None)
+        assert receipt.retired()
+    finally:
+        cleanup_owned(tasks.close, lambda: receipt.close(timeout=2))
+
+
+def test_noop_submission_is_rejected_and_the_original_result_queue_is_restored():
+    from queue import Queue
+    from types import SimpleNamespace
+    from tests.ui.worker_return_receipts import TaskResultReceipt
+
+    original = Queue()
+    tasks = SimpleNamespace(_jobs={}, _state=SimpleNamespace(results=original))
+    with pytest.raises(AssertionError, match="did not submit a selected transaction"):
+        TaskResultReceipt(tasks, submit=lambda: None)
+    assert tasks._state.results is original
+
+
+@pytest.mark.parametrize("error", [ValueError("submission"), KeyboardInterrupt(), SystemExit(3)])
+def test_submission_failure_preserves_identity_and_restores_the_original_queue(error):
+    from queue import Queue
+    from types import SimpleNamespace
+    from tests.ui.worker_return_receipts import TaskResultReceipt
+
+    original = Queue()
+    tasks = SimpleNamespace(_jobs={}, _state=SimpleNamespace(results=original))
+    with pytest.raises(type(error)) as caught:
+        TaskResultReceipt(tasks, submit=Mock(side_effect=error))
+    assert caught.value is error
+    assert tasks._state.results is original
+
+
+def test_owner_callback_followup_uses_the_same_real_queue_and_restores_nested_observers():
+    from PySide6.QtCore import QCoreApplication
+    from pytrain_ui.qt.background_tasks import BackgroundTasks
+    from tests.ui.worker_return_receipts import TransactionCalls, cleanup_owned
+
+    application = QCoreApplication.instance() or QCoreApplication([])
+    tasks = BackgroundTasks()
+    assert tasks.thread() == application.thread()
+    original = tasks._state.results
+    calls = TransactionCalls(tasks)
+    results = []
+
+    def followup(value, error):
+        assert error is None and value == "first"
+        results.append(value)
+        calls.submit(lambda: "second", lambda next_value, next_error: results.append((next_value, next_error)))
+
+    try:
+        calls.submit(lambda: "first", followup)
+        calls.deliver(timeout=2)
+        assert results == ["first", ("second", None)]
+        assert len(calls.receipts) == 2 and all(receipt.retired() for receipt in calls.receipts)
+        assert tasks._state.results is original
+    finally:
+        cleanup_owned(tasks.close, calls.restore)
+        tasks._worker.join(1)
+        assert not tasks._worker.is_alive()

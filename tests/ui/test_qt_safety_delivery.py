@@ -12,6 +12,8 @@ from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -209,12 +211,6 @@ def app_factory(argv):
                 yield item
                 for child in item.childItems():
                     yield from descendants(child)
-            def wait_for(predicate):
-                deadline = monotonic() + 1.5
-                while not predicate() and monotonic() < deadline:
-                    QGuiApplication.processEvents()
-                    sleep(0.002)
-                assert predicate()
             def send(request, **_kwargs):
                 if request.command == TMCC1HaltCommandEnum.HALT:
                     assert request.as_bytes == bytes.fromhex("fe ff ff")
@@ -232,7 +228,7 @@ def app_factory(argv):
                     workspace.setProperty("previewHeight",height)
                     started.clear(); release.clear(); finished.clear()
                     switches.operateSwitch(2,"THRU")
-                    wait_for(started.is_set)
+                    assert started.wait(1.5)
                     for scope in ("SWITCH","ROUTE","ACCESSORY","ENGINE"):
                         evaluate('window.changeScope("'+scope+'",false)')
                         popup = None
@@ -265,10 +261,10 @@ def app_factory(argv):
                             closed = phases.enter_context(observed_signal(popup.closed)) if popup is not None else None
                             QTest.mouseClick(window,Qt.LeftButton,
                                 pos=stop.mapToScene(stop.boundingRect().center()).toPoint())
-                            wait_for(halted.is_set)
+                            assert halted.wait(1.5)
                             assert len(halt_deliveries) == before + 1
                             returned, errors = halt_deliveries[-1]
-                            wait_for(returned.is_set)
+                            assert returned.wait(1.5)
                             assert errors == [None], errors
                             assert len(halt_threads) == before + 1
                             assert not finished.is_set(), (profile,scope,"Ordinary transport must remain blocked")
@@ -279,7 +275,7 @@ def app_factory(argv):
                                 closed.wait(timeout=1.5)
                         observe_scene(window)
                     release.set()
-                    wait_for(finished.is_set)
+                    assert finished.wait(1.5)
                     finish_normal_queue(sender, timeout=1.5)
                     assert not release.expired, "The held transport guard expired before explicit release"
                 assert len(halt_threads) == 12, "Each Stop press must send one global halt"

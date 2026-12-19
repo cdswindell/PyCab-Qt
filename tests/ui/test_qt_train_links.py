@@ -14,10 +14,12 @@ from threading import Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.periodic_tracebacks import traceback_program
-from typing import Any
+from typing import Any, cast
 
 from tests.ui.native_deck_support import run_native_program
 
@@ -90,7 +92,7 @@ def linked_train(monkeypatch, train_cab):
         return states.get((scope, address))
 
     monkeypatch.setattr(ComponentStateStore, "get_state", lookup)
-    links = TrainLinkController(cab, parent=cab)
+    links = cast(Any, TrainLinkController(cab, parent=cab))
     try:
         yield cab, links, train, car, other, states
     finally:
@@ -291,7 +293,7 @@ def active_selection(monkeypatch, train_cab):
     monkeypatch.setattr(
         "pytrain_ui.qt.selection_controller.StateWatcher", lambda *_: SimpleNamespace(shutdown=lambda: None)
     )
-    selection = SelectedEngineController(cab, parent=cab)
+    selection = cast(Any, SelectedEngineController(cab, parent=cab))
     try:
         yield cab, selection, train, states
     finally:
@@ -1350,8 +1352,68 @@ def input_lifetime(item):
     return source
 
 
+def sequence_train_captures(source):
+    """Replace the six remaining output loops with the actual selected sources."""
+    import ast
+
+    anchor = '            links = context.contextProperty("trainLinkController")'
+    assert source.count(anchor) == 1
+    source = source.replace(
+        anchor,
+        anchor
+        + r"""
+            from time import monotonic
+            from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+            from PySide6.QtCore import QCoreApplication,QEvent
+            captured=[]
+            owners=(links._loader,context.contextProperty("selectedEngineController")._working_loader,
+                    cab.presentation_cache._loader)
+            for loader in owners:
+                wait_until(lambda owner=loader:not owner._pending and not owner._dirty
+                           and not owner._timer.isActive())
+                reads=SnapshotReadReceipts(loader._read,loader._submit,loader._closed)
+                loader._read,loader._submit=reads.read,reads.submit
+                loader.ready.connect(reads.published)
+                captured.append((loader,reads))
+            def publish_membership(deadline):
+                from pytrain_ui.qt.state_change_bridge import QtStateChangeBridge
+                bridge=app.findChild(QtStateChangeBridge)
+                assert bridge is not None
+                with observed_signal(bridge.changesReady) as invalidated:
+                    state_changes.publish(CommandScope.TRAIN,41)
+                    invalidated.wait(timeout=max(0,deadline-monotonic()))
+                assert any(change.scope==CommandScope.TRAIN and change.address==41
+                           for changes, in invalidated.events for change in changes)
+            def settle_captures(deadline=None):
+                deadline=monotonic()+2 if deadline is None else deadline
+                QCoreApplication.sendPostedEvents(None,QEvent.Type.MetaCall)
+                for loader,reads in captured:
+                    reads.settle(loader,timeout=max(0,deadline-monotonic()))
+                wait_for_native_layout(window,lambda:(window.contentItem(),),
+                                       timeout=max(0,deadline-monotonic()))
+""",
+    )
+    notification = "            state_changes.publish(CommandScope.TRAIN, 41)\n            deadline = monotonic() + 2"
+    assert source.count(notification) == 1
+    source = source.replace(
+        notification, "            deadline = monotonic() + 2\n            publish_membership(deadline)"
+    )
+    lines = source.splitlines()
+    loops = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.While) and "monotonic()" in ast.unparse(node.test)
+    ]
+    assert len(loops) == 6, "Every remaining output loop needs an identified producer"
+    for node in sorted(loops, key=lambda value: value.lineno, reverse=True):
+        assert isinstance(node, ast.While)
+        action = "finish_queue()" if "len(requests)" in ast.unparse(node.test) else "settle_captures(deadline)"
+        lines[node.lineno - 1 : node.end_lineno] = [" " * node.col_offset + action]
+    return "\n".join(lines) + "\n"
+
+
 LEGACY_TRAIN_LINK_TIMING_DIAGNOSTIC = TRAIN_LINK_CHILD
-TRAIN_LINK_CHILD = sequenced_train_link_program(TRAIN_LINK_CHILD)
+TRAIN_LINK_CHILD = sequence_train_captures(sequenced_train_link_program(TRAIN_LINK_CHILD))
 
 
 @pytest.mark.qt_gui
@@ -1389,7 +1451,12 @@ def test_train_scope_excludes_current_train_and_keeps_previous_trains_in_activit
         states[(CommandScope.TRAIN, train_address)] = SimpleNamespace(
             tmcc_id=train_address, is_deleted=False, speed=0, target_speed=0, consist_components=[]
         )
-    cab.selectAddress = Mock(side_effect=lambda scope, address: cab.select(scope, address) or True)
+
+    def select_address(scope, address):
+        cab.select(scope, address)
+        return True
+
+    cab.selectAddress = Mock(side_effect=select_address)
     assert selection.selectTrain(20)
     assert selection.activeTrains == []
     assert selection.selectTrain(53)
@@ -1476,6 +1543,9 @@ def test_train_link_sequence_builder_rejects_changed_original_seams(mutation):
 def actual_train_input_lifetime():
     import ast
     from contextlib import contextmanager
+
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
     from tests.ui.worker_return_receipts import cleanup_owned
 
@@ -1490,6 +1560,8 @@ def actual_train_input_lifetime():
 
 
 def test_actual_train_input_lifetime_observes_real_object_retirement():
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import delete
 
     item = QObject()

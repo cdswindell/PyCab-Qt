@@ -9,10 +9,11 @@
 """Accessory delivery, confirmation, release, and closing never wait on Qt."""
 
 from threading import Event, get_ident
-from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -39,14 +40,6 @@ from tests.ui.test_qt_accessory_commands import (
 from tests.ui.test_qt_command_sender import sender_threads as sender_threads, held_gate as held_gate
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.worker_return_receipts import cleanup_owned
-
-
-def wait_for(app, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.002)
-    assert predicate()
 
 
 @pytest.fixture
@@ -98,6 +91,8 @@ def accessory(monkeypatch, sender_threads):
             assert destroyed_threads == [gui_thread]
 
         def retire_workers():
+            # sender_threads is this fixture's retained dependency during teardown.
+            # noinspection PyTestUnpassedFixture
             cleanup_owned(*(lambda worker=worker: returned(worker) for worker in sender_threads))
 
         cleanup_owned(controller.close, retire_workers, delete_owner)
@@ -184,7 +179,7 @@ def test_every_accessory_delivery_entry_returns_while_transport_is_blocked(held_
         app.processEvents()
         assert not release.is_set()
         release.set()
-        wait_for(app, done.is_set)
+        assert done.wait(2)
         finish_normal_queue(controller._command_sender)
         assert len(requests) == expected_count
         assert all(thread != get_ident() for thread in threads)
@@ -234,10 +229,9 @@ def test_relay_confirmation_timeout_starts_only_after_delivery(held_gate, access
         assert controller.operatingView(key)["relayPendingMask"] == 1
         assert controller.operatingView(key)["relayStatus"] == "Sending relay command…"
         release.set()
-        wait_for(
-            app,
-            lambda: controller.operatingView(key)["relayStatus"].startswith("Waiting"),
-        )
+        finish_normal_queue(controller._command_sender, timeout=2)
+        QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
+        assert controller.operatingView(key)["relayStatus"].startswith("Waiting")
         clock.return_value = 1001.0
         # noinspection PyProtectedMember
         controller._expire_relay_requests()
@@ -271,13 +265,15 @@ def test_early_readback_and_delivery_failure_do_not_leave_pending_relays(held_ga
         controller._pdi_command(Asc2Req(24, PdiCommand.ASC2_RX, Asc2Action.CONTROL2, values=1, valids=1))
         assert controller.operatingView(key)["relayPendingMask"] == 0
         release.set()
-        wait_for(app, delivered.is_set)
+        assert delivered.wait(2)
         finish_normal_queue(controller._command_sender)
         app.processEvents()
         assert controller.operatingView(key)["relayStatus"] == ""
         monkeypatch.setattr(PdiReq, "send", Mock(side_effect=OSError("device unavailable")))
         assert controller.setUncouplerRelays(key, 0, 1)
-        wait_for(app, lambda: controller.operatingView(key)["relayPendingMask"] == 0)
+        finish_normal_queue(controller._command_sender, timeout=2)
+        QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
+        assert controller.operatingView(key)["relayPendingMask"] == 0
         assert "device unavailable" in controller.operatingView(key)["relayStatus"]
     finally:
         release.set()

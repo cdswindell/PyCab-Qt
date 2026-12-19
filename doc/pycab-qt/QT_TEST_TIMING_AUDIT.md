@@ -1,0 +1,108 @@
+<!--
+PyCab-Qt: Qt cab and layout controls for Lionel TMCC and Legacy trains.
+
+Copyright (c) 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+
+SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
+SPDX-License-Identifier: LGPL-3.0-only
+-->
+
+# Qt test timing audit
+
+December 19, 2026. Validation completed.
+
+The audit found additional functional tests that waited for displayed values or
+sampled a fixed interval before checking asynchronous work. Those tests now
+observe the originating submission, scheduled callback, whole worker return,
+and owner-thread publication before evaluating the original result assertions.
+The changes are confined to tests and their shared helpers.
+
+## Scope and findings
+
+The initial inventory covered 147 files and 1,157 references to clocks, waits,
+timers, and event processing. Review included the final generated native
+programs: several modules retain historical source strings that their
+functional scenarios replace before execution.
+
+The conversions cover 31 Python files:
+
+| Area | Completion sequence |
+| --- | --- |
+| Info, Cab, LCS, Train Link, working-set, and layout snapshots | Verify the actual refresh scheduled its timer; deliver that timer callback; observe the selected whole submitted call; deliver its queued owner application; check the original snapshot identity and values. |
+| Background transactions and record edits | Install the result observer before submission; acknowledge actual queue publication and worker reference release; deliver the scheduled completion pump; verify retirement and the original result. |
+| Record clearing | Observe the separate clear worker, wait for its whole call to return, and deliver the actual queued controller completion. |
+| Artwork and asset discovery | Observe the originating preparation or file-operation callback and its owner publication; preserve blocked-close, cache, and thread-identity checks. |
+| Command delivery and retirement | Acknowledge the selected delivery, FIFO fence, worker queue reentry, or whole retirement thread; preserve ordering, retry, and ownership assertions. |
+| Native input, discovery, and navigation | Observe the actual upstream invalidation, current input callback, snapshot publication, and painted target. Artwork holds deliver the active handler's long-press callback. Drag steps observe current layout. |
+| Ramp completion | Join the actual selected ramp thread within the original one-second guard, then check the original speed and packet assertions. |
+| Continuous feedback | Deliver the already-scheduled feedback and capture callbacks in order; acknowledge each actual read and publication without sampling a host-clock interval. |
+
+A body-finally flag alone cannot acknowledge a submitted call. Snapshot receipts
+also require the actual thread to return or the selected Future to finish. A
+reusable executor thread need not exit after its Future finishes.
+
+Lifetime tests use a plain-data result observer that does not retain the Qt
+owner. Otherwise, an observer could accidentally prevent the very destruction
+that the test must verify.
+
+## Assertions and bounds
+
+Original data, geometry, packet ordering, target identity, draft preservation,
+close/discard, callback-count, and owner-thread assertions remain in place.
+Train Link's generated scenario retains its AST comparison against every
+original runtime assertion.
+
+No production delay or test watchdog was increased. Multi-stage receipt waits
+share the original aggregate budget. Explicit callbacks require evidence that
+the real producer was scheduled or active; they do not synthesize expected
+results or force an unscheduled refresh.
+
+Negative controls reject an old or unrelated snapshot, an unfinished outer
+executor, missing queue publication, unreleased worker references, a missing
+automatic timer schedule, and missing owner-thread application. Genuine worker
+errors and cancellation retain their original identity.
+
+## Intentional clock use
+
+A clock reference is not itself a timing-dependent completion oracle. These
+uses remain:
+
+- Failure and cleanup watchdogs around actual worker, signal, publication,
+  native-window, frame, or object-retirement receipts.
+- Injected clocks and explicit animation positions that test policy boundaries,
+  such as the double-tap limit, relay expiry, hold/repeat settings, and marquee
+  pause duration.
+- Explicit `qt_performance` diagnostics that measure real latency, cadence, CPU,
+  or animation policy. Their numerical assertions remain unchanged.
+- Diagnostic-only sampling after an original assertion has already failed. A
+  later recovery cannot replace the original failing measurement.
+
+Historical LCS idle/drag samples also remain behind the explicit
+`LCS_IDLE_DIAGNOSTIC` switch. Functional scenarios use current callbacks,
+style-state checks, and native layout receipts.
+
+The real Clear button still declares its 3,000 ms delay. Its native tests observe
+activation and subsequent worker calls; they do not shorten that production
+policy or manufacture an activation signal.
+
+## Validation
+
+- Full ordinary suite: **3,753 passed**, 408 deselected.
+- Complete functional native Qt selection: **326 passed, 4 skipped**, 2,494
+  deselected. All 330 JUnit records were audited: no failures or errors. The four
+  skips require the optional shared voice package; they are outside these timing
+  conversions.
+- The final release and sustained-ramp programs also passed their two targeted
+  native scenarios after their completion sequences changed.
+- PyCharm inspected all 31 changed Python files with warnings and weak warnings
+  enabled: **zero findings**. The inspected copies match the final files by hash.
+- Repository-wide Ruff lint and formatting checks, explicit formatting checks for
+  the changed Python files, and the whitespace check passed.
+
+The native sweep ran once for the broad helper regression. Subsequent changes
+were inspection fixes and typing clarifications; affected ordinary selections
+and the complete ordinary suite passed again. Performance diagnostics retain
+separate timing assertions and were not counted as functional native tests.
+
+This audit does not reopen the previously closed Qt crash investigation or
+substitute a new soak result for its published validation.

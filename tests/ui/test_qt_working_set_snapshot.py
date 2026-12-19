@@ -15,9 +15,11 @@ import subprocess
 import sys
 from threading import Event, Thread, get_ident
 from types import FunctionType, SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -31,7 +33,7 @@ from pytrain.protocol.tmcc1.tmcc1_constants import TMCC1EngineCommandEnum
 from pytrain.protocol.tmcc2.tmcc2_constants import TMCC2EngineCommandEnum
 from pytrain_ui.qt import working_set_snapshot as module
 from pytrain_ui.qt.selection_controller import SelectedEngineController
-from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release, wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots, require_release
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.test_qt_cab_snapshot import CAB_CAPTURE_CHILD
@@ -53,10 +55,28 @@ def working_set(records, monkeypatch):
     # Model the internal cab target hook without starting another live adapter.
     # noinspection PyProtectedMember
     cab._switch_target = Mock(side_effect=lambda scope, address: cab.select(scope.name, address))
-    selection = SelectedEngineController(cab, background_refresh=True)
+    selection = cast(Any, SelectedEngineController(cab, background_refresh=True))
     yield app, states, cab, selection
     selection.close()
     app.processEvents()
+
+
+# Drive only the selected controller's real scheduled capture and owner callback.
+# noinspection PyProtectedMember
+@pytest.fixture
+def working_reads(working_set):
+    app, _states, _cab, selection = working_set
+    pending = PendingSnapshots(selection._working_loader)
+
+    def publish():
+        request = pending.start()
+        pending.returned(app, request)
+        pending.deliver(request)
+
+    try:
+        yield publish
+    finally:
+        pending.close(app)
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
@@ -151,7 +171,7 @@ def test_working_set_properties_and_navigation_do_not_wait_on_state_condition(
         pending.close(app)
 
 
-def test_working_set_refresh_preserves_dismissal_and_applies_membership_and_deletion(working_set):
+def test_working_set_refresh_preserves_dismissal_and_applies_membership_and_deletion(working_set, working_reads):
     app, states, cab, selection = working_set
     selection.selectEngine(8)
     selection.selectEngine(9)
@@ -162,15 +182,17 @@ def test_working_set_refresh_preserves_dismissal_and_applies_membership_and_dele
     # noinspection PyProtectedMember
     states[CommandScope.ENGINE][8]._road_name = "Renamed engine"
     selection.applyTrainStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: selection.property("selectedEngines")[0]["roadName"] == "Renamed engine")
+    working_reads()
+    assert selection.property("selectedEngines")[0]["roadName"] == "Renamed engine"
     assert [row["tmccId"] for row in selection.property("selectedEngines")] == [8]
     del states[CommandScope.ENGINE][8]
     selection.pruneDeleted()
-    wait_for(app, lambda: selection.property("count") == 0)
+    working_reads()
+    assert selection.property("count") == 0
     assert selection.property("selectedEngines") == []
 
 
-def test_command_for_new_engine_is_retained_until_captured(working_set):
+def test_command_for_new_engine_is_retained_until_captured(working_set, working_reads):
     app, states, _cab, selection = working_set
     state = states[CommandScope.ENGINE][10]
     state.initialize(CommandScope.ENGINE, 10)
@@ -180,7 +202,8 @@ def test_command_for_new_engine_is_retained_until_captured(working_set):
     # Exercise the exact dispatcher boundary used before a discovery refresh.
     # noinspection PyProtectedMember
     selection._engine_command(SimpleNamespace(scope=CommandScope.ENGINE, address=10))
-    wait_for(app, lambda: any(item["tmccId"] == 10 for item in selection.property("selectedEngines")))
+    working_reads()
+    assert any(item["tmccId"] == 10 for item in selection.property("selectedEngines"))
     row = next(row for row in selection.property("selectedEngines") if row["tmccId"] == 10)
     assert row["roadName"] == "New discovery" and row["active"]
 
@@ -245,11 +268,12 @@ def test_native_capture_admits_only_its_current_loader_and_component(source, sel
     target, unrelated, copies, result = object(), object(), {}, object()
     entered = Event()
     observed = []
-    namespace = {"state": target, "entered": entered}
+    namespace = {"state": target, "entered": entered, "calls": SimpleNamespace(entered=Mock())}
     definition = next(
         node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == "capture"
     )
     # Execute the actual native seam with plain data instead of a display.
+    assert isinstance(definition, ast.FunctionDef)
     exec(compile(ast.Module(body=[definition], type_ignores=[]), "<native snapshot capture>", "exec"), namespace)
     extracted = namespace["capture"]
     assert isinstance(extracted, FunctionType)
@@ -296,14 +320,15 @@ def test_working_set_capture_keeps_real_deck_input_painting_and_close_responsive
         assert error not in result.stderr, result.stderr
 
 
-def test_pending_discovered_selections_survive_but_do_not_replace_newer_navigation(working_set):
+def test_pending_discovered_selections_survive_but_do_not_replace_newer_navigation(working_set, working_reads):
     app, states, cab, selection = working_set
     for address in (10, 11):
         state = states[CommandScope.ENGINE][address]
         state.initialize(CommandScope.ENGINE, address)
         selection.selectEngine(address)
     selection.selectEngine(8)
-    wait_for(app, lambda: {10, 11} <= {item["tmccId"] for item in selection.property("selectedEngines")})
+    working_reads()
+    assert {10, 11} <= {item["tmccId"] for item in selection.property("selectedEngines")}
     assert cab.scope == "ENGINE" and cab.tmccId == 8
     rows = selection.property("selectedEngines")
     assert next(item for item in rows if item["tmccId"] == 10)["selected"]

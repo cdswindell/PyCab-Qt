@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 # pytest is declared in tests/requirements.txt rather than runtime dependencies.
 # noinspection PyPackageRequirements
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from pytrain.protocol.constants import CommandScope
@@ -1863,7 +1865,7 @@ def factory(argv):
             peer = RampPeer("127.0.0.1", publisher=lambda request: None)
             registry = RampRegistry.build()
             original_ramp_to = registry.ramp_to
-            targets = []
+            targets, ramps = [], []
             def ramp_sender(command, address, data, scope):
                 request = CommandReq.build(command, address, data, scope)
                 sent.append(request)
@@ -1871,7 +1873,9 @@ def factory(argv):
                     state.update(request)
             def ramp_to(component, speed, **kwargs):
                 targets.append(speed)
-                return original_ramp_to(component, speed, sender=ramp_sender, peer=peer, delay_scale=.3)
+                ramp=original_ramp_to(component, speed, sender=ramp_sender, peer=peer, delay_scale=.3)
+                ramps.append(ramp)
+                return ramp
             with ExitStack() as stack:
                 stack.callback(peer.close)
                 stack.enter_context(patch.object(CommandReq, "send", capture))
@@ -1893,9 +1897,9 @@ def factory(argv):
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(.42)
                 assert targets[-1] == 17
-                for _ in range(50):
-                    if state.speed == 17: break
-                    QTest.qWait(20)
+                assert ramps, "The original ramp must be admitted"
+                ramps[-1].join(1)
+                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
                 assert state.speed == 17, "Release must settle at 17, not an intermediate ramp step"
                 assert any(request.command == TMCC2EngineCommandEnum.ABSOLUTE_SPEED
                            and request.address == 3233 and CommandReq.from_bytes(request.as_bytes).data == 17
@@ -1908,9 +1912,9 @@ def factory(argv):
                 deck._router.tick(.46)
                 wait_until(lambda: targets[-1] == 16)
                 assert targets[-1] == 16
-                for _ in range(50):
-                    if state.speed == 16: break
-                    QTest.qWait(20)
+                assert ramps, "The original ramp must be admitted"
+                ramps[-1].join(1)
+                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
                 assert state.speed == 16
                 # Deceleration also begins while held and settles on the selected value.
                 deck._router.tick(2.)
@@ -1922,9 +1926,9 @@ def factory(argv):
                 assert state.speed < 16
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(2.42)
-                for _ in range(50):
-                    if state.speed == 2: break
-                    QTest.qWait(20)
+                assert ramps, "The original ramp must be admitted"
+                ramps[-1].join(1)
+                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
                 assert state.speed == 2
                 # Direction changes must discard a held target before release.
                 for command in ("FORWARD_DIRECTION", "REVERSE_DIRECTION"):
@@ -2446,7 +2450,7 @@ def factory(argv):
                 end = time.monotonic() + 3
                 while not predicate() and time.monotonic() < end:
                     deck.poll()
-                    QTest.qWait(20)
+                    QCoreApplication.processEvents()
                 if not predicate():
                     print("RAMP_WAIT_STATE", {"speed": state.speed, "claim": str(state.ramp_claim),
                           "targets": list(targets), "preview": pane.cab.controllerThrottleSpeed,
@@ -3823,12 +3827,10 @@ def factory(argv):
                 assert not bell_received.is_set(), "Bell must preserve normal command order behind Reset"
                 unblock.set()
                 # Preserve the original one-second transport receipt watchdog.
-                def transport_receipt(predicate, message):
-                    deadline = monotonic() + 1
-                    while not predicate() and monotonic() < deadline:
-                        QTest.qWait(10)
-                    assert predicate(), message
-                transport_receipt(bell_received.is_set, "Bell must reach TCP after Reset")
+                def transport_receipt(event, message):
+                    assert event.wait(1), message
+                    assert event.is_set(), message
+                transport_receipt(bell_received, "Bell must reach TCP after Reset")
                 transport_done, transport_errors = Event(), []
                 class DeliveryFence:
                     def send(self):
@@ -3837,7 +3839,7 @@ def factory(argv):
                     transport_errors.append(error)
                     transport_done.set()
                 sender.submit(DeliveryFence(), on_complete=transport_complete)
-                transport_receipt(transport_done.is_set, "All preceding TCP acknowledgments must complete")
+                transport_receipt(transport_done, "All preceding TCP acknowledgments must complete")
                 assert transport_errors == [None]
                 def feedback_published():
                     frame = cache.get(CommandScope.ENGINE, 1)

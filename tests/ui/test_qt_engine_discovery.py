@@ -8,6 +8,8 @@
 #
 """Exercise Set Address discovery timing through the real cab keypad."""
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -18,7 +20,7 @@ from tests.ui.native_deck_support import run_native_program
 DISCOVERY_CHILD = r"""
 import sys
 import traceback
-from time import monotonic, sleep
+from time import monotonic
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QObject, QPointF, QSettings, QTimer, Qt
@@ -35,7 +37,11 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.app import run_cab
 from pytrain_ui.qt.state_info_controller import StateInfoController
 from tests.ui.native_pointer_trace import NativePointerTrace
-from tests.ui.native_deck_support import when_native_ready, wait_for_native_target
+from tests.ui.native_deck_support import when_native_ready, wait_for_native_target, wait_for_native_layout
+from tests.ui.native_snapshot_steps import SnapshotScenario,snapshot_idle
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.worker_return_receipts import TransactionCalls,cleanup_owned
+from PySide6.QtCore import QCoreApplication,QEvent
 
 store = ComponentStateStore.build()
 mode = sys.argv[1]
@@ -73,12 +79,26 @@ def factory(argv):
 
     def checks():
         pointer_trace = None
+        actions = None
+        observations = []
         try:
             window = next(surface for surface in app.allWindows() if surface.property("workspace") is not None)
             assert isinstance(window, QQuickWindow)
             workspace = window.property("workspace")
             context = QQmlEngine.contextForObject(workspace.childItems()[0])
             controller = context.contextProperty("stateInfoController")
+            cab=context.contextProperty("cabController")
+            catalog=context.contextProperty("engineCatalogController")
+            loaders=(controller._snapshot_loader,controller._availability_loader,
+                     cab.presentation_cache._loader,catalog._loader)
+            yield snapshot_idle(loaders)
+            for loader in loaders:
+                reads=SnapshotReadReceipts(loader._read,loader._submit,loader._closed)
+                observations.append((loader,reads))
+                loader._read,loader._submit=reads.read,reads.submit
+                loader.ready.connect(reads.published)
+            actions=TransactionCalls(controller._tasks)
+            controller._submit_action=actions.submit
             ready = []
             refreshes = []
             controller.recordReady.connect(lambda scope, address: ready.append((scope, address)))
@@ -132,11 +152,24 @@ def factory(argv):
                 wait_for(lambda: bool(text_buttons(text)))
                 click(lambda: next(iter(text_buttons(text)), None))
 
+            def report_feedback(address, complete=True):
+                from tests.ui.native_accessory_timing import observed_signal
+
+                with observed_signal(controller.refreshRequested) as refreshed:
+                    report(address,complete)
+                    refreshed.wait(timeout=2)
+
             def wait_for(predicate):
                 deadline = monotonic() + 2
-                while not predicate() and monotonic() < deadline:
-                    QGuiApplication.processEvents()
-                    sleep(.002)
+                # Process the actual queued notifications and their scheduled captures;
+                # the displayed value is checked only after those source calls finish.
+                QCoreApplication.sendPostedEvents(None,QEvent.Type.MetaCall)
+                actions.deliver(timeout=max(0,deadline-monotonic()))
+                for loader,reads in observations:
+                    if not loader._closed.is_set():
+                        reads.settle(loader,timeout=max(0,deadline-monotonic()))
+                wait_for_native_layout(window,lambda:(window.contentItem(),),
+                                       timeout=max(0,deadline-monotonic()))
                 assert predicate(), (mode, controller.model, ready)
 
             pointer_trace = NativePointerTrace(window, {
@@ -166,7 +199,7 @@ def factory(argv):
                 if mode == "editor_open":
                     click(lambda: named("stateInfoIdentity-control"))
                     wait_for(lambda: value("controllerInfo.controllerChoiceVisible"))
-                report(8, complete=False)
+                report_feedback(8, complete=False)
                 wait_for(lambda: any(field["key"] == "control" and field["value"] == 2
                                      for field in controller.model.get("identity", [])))
                 assert refreshes and all(address == 8 for address in refreshes)
@@ -174,7 +207,7 @@ def factory(argv):
                 fields = {field["key"]: field["value"] for field in controller.model["identity"]}
                 assert fields["name"] == ("My Locomotive" if mode == "edited" else "Discovered Locomotive")
                 assert fields["type"] == 1 and fields["sound"] == 3
-                report(8)
+                report_feedback(8)
                 if mode == "edited":
                     wait_for(lambda: any(field["key"] == "number" and field["value"] == "0084"
                                          for field in controller.model.get("identity", [])))
@@ -227,9 +260,15 @@ def factory(argv):
                 for pointer_event in pointer_trace.events:
                     print("NATIVE_POINTER_TRACE", pointer_event, flush=True)
         finally:
-            app.exit(1 if failures else 0)
+            def retire_reads():
+                for loader,reads in observations:
+                    reads.wait_returned(reads.requests,timeout=2)
+                    loader.ready.disconnect(reads.published)
+                    loader._read,loader._submit=reads._read,reads._submit
+            cleanup_owned(lambda:actions.restore() if actions is not None else None,
+                          retire_reads,lambda:app.exit(1 if failures else 0))
 
-    when_native_ready(app, checks,
+    when_native_ready(app, lambda:SnapshotScenario(checks()),
                       window_query=lambda: next((surface for surface in app.allWindows()
                           if surface.property("workspace") is not None), None),
                       on_failure=failures.append)

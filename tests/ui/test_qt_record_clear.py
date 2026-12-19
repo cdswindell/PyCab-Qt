@@ -17,6 +17,10 @@ from threading import Event, get_ident
 from time import monotonic
 from unittest.mock import Mock
 
+from typing import Any, cast
+
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -60,7 +64,7 @@ def records(monkeypatch):
 @pytest.fixture
 def setup_clear(records, app):
     jobs = PendingClears()
-    controller = StateInfoController(submit=jobs.submit)
+    controller = cast(Any, StateInfoController(submit=jobs.submit))
     controller.openFor("ENGINE", 8, False)
     yield controller, jobs, records, app
     controller.shutdown()
@@ -69,6 +73,8 @@ def setup_clear(records, app):
 def test_clear_defers_state_work_and_ignores_repeated_holds(setup_clear, monkeypatch):
     controller, jobs, states, application = setup_clear
     clear = Mock(return_value=True)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     cleared = Mock()
     controller.recordCleared.connect(cleared)
@@ -92,7 +98,11 @@ def test_completion_keeps_original_target_after_navigation(setup_clear, monkeypa
     controller, jobs, states, application = setup_clear
     original = Mock(return_value=True)
     other = Mock()
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", original)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[9], "clear", other)
     cleared = Mock()
     controller.recordCleared.connect(cleared)
@@ -111,6 +121,8 @@ def test_completion_keeps_original_target_after_navigation(setup_clear, monkeypa
 def test_clear_failure_returns_to_gui_and_allows_retry(setup_clear, monkeypatch, outcome):
     controller, jobs, states, application = setup_clear
     clear = Mock(side_effect=outcome) if isinstance(outcome, Exception) else Mock(return_value=outcome)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     cleared = Mock()
     controller.recordCleared.connect(cleared)
@@ -132,7 +144,7 @@ def test_clear_failure_returns_to_gui_and_allows_retry(setup_clear, monkeypatch,
 @pytest.mark.usefixtures("app")
 def test_submission_failure_does_not_leave_panel_busy(records):
     submit = Mock(side_effect=RuntimeError("worker unavailable"))
-    controller = StateInfoController(submit=submit)
+    controller = cast(Any, StateInfoController(submit=submit))
     controller.openFor("ENGINE", 8, False)
     controller.clear()
     assert not controller.model["busy"]
@@ -144,6 +156,8 @@ def test_submission_failure_does_not_leave_panel_busy(records):
 
 def test_failure_does_not_leak_into_another_record(setup_clear, monkeypatch):
     controller, jobs, states, application = setup_clear
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", Mock(side_effect=RuntimeError("old record failed")))
     controller.clear()
     controller.openFor("ENGINE", 9, False)
@@ -155,6 +169,8 @@ def test_failure_does_not_leak_into_another_record(setup_clear, monkeypatch):
 def test_reused_address_is_not_reported_as_cleared(setup_clear, monkeypatch):
     controller, jobs, states, application = setup_clear
     original = states[8]
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(original, "clear", Mock(return_value=True))
     cleared = Mock()
     controller.recordCleared.connect(cleared)
@@ -182,6 +198,8 @@ def test_deletion_broadcast_and_completion_notify_once(setup_clear, monkeypatch)
         controller.receive_record_deletion(state)
         return True
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(state, "clear", clear)
     cleared = Mock()
     controller.recordCleared.connect(cleared)
@@ -207,9 +225,11 @@ def test_shutdown_does_not_wait_for_worker_or_deliver_late_results(records, app,
         finally:
             finished.set()
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(records[8], "clear", clear)
     workers = WorkerReturns()
-    controller = StateInfoController(submit=workers.submit)
+    controller = cast(Any, StateInfoController(submit=workers.submit))
     cleared = Mock()
     controller.recordCleared.connect(cleared)
     controller.openFor("ENGINE", 8, False)
@@ -240,7 +260,7 @@ from pathlib import Path
 from threading import Event, get_ident
 from time import monotonic
 from unittest.mock import patch
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
@@ -350,9 +370,8 @@ with patch.object(type(state), "clear", blocking_clear):
         assert not finished.is_set()
         QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, position)
         release.set()
-        deadline = monotonic() + 2
-        while not cleared and monotonic() < deadline:
-            QTest.qWait(10)
+        workers.returned(timeout=2)
+        QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
         assert cleared == [(scope.name, 8, owner)], "Completion did not return to the GUI owner thread"
         assert calls[0][1:] == (True, True)
         assert not controller.model["busy"]

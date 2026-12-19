@@ -13,9 +13,11 @@ import subprocess
 import sys
 from copy import copy
 from pathlib import Path
-from time import monotonic, sleep
+from typing import cast
 from unittest.mock import ANY, Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.periodic_tracebacks import traceback_program
@@ -69,7 +71,9 @@ class InfoPublication:
         def published(*args, **kwargs):
             assert self._active, "The Info publication observer was retired"
             original(*args, **kwargs)
-            self.publications.append((self.token(), dict(controller.model), controller._record_state))
+            self.publications.append(
+                (self.token(), dict(cast(dict, cast(object, controller.model))), controller._record_state)
+            )
 
         self._publish_hook = published
         controller._publish = published
@@ -92,7 +96,7 @@ class InfoPublication:
             if self._owns_reads:
                 loader.ready.connect(self.reads.published)
         # Equivalent already-published data remains usable without manufacturing a reload.
-        self.initial = (self.token(), dict(controller.model), controller._record_state)
+        self.initial = (self.token(), dict(cast(dict, cast(object, controller.model))), controller._record_state)
 
     def close(self):
         """End the test scope by closing its instrumented loader, not by making a view ready.
@@ -108,9 +112,11 @@ class InfoPublication:
         owner, loader, reads = self.controller, self._loader, self.reads
         problems = []
         if loader is not None:
+            assert reads is not None
             loader.close()
+            returned_reads = reads
             wait_until(
-                lambda: all(reads.worker_returned(request) for request in reads.requests),
+                lambda: all(returned_reads.worker_returned(request) for request in returned_reads.requests),
                 "The observed Info workers did not retire",
             )
             read_errors = [
@@ -281,11 +287,21 @@ def clear_events():
     return core.QCoreApplication.instance() or core.QCoreApplication([])
 
 
-def finish_clear(app, controller) -> None:
-    deadline = monotonic() + 2
-    while controller.model.get("busy") and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.001)
+# Observe the separate record-clear worker and its actual queued owner result.
+# noinspection PyProtectedMember
+def observe_clear(controller):
+    from tests.ui.worker_return_receipts import WorkerReturns
+
+    workers = WorkerReturns()
+    controller._submit_clear = workers.submit
+    return workers
+
+
+def finish_clear(_app, controller, workers) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    workers.returned(timeout=2)
+    QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
     assert not controller.model.get("busy"), "Record cleanup did not finish"
 
 
@@ -366,7 +382,7 @@ def test_four_digit_set_address_is_explicit_and_cancel_discards_draft(state_info
     assert placeholder.comp_data is None
     assert controller.needsEngineRecord(2468)
     controller.openFor("ENGINE", 2468, True)
-    assert controller.model["identity"][0]["value"] == "Engine 2468"
+    assert cast(dict, cast(object, controller.model))["identity"][0]["value"] == "Engine 2468"
 
 
 def test_discovery_finishes_once_before_reentrant_cab_selection_refresh(
@@ -483,8 +499,9 @@ def test_existing_record_edits_and_clear_delegate_to_base_state(state_info, monk
     assert controller.edit("control", "2")
     update.assert_called_once_with("CONTROL_TYPE", 2, state, do_async=False, before_send=ANY)
     assert callable(update.call_args.kwargs["before_send"])
+    workers = observe_clear(controller)
     controller.clear()
-    finish_clear(clear_events, controller)
+    finish_clear(clear_events, controller, workers)
     clear.assert_called_once_with(notify=True, clear_db=True)
     cleared.assert_called_once_with("ENGINE", 8)
     controller.shutdown()
@@ -637,8 +654,9 @@ def test_tmcc_accessory_state_info_edits_identity_inline_and_can_clear(monkeypat
     requests = write.call_args.args[0]
     assert len(requests) == 3 and requests[-1] is accessory
     assert all(req.scope == scope and req.tmcc_id == address for req in requests[:-1])
+    workers = observe_clear(controller)
     controller.clear()
-    finish_clear(clear_events, controller)
+    finish_clear(clear_events, controller, workers)
     clear.assert_called_once_with(notify=True, clear_db=True)
     controller.shutdown()
 
@@ -1054,9 +1072,17 @@ store.get_state(CommandScope.ACC, 50)._parent = store.get_state(CommandScope.IRD
 
 failures = []
 
-def hold_elapsed(milliseconds):
-    # This is the actual artwork hold gesture duration, not a completion proxy.
-    QTest.qWait(milliseconds)
+def deliver_artwork_hold(item):
+    from PySide6.QtCore import QMetaObject
+    from tests.ui.native_accessory_timing import observed_signal, pointer_handler
+
+    handler, _signal = pointer_handler(item)
+    assert handler.property("holdEnabled") and handler.property("pressed")
+    assert not handler.property("interactionCanceled")
+    with observed_signal(handler.heldGesture) as held:
+        assert QMetaObject.invokeMethod(handler,"longPressed",Qt.ConnectionType.DirectConnection)
+        assert len(held.events)==1, "The actual long-press callback must emit its held gesture once"
+    assert handler.property("holdTriggered")
 
 
 info = None
@@ -1476,7 +1502,7 @@ def app_factory(argv):
                         observe_view()
                         if gesture == "hold":
                             QTest.mousePress(window, Qt.LeftButton, pos=point)
-                            hold_elapsed(900)
+                            deliver_artwork_hold(artwork)
                             QTest.mouseRelease(window, Qt.LeftButton, pos=point)
                         else:
                             # Deliver the tap pair before draining unrelated queued UI work.
@@ -1669,6 +1695,7 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
     controller._snapshot_loader._submit = jobs.append
     pending = PendingSnapshots(controller._snapshot_loader)
     observed = InfoPublication(controller, reads=pending.receipts)
+    assert observed.reads is not None
     assert observed.reads is pending.receipts
     workspace, other_workspace = object(), Mock()
     other_workspace.parentItem.return_value = None
@@ -1676,7 +1703,7 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
     operations = Mock()
     panel = Mock()
     panel.parentItem.return_value = other_workspace if edge == "wrong_pane" else workspace
-    values = {"controller": controller, "record": None, "accessoryDraftId": -1}
+    values: dict[str, object] = {"controller": controller, "record": None, "accessoryDraftId": -1}
     panel.property.side_effect = values.get
     operations.layout.return_value = (panel,)
 
@@ -1688,11 +1715,11 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
         controller.openFor("ENGINE", 8, False)
         request = pending.start()
         if edge != "withheld":
-            observed.reads.run_inline(jobs.pop(0))
+            pending.receipts.run_inline(jobs.pop(0))
             assert pending.receipts.worker_complete(request)
             if edge != "returned_undelivered":
                 pending.deliver(request)
-                values["record"] = dict(controller.model)
+                values["record"] = dict(cast(dict, cast(object, controller.model)))
         if edge == "prior_generation":
             controller.openFor("ENGINE", 9, False)
         if edge == "revision":
@@ -1729,7 +1756,7 @@ def test_info_admission_requires_current_publication_and_owning_view(records, ed
     finally:
         controller.close()
         while jobs:
-            observed.reads.run_inline(jobs.pop(0))
+            pending.receipts.run_inline(jobs.pop(0))
         pending.close(app)
         observed.close()
         controller.shutdown()
@@ -1741,6 +1768,7 @@ def test_inline_info_accepts_existing_equivalent_publication_without_reload(stat
     populate(state, "Already current", "0008")
     controller.openFor("ENGINE", 8, False)
     observed = InfoPublication(controller)
+    assert observed.reads is None
     refresh = Mock()
     controller.refresh = refresh
     assert observed.current("ENGINE", 8, state)
@@ -1766,17 +1794,18 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
     controller._snapshot_loader._submit = jobs.append
     pending = PendingSnapshots(controller._snapshot_loader)
     observed = InfoPublication(controller, reads=pending.receipts)
+    assert observed.reads is not None
     assert observed.reads is pending.receipts
     try:
         controller.openFor("ENGINE", 8, False)
         first = pending.start()
-        observed.reads.run_inline(jobs.pop(0))
+        pending.receipts.run_inline(jobs.pop(0))
         pending.deliver(first)
         assert observed.current("ENGINE", 8, state)
-        original_identity = controller.model["identity"]
+        original_identity = cast(dict, cast(object, controller.model))["identity"]
         controller.refresh(True)
         prior_queued = pending.start()
-        observed.reads.run_inline(jobs.pop(0))
+        pending.receipts.run_inline(jobs.pop(0))
         assert pending.receipts.worker_complete(prior_queued)
         checkpoint = observed.checkpoint()
         pending.deliver(prior_queued)
@@ -1784,17 +1813,17 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
         controller.refresh(True)
         second = pending.start()
         assert not observed.current("ENGINE", 8, state, after=checkpoint)
-        observed.reads.run_inline(jobs.pop(0))
+        pending.receipts.run_inline(jobs.pop(0))
         assert pending.receipts.worker_complete(second)
         assert second.result is not first.result
         assert not observed.current("ENGINE", 8, state, after=checkpoint)
         pending.deliver(second)
         assert observed.current("ENGINE", 8, state, after=checkpoint)
-        assert controller.model["identity"] == original_identity
+        assert cast(dict, cast(object, controller.model))["identity"] == original_identity
     finally:
         controller.close()
         while jobs:
-            observed.reads.run_inline(jobs.pop(0))
+            pending.receipts.run_inline(jobs.pop(0))
         pending.close(app)
         observed.close()
         controller.shutdown()
@@ -1803,6 +1832,7 @@ def test_unchanged_info_requires_selected_fresh_apply_after_checkpoint(records):
 def test_add_accessory_has_explicit_current_no_live_record_path(state_info):
     controller, _states = state_info
     observed = InfoPublication(controller)
+    assert observed.reads is None
     controller.openFor("ACC", 0, True)
     assert controller.model["addingAccessory"]
     assert observed.current("ACC", 0, None)
@@ -1815,6 +1845,7 @@ def test_add_accessory_has_explicit_current_no_live_record_path(state_info):
 def test_add_accessory_fresh_admission_rejects_no_op_and_held_publication(state_info):
     controller, _states = state_info
     observed = InfoPublication(controller)
+    assert observed.reads is None
     controller.openFor("ACC", 0, True)
     checkpoint = observed.checkpoint()
     workspace = object()
@@ -1822,7 +1853,7 @@ def test_add_accessory_fresh_admission_rejects_no_op_and_held_publication(state_
     panel.parentItem.return_value = workspace
     values = {
         "controller": controller,
-        "record": dict(controller.model),
+        "record": dict(cast(dict, cast(object, controller.model))),
         "accessoryDraftId": 0,
     }
     panel.property.side_effect = values.get
@@ -1848,7 +1879,7 @@ def test_add_accessory_fresh_admission_rejects_no_op_and_held_publication(state_
     controller.refresh(False)
     with pytest.raises(AssertionError, match="Fresh Add publication withheld"):
         admit()
-    queued = [lambda: controller._publish(dict(controller.model))]
+    queued = [lambda: controller._publish(dict(cast(dict, cast(object, controller.model))))]
     with pytest.raises(AssertionError, match="Fresh Add publication withheld"):
         admit()
     display.assert_not_called()
@@ -1866,6 +1897,7 @@ def test_info_admission_failure_diagnostics_preserve_original_error(state_info, 
     populate(state, "Diagnostic target", "0008")
     controller.openFor("ENGINE", 8, False)
     observed = InfoPublication(controller)
+    assert observed.reads is None
     workspace = object()
     panel = Mock()
     panel.parentItem.return_value = workspace
@@ -1907,6 +1939,9 @@ def test_info_observer_teardown_restores_lookup_and_releases_scope(records, inst
 
     from PySide6.QtCore import QCoreApplication, QEvent
     from pytrain_ui.qt.state_info_controller import StateInfoController
+
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
 
     _app, _states = records
@@ -1919,6 +1954,7 @@ def test_info_observer_teardown_restores_lookup_and_releases_scope(records, inst
     if instance_hook:
         controller._publish = prior_hook
     observed = InfoPublication(controller)
+    assert observed.reads is not None
     controller.openFor("ENGINE", 8, False)
     loader._timer.stop()
     loader._start()
@@ -1936,6 +1972,8 @@ def test_info_observer_teardown_restores_lookup_and_releases_scope(records, inst
         assert vars(controller)["_publish"] is prior_hook
     else:
         assert "_publish" not in vars(controller)
+        # Inspect the actual bound method after restoring its original class hook.
+        # noinspection PyUnresolvedReferences
         assert controller._publish.__func__ is StateInfoController._publish
     assert not observed.current("ENGINE", 8, None)
     with pytest.raises(AssertionError, match="observer was retired"):
@@ -1966,6 +2004,7 @@ def test_info_observer_teardown_rejects_an_unreturned_selected_worker(records, m
     loader = controller._snapshot_loader
     loader._submit = jobs.append
     observed = InfoPublication(controller)
+    assert observed.reads is not None
     controller.openFor("ENGINE", 8, False)
     loader._timer.stop()
     loader._start()
@@ -2001,6 +2040,7 @@ def test_info_observer_restores_hooks_after_a_failed_terminal_read(records):
     failed_read = Mock(side_effect=OSError("Controlled read failure"))
     loader._read = failed_read
     observed = InfoPublication(controller)
+    assert observed.reads is not None
     controller.openFor("ENGINE", 8, False)
     loader._timer.stop()
     loader._start()
@@ -2031,12 +2071,15 @@ def test_info_observer_reports_false_disconnect_after_restoring_scope(records, m
     _app, _states = records
     controller = StateInfoController(background_refresh=True, action_submit=inline_action)
     observed = InfoPublication(controller)
+    assert observed.reads is not None
     loader, ready = controller._snapshot_loader, controller._snapshot_loader.ready
     disconnect = Mock(side_effect=lambda callback: (ready.disconnect(callback), False)[1])
     proxy = Mock()
     proxy.disconnect = disconnect
     proxy.connect = ready.connect
     with monkeypatch.context() as scoped:
+        # Replace the real runtime-owned callback at this deliberate test seam.
+        # noinspection PyUnresolvedReferences
         scoped.setattr(loader, "ready", proxy)
         with pytest.raises(AssertionError, match="disconnect returned False"):
             observed.close()

@@ -9,10 +9,11 @@
 """Record transactions preserve targets and drafts without waiting on Qt."""
 
 from threading import Event, get_ident
-from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -32,16 +33,8 @@ from pytrain_ui.qt.background_tasks import BackgroundTasks
 from pytrain_ui.qt.ops_controller import OpsController
 from pytrain_ui.qt.state_info_controller import StateInfoController
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
-from tests.ui.worker_return_receipts import TaskResultReceipt
+from tests.ui.worker_return_receipts import TaskResultReceipt, cleanup_owned
 from tests.ui.native_deck_support import run_native_program
-
-
-def wait_for(app, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.002)
-    assert predicate()
 
 
 @pytest.fixture
@@ -79,6 +72,7 @@ def test_background_transactions_keep_fifo_and_deliver_results_on_owner_thread(r
     entered, release, sent = Event(), Event(), Event()
     calls, results = [], []
     tasks = BackgroundTasks()
+    receipt = None
 
     def first():
         calls.append((1, get_ident()))
@@ -98,18 +92,24 @@ def test_background_transactions_keep_fifo_and_deliver_results_on_owner_thread(r
         tasks.submit(first, complete)
         tasks.submit(second, complete)
         assert entered.wait(1) and not sent.is_set()
+        receipt = TaskResultReceipt(tasks)
         app.processEvents()
         release.set()
-        wait_for(app, lambda: len(results) == 2)
+        receipt.deliver(timeout=2)
+        assert len(results) == 2
         assert [number for number, _ in calls] == [1, 2]
         assert all(thread != get_ident() for _, thread in calls)
         assert results[0] == ("first", None, get_ident())
         assert results[1][0] is None and str(results[1][1]) == "offline" and results[1][2] == get_ident()
     finally:
-        release.set()
-        tasks.close()
-        tasks._worker.join(1)
-        assert not tasks._worker.is_alive()
+
+        def returned():
+            tasks._worker.join(1)
+            assert not tasks._worker.is_alive()
+
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
+        cleanup_owned(release.set, tasks.close, returned, lambda: receipt.restore() if receipt is not None else None)
 
 
 @pytest.mark.parametrize("action", ["field", "identity", "create", "add", "address", "read"])
@@ -160,7 +160,7 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
         assert controller.property("model")["tmccId"] == 9
         assert not controller.property("model")["busy"]
         release.set()
-        wait_for(app, receipt.retired)
+        receipt.deliver(timeout=2)
         assert sent.is_set()
         assert controller.property("model")["tmccId"] == 9 and not completed
         assert threads and all(thread != get_ident() for thread in threads)
@@ -173,24 +173,39 @@ def test_info_transactions_return_before_delivery_and_ignore_completion_after_na
         release.set()
         controller.shutdown()
         if receipt is not None:
-            receipt.close(lambda predicate: wait_for(app, predicate))
+            receipt.close(timeout=2)
 
 
 def test_info_save_failure_preserves_fields_and_allows_retry(records, monkeypatch):
     app, _ = records
     controller = StateInfoController()
+    assert controller.thread() == app.thread()
     controller.openFor("ACC", 8, False, "TMCC")
     monkeypatch.setattr(BaseReq, "process_sync_reqs", Mock(side_effect=OSError("offline")))
     try:
-        assert controller.saveAccessoryIdentity({"name": "Keep this draft"})
-        wait_for(app, lambda: not controller.property("model")["busy"])
+        with_observer = TaskResultReceipt(
+            controller._tasks, submit=lambda: controller.saveAccessoryIdentity({"name": "Keep this draft"})
+        )
+        try:
+            assert with_observer.submission_result
+            with_observer.deliver(timeout=2)
+            assert not controller.property("model")["busy"]
+        finally:
+            with_observer.restore()
         assert controller.property("model")["editable"]
         assert "offline" in controller.property("model")["status"]
         assert controller.property("model")["tmccId"] == 8
         delivered = Mock()
         monkeypatch.setattr(BaseReq, "process_sync_reqs", delivered)
-        assert controller.saveAccessoryIdentity({"name": "Keep this draft"})
-        wait_for(app, lambda: not controller.property("model")["busy"])
+        with_observer = TaskResultReceipt(
+            controller._tasks, submit=lambda: controller.saveAccessoryIdentity({"name": "Keep this draft"})
+        )
+        try:
+            assert with_observer.submission_result
+            with_observer.deliver(timeout=2)
+            assert not controller.property("model")["busy"]
+        finally:
+            with_observer.restore()
         delivered.assert_called_once()
         assert {row["key"]: row["value"] for row in controller.property("model")["identity"]} == {
             "name": "Keep this draft",
@@ -236,7 +251,7 @@ def test_ops_transactions_return_while_delivery_is_blocked_and_close_does_not_jo
         controller.close()
         assert not sent.is_set()
         release.set()
-        wait_for(app, receipt.retired)
+        receipt.deliver(timeout=2)
         assert sent.is_set()
         assert not completions
         assert all(thread != get_ident() for thread in threads)
@@ -244,7 +259,7 @@ def test_ops_transactions_return_while_delivery_is_blocked_and_close_does_not_jo
         release.set()
         controller.close()
         if receipt is not None:
-            receipt.close(lambda predicate: wait_for(app, predicate))
+            receipt.close(timeout=2)
 
 
 # Verify a real editor's close and the other pane while identity writes are blocked.
@@ -253,23 +268,18 @@ TRANSACTION_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event
-from time import monotonic, sleep
 from PySide6.QtQml import QQmlEngine
 from pytrain.pdi.base_req import BaseReq
-from tests.ui.native_deck_support import wait_for_native_target
+from tests.ui.native_snapshot_steps import SnapshotScenario, snapshot_idle, NativeTargetStep
 from tests.ui.worker_return_receipts import TaskResultReceipt, cleanup_owned
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
 applications=[]
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
     entered,release,done=Event(),Event(),Event()
     def checks():
+        return SnapshotScenario(steps())
+    def steps():
         receipt = None
         window=native_window(app, 'deck')
         try:
@@ -294,18 +304,23 @@ def factory(argv):
                         return close
                     owner = owner.parentItem()
                 return None
-            wait_until(lambda: bool(info.model.get("editable")))
-            wait_for_native_target(window, current_info_close)
+            yield snapshot_idle((info._snapshot_loader, info._availability_loader))
+            assert bool(info.model.get("editable"))
+            target = NativeTargetStep(window, current_info_close)
+            yield target
             def transport(*_args,**_kwargs):
                 entered.set()
                 assert release.wait(8)
                 done.set()
             with patch.object(BaseReq,"process_sync_reqs",transport):
                 assert info.edit("name","Queued locomotive")
-                wait_until(entered.is_set)
+                assert entered.wait(3)
+                assert entered.is_set()
                 assert info.model["busy"]
                 receipt = TaskResultReceipt(info._tasks)
-                close, _point = wait_for_native_target(window, current_info_close)
+                target = NativeTargetStep(window, current_info_close)
+                yield target
+                close, _point = target.result
                 assert close is not None and close.isVisible() and close.isEnabled()
                 QTest.mouseClick(window,Qt.LeftButton,pos=close.mapToScene(close.boundingRect().center()).toPoint())
                 assert not pane.workspace.property("stateInfoVisible")
@@ -314,14 +329,15 @@ def factory(argv):
                 assert deck.right.workspace.property("activeScope")=="ROUTE"
                 assert not done.is_set() and not window.grabWindow().isNull()
                 release.set()
-                wait_until(receipt.retired)
+                receipt.deliver(timeout=3)
+                assert receipt.retired()
                 assert done.is_set()
                 assert not pane.workspace.property("stateInfoVisible") and info.model=={}
         except BaseException:
             traceback.print_exc()
             failures.append(True)
         finally:
-            cleanup_owned(release.set, lambda: receipt.close(wait_until) if receipt is not None else None,
+            cleanup_owned(release.set, lambda: receipt.close(timeout=3) if receipt is not None else None,
                           window.close, app.quit)
     when_native_ready(app, checks,
                       window_query=lambda: native_window(app, 'deck'),
@@ -351,6 +367,8 @@ def test_route_completion_does_not_discard_later_draft_changes(records, monkeypa
 
     monkeypatch.setattr(BaseReq, "process_sync_reqs", transport)
     controller = OpsController(CommandScope.ROUTE)
+    assert controller.thread() == app.thread()
+    receipt = None
     finished = Mock()
     controller.editFinished.connect(finished)
     try:
@@ -360,14 +378,17 @@ def test_route_completion_does_not_discard_later_draft_changes(records, monkeypa
         assert controller.saveRouteBuilder("New route", "7") == ""
         assert entered.wait(1)
         assert controller.addRouteComponent("SWITCH", 9) == ""
+        receipt = TaskResultReceipt(controller._tasks)
         release.set()
-        wait_for(app, lambda: not controller.editBusy)
+        receipt.deliver(timeout=2)
+        assert not controller.editBusy
         assert sent.is_set() and controller.routeBuilderOpen
         assert [row["tmccId"] for row in controller.property("routeComponents")] == [8, 9]
         finished.assert_not_called()
     finally:
-        release.set()
-        controller.close()
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
+        cleanup_owned(release.set, controller.close, lambda: receipt.restore() if receipt is not None else None)
 
 
 @pytest.mark.parametrize("mismatch", [None, "workspace", "controller", "record", "view_owner", "closed"])
@@ -397,5 +418,6 @@ def test_actual_editor_admission_rejects_stale_graph_or_unbound_body(mismatch):
     elif mismatch == "closed":
         properties["stateInfoVisible"] = False
     namespace = {"pane": pane, "workspace": workspace, "info": info, "visual_named": lambda *_args: close}
+    assert isinstance(selected, ast.FunctionDef)
     exec(compile(ast.Module(body=[selected], type_ignores=[]), "<actual editor admission>", "exec"), namespace)
     assert namespace["current_info_close"]() is (close if mismatch is None else None)

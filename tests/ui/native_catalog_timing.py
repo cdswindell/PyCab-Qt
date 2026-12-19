@@ -83,10 +83,10 @@ class NativeCatalogReads:
         loader._read, loader._submit = read, submit
 
     @staticmethod
-    def _wait(predicate: Callable[[], bool]):
+    def _wait(predicate: Callable[[], bool], *, timeout: float = 2):
         from PySide6.QtCore import QCoreApplication
 
-        deadline = monotonic() + 2
+        deadline = monotonic() + timeout
         while not predicate() and monotonic() < deadline:
             QCoreApplication.processEvents()
             sleep(0.002)
@@ -118,18 +118,29 @@ class NativeCatalogReads:
         selected = self.pending.get(controller)
         if selected is None:
             return
+        assert isinstance(selected, dict)
         if any(change.scope == selected["scope"] and change.address == selected["address"] for change in changes):
             _loader, reads = self.records[controller]
             selected["checkpoint"] = len(reads.requests)
             selected["applied"] = True
 
     def settle(self):
+        from PySide6.QtCore import QCoreApplication, QEvent
+
         selected = tuple(self.pending.items())
+        deadline = monotonic() + 2
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
         self._wait(
-            lambda: all(
-                record["applied"] and self.current(controller, record["checkpoint"]) for controller, record in selected
-            )
+            lambda: all(selected_record["applied"] for _owner, selected_record in selected),
+            timeout=max(0, deadline - monotonic()),
         )
+        for controller, record in selected:
+            assert record["applied"], "The originating invalidation did not reach its owner"
+            loader, reads = self.records[controller]
+            reads.settle(loader, timeout=max(0, deadline - monotonic()))
+            assert self.current(controller, record["checkpoint"]), (
+                "The originating automatic snapshot publication did not finish"
+            )
         self.pending.clear()
 
     def close(self):

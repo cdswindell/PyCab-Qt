@@ -10,6 +10,8 @@
 
 from threading import Event
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -67,7 +69,6 @@ def test_observed_failure_is_rethrown_and_cannot_be_a_completion(phase):
 WHOLE_REQUEST_CHILD = r"""
 import sys
 from threading import Event, Thread, get_ident
-from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -91,11 +92,10 @@ last_entered,last_release=Event(),Event()
 last_release.set()
 held,release=Event(),Event()
 closed_at=[]
-def wait(predicate):
-    end=monotonic()+3
-    while not predicate() and monotonic()<end:
-        app.processEvents()
-    assert predicate(), 'Controlled snapshot phase did not complete'
+def start_scheduled_read():
+    assert loader._timer.isActive(), 'The selected refresh did not schedule its actual timer'
+    loader._timer.stop()
+    loader._timer.timeout.emit()
 def detached(value):
     request=receipts.current
     if value is state: request.component_entered.set()
@@ -119,8 +119,11 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
     holder=None
     try:
         loader.refresh()
-        wait(lambda:len(receipts.requests)==1 and receipts.worker_returned(receipts.requests[0])
-             and receipts.delivered(receipts.requests[0]))
+        start_scheduled_read()
+        assert len(receipts.requests)==1
+        receipts.wait_returned((receipts.requests[0],),timeout=3)
+        QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
+        assert len(receipts.requests)==1 and receipts.worker_returned(receipts.requests[0]) and receipts.delivered(receipts.requests[0])
         prior=receipts.requests[0]
         def hold():
             with state.synchronizer:
@@ -132,12 +135,16 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
         last_release.clear()
         checkpoint=len(receipts.requests)
         loader.refresh()
-        wait(lambda:len(receipts.requests)==checkpoint+1 and receipts.requests[-1].component_entered.is_set())
+        start_scheduled_read()
+        assert len(receipts.requests)==checkpoint+1
+        assert receipts.requests[-1].component_entered.wait(3)
+        assert len(receipts.requests)==checkpoint+1 and receipts.requests[-1].component_entered.is_set()
         selected=receipts.requests[-1]
         assert selected is not prior and receipts.worker_complete(prior) and receipts.delivered(prior)
         assert not selected.component_finished.is_set() and not receipts.worker_complete(selected)
         release.set()
-        wait(last_entered.is_set)
+        assert last_entered.wait(3)
+        assert last_entered.is_set()
         assert selected.component_finished.is_set()
         assert not selected.read_finished.is_set() and not receipts.worker_complete(selected)
         assert not receipts.delivered(selected)
@@ -147,7 +154,8 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
             closed_at.append(get_ident())
             assert loader._closed.is_set() and not receipts.worker_complete(selected)
         last_release.set()
-        wait(lambda:receipts.worker_returned(selected))
+        receipts.wait_returned((selected,),timeout=3)
+        assert receipts.worker_returned(selected)
         # Drain only this loader's already-posted completion calls, after the
         # selected worker returned; no global/unrelated-job quiescence is used.
         QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
@@ -156,7 +164,7 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
             receipts.assert_discarded(selected)
             assert not receipts.delivered(selected)
         else:
-            wait(lambda:receipts.delivered(selected))
+            assert receipts.delivered(selected)
             assert not loader._pending and not loader._timer.isActive()
         print('WHOLE_CURRENT_SNAPSHOT_OK',mode,flush=True)
     finally:
@@ -165,7 +173,8 @@ with patch.object(ComponentStateStore,'get',return_value=store), \
             holder.join(1)
             assert not holder.is_alive(), "The controlled state-lock holder must return"
         loader.close()
-        wait(lambda:all(receipts.worker_returned(request) for request in receipts.requests))
+        receipts.wait_returned(receipts.requests,timeout=3)
+        assert all(receipts.worker_returned(request) for request in receipts.requests)
         destroyed=[]
         loader.destroyed.connect(lambda:destroyed.append(get_ident()))
         loader.deleteLater()
@@ -238,9 +247,13 @@ def test_whole_thread_or_future_return_excludes_its_completed_inner_body(executo
         selected = receipts.requests[0]
         assert receipts.worker_complete(selected)
         assert not receipts.worker_returned(selected)
+        with pytest.raises(AssertionError, match="whole submitted call did not return"):
+            receipts.wait_returned((selected,), timeout=0)
         release.set()
+        receipts.wait_returned((selected,), timeout=1)
         if executor is not None:
             futures[0].result(timeout=1)
+            assert selected.worker_thread is not None
             assert selected.worker_thread.is_alive(), "The executor thread remains reusable after this job"
             assert receipts.worker_returned(selected), "Future return must not require pool-thread exit"
     finally:
@@ -297,3 +310,42 @@ def test_completed_or_cancelled_noop_future_does_not_prove_selected_call_return(
     receipts.submit(receipts.read)
     assert not receipts.worker_returned(receipts.requests[0])
     assert not receipts.worker_complete(receipts.requests[0])
+    with pytest.raises(AssertionError, match="selected body did not finish"):
+        receipts.wait_returned(receipts.requests, timeout=0)
+
+
+# Exercise the real scheduler and queued apply seam, without manufacturing results.
+# noinspection PyProtectedMember
+@pytest.mark.parametrize("fault", ["missing-timer", "missing-apply", None])
+def test_capture_sequence_rejects_missing_schedule_or_owner_application(monkeypatch, fault):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from pytrain_ui.qt.snapshot_loader import SnapshotLoader
+
+    application = QCoreApplication.instance() or QCoreApplication([])
+    value = object()
+    loader = SnapshotLoader(lambda: value, submit=lambda work: work())
+    receipts = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    loader._read, loader._submit = receipts.read, receipts.submit
+    loader.ready.connect(receipts.published)
+    if fault == "missing-timer":
+        # Replace the real runtime-owned callback at this deliberate test seam.
+        # noinspection PyUnresolvedReferences
+        monkeypatch.setattr(loader._timer, "start", Mock())
+    if fault == "missing-apply":
+        assert loader._completed.disconnect(loader._apply) is not False
+    loader.refresh()
+    try:
+        if fault is None:
+            receipts.settle(loader)
+            assert len(receipts.requests) == 1
+            assert receipts.requests[0].result is value
+            assert receipts.delivered(receipts.requests[0])
+        else:
+            with pytest.raises(AssertionError):
+                receipts.settle(loader)
+            assert not receipts.publications
+    finally:
+        loader.close()
+        QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
+        assert application is QCoreApplication.instance()

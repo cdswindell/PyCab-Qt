@@ -11,11 +11,13 @@
 from dataclasses import replace
 import json
 import sys
-from threading import Event, Lock, Thread, get_ident
-from time import perf_counter, sleep
+from threading import Event, Lock, Semaphore, Thread, get_ident
+from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -31,18 +33,19 @@ from pytrain_ui.qt.launch_controller import LaunchPadController
 from pytrain_ui.qt.snapshot_loader import SnapshotLoader
 from tests.ui.test_qt_deck import DECK_CHILD
 from tests.ui.native_deck_support import run_native_program
-from tests.ui.test_qt_info_snapshot import wait_for
+from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_record_transactions import records as records
 from tests.ui.populated_response_scenario import POPULATED_RESPONSE_CHILD
 from tests.ui.worker_return_receipts import WorkerReturns, cleanup_owned, owner_waits_forbidden
 
 
 def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_flight(records):
-    app, _states = records
+    _app, _states = records
     reads, results, active, peak = [], [], [], []
     releases = []
     gate_lock = Lock()
     closing, expired = Event(), Event()
+    entered = Semaphore(0)
     workers = WorkerReturns()
     owner = get_ident()
 
@@ -56,6 +59,7 @@ def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_fligh
             releases.append(gate)
             if closing.is_set():
                 gate.set()
+        entered.release()
         try:
             if not gate.wait(2):
                 expired.set()
@@ -66,16 +70,14 @@ def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_fligh
 
     loader = SnapshotLoader(read, publish_intermediate=True, submit=workers.submit)
     loader.ready.connect(results.append)
+    observation = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    loader._read, loader._submit = observation.read, observation.submit
+    observation_publications = []
+    loader.ready.connect(observation_publications.append)
     timer = QTimer()
     timer.setInterval(2)
     timer.timeout.connect(loader.refresh)
     deadline = perf_counter() + 2
-
-    def wait_phase(predicate):
-        while not predicate() and perf_counter() < deadline:
-            app.processEvents()
-            sleep(0.002)
-        assert predicate(), "Controlled live publication exceeded its original two-second watchdog"
 
     def release_all():
         closing.set()
@@ -86,12 +88,23 @@ def test_continuous_invalidations_publish_progress_and_keep_one_capture_in_fligh
     try:
         timer.start()
         for index in range(6):
-            wait_phase(lambda: len(releases) > index)
+            assert timer.isActive() and timer.interval() == 2
+            timer.timeout.emit()
+            assert loader._timer.isActive(), "The actual invalidation must schedule its capture"
+            loader._timer.stop()
+            loader._timer.timeout.emit()
+            assert entered.acquire(timeout=max(0, deadline - perf_counter()))
+            assert len(releases) > index
             # Explicitly invalidate this still-held read; no 25ms/2ms race decides it.
             loader.refresh()
             assert len(results) == index
             releases[index].set()
-            wait_phase(lambda: len(results) >= index + 1)
+            observation.wait_returned((observation.requests[index],), timeout=max(0, deadline - perf_counter()))
+            from PySide6.QtCore import QCoreApplication, QEvent
+
+            QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
+            assert len(results) >= index + 1
+            assert observation_publications[-1] == observation.requests[index].result
         assert timer.isActive(), "Publication must progress before the feedback stream ends"
         assert results == sorted(set(results))
         assert peak and max(peak) == 1
@@ -140,7 +153,11 @@ def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypat
         assert held.wait(1)
         for _ in range(1000):
             controller.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-        wait_for(app, entered.is_set)
+        loader = controller._live_loader
+        assert loader._timer.isActive()
+        loader._timer.stop()
+        loader._timer.timeout.emit()
+        assert entered.wait(2)
         assert controller.property("model")["available"]
         with owner_waits_forbidden(events=(release,), workers=(*workers.workers, holder)):
             controller.togglePower()
@@ -151,7 +168,7 @@ def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypat
                 controller.close()
         assert not expired.is_set(), "The GUI must return before the held-state watchdog expires"
         release.set()
-        wait_for(app, finished.is_set)
+        assert finished.wait(2)
         assert threads and all(thread != get_ident() for thread in threads)
     finally:
 
@@ -162,6 +179,8 @@ def test_launch_model_and_controls_do_not_wait_on_live_engine(records, monkeypat
         def unexpired():
             assert not expired.is_set()
 
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
         cleanup_owned(
             release.set,
             returned_holder,
@@ -428,7 +447,11 @@ def test_captured_foreign_ramp_claim_expires_without_another_packet(records, mon
     from pytrain_ui.qt import cab_snapshot
 
     now = [1000.0]
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(engine_state, "monotonic", lambda: now[0])
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(cab_snapshot, "monotonic", lambda: now[0])
 
     from pytrain.protocol.sequence.ramp_peer import RampClaim
@@ -446,7 +469,10 @@ def test_captured_foreign_ramp_claim_expires_without_another_packet(records, mon
     publications = []
     workers = WorkerReturns()
     # noinspection PyProtectedMember
-    cab.presentation_cache._loader._submit = workers.submit
+    loader = cab.presentation_cache._loader
+    reads = SnapshotReadReceipts(loader._read, workers.submit, loader._closed)
+    loader._read, loader._submit = reads.read, reads.submit
+    loader.ready.connect(reads.published)
     # noinspection PyProtectedMember
     cab.presentation_cache._loader.ready.connect(publications.append)
     try:
@@ -464,13 +490,11 @@ def test_captured_foreign_ramp_claim_expires_without_another_packet(records, mon
         # Deliver the actual deadline callback after advancing its injected clock.
         # noinspection PyProtectedMember
         cab.presentation_cache._claim_timer.timeout.emit()
-        wait_for(
-            app,
-            lambda: any(
-                snapshot is cab.presentation_cache.snapshot
-                and snapshot.frames[(CommandScope.ENGINE, 8)].state.claim_data is None
-                for snapshot in publications
-            ),
+        reads.settle(loader, timeout=2)
+        assert any(
+            snapshot is cab.presentation_cache.snapshot
+            and snapshot.frames[(CommandScope.ENGINE, 8)].state.claim_data is None
+            for snapshot in publications
         )
         assert changed.called
         assert not cab.property("rampActive")
@@ -480,23 +504,30 @@ def test_captured_foreign_ramp_claim_expires_without_another_packet(records, mon
         assert not timer.isActive(), "The expired final claim must stop its automatic timer"
         assert workers.workers, "Expiry must publish through the actual background capture"
     finally:
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
         cleanup_owned(cab.close, lambda: workers.returned() if workers.workers else None)
 
 
 def test_unchanged_accessory_capture_refreshes_operating_data_without_roster_notification(records):
     from pytrain_ui.qt.accessory_controller import AccessoryCatalogController
 
-    app, _states = records
+    _app, _states = records
     controller = AccessoryCatalogController(background_refresh=True)
     changed, operating, completed = Mock(), Mock(), Mock()
     controller.changed.connect(changed)
     controller.operatingChanged.connect(operating)
     # Observe the completed capture rather than depending on a fixed delay.
     # noinspection PyProtectedMember
-    controller._loader.ready.connect(completed)
+    loader = controller._loader
+    reads = SnapshotReadReceipts(loader._read, loader._submit, loader._closed)
+    loader._read, loader._submit = reads.read, reads.submit
+    loader.ready.connect(reads.published)
+    loader.ready.connect(completed)
     try:
         controller.reload()
-        wait_for(app, lambda: completed.called)
+        reads.settle(loader, timeout=2)
+        assert completed.called
         changed.assert_not_called()
         assert operating.called
     finally:

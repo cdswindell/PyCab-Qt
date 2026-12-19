@@ -10,8 +10,10 @@
 
 import ast
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.test_qt_deck import ADMIN_SCROLL_CHILD, PANEL_CHILD
@@ -211,6 +213,7 @@ def test_actual_drag_requires_new_movement_then_idle_then_display(mode):
             if isinstance(node, ast.Assert) and ast.unparse(node.test) == "flick.property('contentY') > 20"
         )
         with pytest.raises(AssertionError):
+            assert isinstance(assertion, ast.Assert)
             exec(
                 compile(ast.Module(body=[assertion], type_ignores=[]), "original drag displacement", "exec"),
                 dict(flick=c.flick, target="left", use_touch=False, start_on_button=True),
@@ -335,7 +338,9 @@ def routed_context(mode: str, side: str):
         ),
     ],
 )
-def test_real_router_and_pane_name_exact_originating_modal_display_calls(side, mode, commands, expected):
+def test_real_router_and_pane_name_exact_originating_modal_display_calls(
+    side: Literal["left", "right"], mode, commands, expected
+):
     from pytrain_ui.controls.steam_deck_input import DeckAction
 
     c = routed_context(mode, side)
@@ -349,7 +354,7 @@ def test_real_router_and_pane_name_exact_originating_modal_display_calls(side, m
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_engine_scope_modal_lcs_scrolls_display_without_retained_engine_admission(side):
+def test_engine_scope_modal_lcs_scrolls_display_without_retained_engine_admission(side: Literal["left", "right"]):
     from pytrain_ui.controls.steam_deck_input import DeckAction, CONFIG_SCROLL_RATE
 
     c = routed_context("lcs", side)
@@ -523,7 +528,10 @@ def test_actual_admin_hold_gate_never_admits_canceled_or_ineligible_command(stat
     import json
     from pathlib import Path
     from PySide6.QtCore import QCoreApplication, QEvent
-    from PySide6.QtQml import QJSEngine
+    from PySide6.QtQml import QJSEngine, QJSValue
+
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
     from tests.ui.test_haptic_display_sequences import qml_function
 
@@ -561,6 +569,7 @@ var pressGuard={cancel:function(){events.push('guard.cancel');}};
     }[state]
     try:
         result = engine.evaluate(script + setup + "trigger();JSON.stringify(events)")
+        assert isinstance(result, QJSValue)
         assert not result.isError(), result.toString()
         events = json.loads(result.toString())
         assert (["run", "RESTART", True] in events) == (state == "held")
@@ -579,7 +588,7 @@ var pressGuard={cancel:function(){events.push('guard.cancel');}};
 # Directional pad action names are exact router protocol keys.
 # noinspection SpellCheckingInspection
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_closed_route_picker_still_routes_back_in_blocked_builder(side):
+def test_closed_route_picker_still_routes_back_in_blocked_builder(side: Literal["left", "right"]):
     from pytrain_ui.controls.steam_deck_input import DeckAction
 
     c = routed_context("routeBuilder", side)
@@ -899,8 +908,10 @@ def test_admin_queued_apply_receipt_refuses_wrong_thread(name, arguments):
 @pytest.mark.parametrize("kind", ["status", "update", "network"])
 def test_registered_admin_override_receives_actual_queued_result_on_owner_thread(kind: str):
     from threading import Event, Thread
-    from time import monotonic
     from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread, Qt, Signal, Slot
+
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
 
     application = QCoreApplication.instance() or QCoreApplication([])
@@ -917,11 +928,11 @@ def test_registered_admin_override_receives_actual_queued_result_on_owner_thread
             self._update_check = lambda: "current"
             self._reading, self.updateStatus, self.reading = (), "old", {}
             if kind == "status":
-                self.statusReady.connect(self._apply_status, Qt.ConnectionType.QueuedConnection)
+                self.statusReady.connect(getattr(self, "_apply_status"), Qt.ConnectionType.QueuedConnection)
             elif kind == "update":
-                self.updateReady.connect(self._apply_update_status, Qt.ConnectionType.QueuedConnection)
+                self.updateReady.connect(getattr(self, "_apply_update_status"), Qt.ConnectionType.QueuedConnection)
             else:
-                self.networkReady.connect(self._apply, Qt.ConnectionType.QueuedConnection)
+                self.networkReady.connect(getattr(self, "_apply"), Qt.ConnectionType.QueuedConnection)
 
     namespace = dict(
         Slot=Slot,
@@ -947,9 +958,11 @@ def test_registered_admin_override_receives_actual_queued_result_on_owner_thread
     assert len(definition) == 1
     exec(compile(ast.Module(body=definition, type_ignores=[]), "actual registered Admin observer", "exec"), namespace)
     owner = namespace[class_name]()
+    assert isinstance(owner, ProducerOwner)
     reading = SimpleNamespace(as_map=lambda: {"address": "current"})
 
     def publish():
+        assert isinstance(owner, ProducerOwner)
         if kind == "status":
             owner.statusReady.emit(("current",))
         elif kind == "update":
@@ -963,9 +976,7 @@ def test_registered_admin_override_receives_actual_queued_result_on_owner_thread
     assert not worker.is_alive()
     assert not namespace["admin_publications"] and not namespace["network_publications"]
     try:
-        deadline = monotonic() + 1
-        while not (namespace["admin_publications"] or namespace["network_publications"]) and monotonic() < deadline:
-            application.processEvents()
+        QCoreApplication.sendPostedEvents(owner, QEvent.Type.MetaCall)
         assert namespace["network_publications"] if kind == "network" else namespace["admin_publications"]
         assert owner.thread() is application.thread()
     finally:
@@ -979,6 +990,9 @@ def test_actual_hint_binding_observes_status_publication_without_retarget(public
     from pathlib import Path
     from PySide6.QtCore import QCoreApplication, QEvent, QThread, QUrl, Slot
     from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    # PySide6 installs its matching shiboken6 binding dependency.
+    # noinspection PyPackageRequirements
     from shiboken6 import isValid
     from pytrain_ui.qt.admin_controller import AdminController
 

@@ -12,6 +12,8 @@ from textwrap import indent
 from threading import Event, get_ident
 from unittest.mock import Mock, call
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -61,6 +63,8 @@ def test_layout_follow_up_requires_actual_scheduling_before_capture(application,
         else:
             # Model a lost scheduler request at the actual timer boundary.
             # noinspection PyProtectedMember
+            # Replace the real runtime-owned callback at this deliberate test seam.
+            # noinspection PyUnresolvedReferences
             monkeypatch.setattr(loader._timer, "start", Mock())
             pending.deliver(selected)
         assert pending.receipts.delivered(selected)
@@ -168,28 +172,31 @@ def test_layout_live_read_is_coalesced_and_close_ignores_blocked_reader(
 # noinspection SpellCheckingInspection
 SNAPSHOT_FACTORY = r"""
 from threading import Event, Thread, get_ident
-from time import monotonic, sleep
 from pytrain_ui.qt.layout_controller import LayoutController
-from PySide6.QtCore import QCoreApplication,QEvent
+from PySide6.QtCore import QCoreApplication,QEvent,QObject,Signal
+from tests.ui.native_snapshot_steps import SnapshotScenario,SnapshotStep,snapshot_idle
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
 from tests.ui.test_qt_info_snapshot import require_release
+class CaptureCalls(QObject):
+    entered=Signal()
+calls=CaptureCalls()
 entered,release,armed,expired=Event(),Event(),Event(),Event()
 receipts=None
+halted=Event()
+original_capture=capture
+def capture(request,**kwargs):
+    original_capture(request,**kwargs)
+    if getattr(request,"is_halt",False): halted.set()
 completed=[]
 read_threads=[]
 original_read=LayoutController._read_live.__func__
 def capture_live(cls):
     if armed.is_set() and receipts is not None and receipts.current is not None:
         entered.set()
+        calls.entered.emit()
         read_threads.append(get_ident())
     return original_read(cls)
 applications=[]
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
 def app_factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
@@ -211,7 +218,7 @@ def app_factory(argv):
             panes=[named("layoutPane"+str(i),window.contentItem()) for i in (0,1)]
             controller=panes[0].property("controller")
             loader=controller._live_loader
-            wait_until(lambda:not loader._pending and not loader._dirty and not loader._timer.isActive())
+            yield snapshot_idle((loader,))
             receipts=SnapshotReadReceipts(loader._read,loader._submit,loader._closed)
             loader._read,loader._submit=receipts.read,receipts.submit
             loader.ready.connect(receipts.published)
@@ -219,7 +226,7 @@ def app_factory(argv):
             assert locked.wait(1)
             armed.set()
             controller.refresh()
-            wait_until(entered.is_set)
+            yield SnapshotStep(entered.is_set,(calls.entered,))
             assert len(receipts.requests)==1
             selected=receipts.requests[0]
             assert not receipts.worker_complete(selected)
@@ -229,12 +236,13 @@ def app_factory(argv):
             stop=named("layoutAllStop",panes[1])
             checkpoint=len(sent)
             QTest.mouseClick(window,Qt.LeftButton,pos=stop.mapToScene(stop.boundingRect().center()).toPoint())
-            wait_until(lambda: any(getattr(request,"is_halt",False) for request in sent[checkpoint:]))
+            assert halted.wait(3)
+            assert any(getattr(request,"is_halt",False) for request in sent[checkpoint:])
             assert not window.grabWindow().isNull() and not receipts.worker_complete(selected)
             window.close()
             assert not expired.is_set() and not receipts.worker_complete(selected)
             release.set()
-            wait_until(lambda:receipts.worker_returned(selected))
+            receipts.wait_returned((selected,),timeout=3)
             QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
             if loader._closed.is_set():
                 receipts.assert_discarded(selected)
@@ -253,10 +261,10 @@ def app_factory(argv):
                 assert not holder.is_alive()
             assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
+                receipts.wait_returned(receipts.requests,timeout=3)
             window.close()
             app.quit()
-    when_native_ready(app, checks,
+    when_native_ready(app, lambda:SnapshotScenario(checks()),
                       window_query=lambda: native_window(app, 'layout'),
                       on_failure=failures.append)
     return app

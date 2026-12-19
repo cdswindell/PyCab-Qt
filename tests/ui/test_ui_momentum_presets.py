@@ -12,6 +12,8 @@ from dataclasses import replace
 from threading import Event, get_ident
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
@@ -28,8 +30,26 @@ from pytrain_ui.adapters.state import PyTrainCabStateAdapter
 from pytrain_ui.qt.cab_commands import CabIntent, CommandCanceled
 from tests.ui.test_qt_cab_selection import selected_cab as selected_cab
 from tests.ui.test_qt_cab_snapshot import captured_cab as captured_cab
-from tests.ui.test_qt_info_snapshot import wait_for
+from tests.ui.test_qt_info_snapshot import PendingSnapshots
 from tests.ui.test_qt_record_transactions import records as records
+
+
+# Observe this cab's scheduled snapshot and exact owner application.
+# noinspection PyProtectedMember
+@pytest.fixture
+def momentum_reads(captured_cab):
+    app, _states, cab, _sender = captured_cab
+    pending = PendingSnapshots(cab.presentation_cache._loader)
+
+    def publish():
+        request = pending.start()
+        pending.returned(app, request)
+        pending.deliver(request)
+
+    try:
+        yield publish
+    finally:
+        pending.close(app)
 
 
 @pytest.mark.parametrize("scope", [CommandScope.ENGINE, CommandScope.TRAIN])
@@ -74,14 +94,15 @@ def test_momentum_editor_reads_confirmed_setting_instead_of_current_momentum(sel
         assert cab.momentum == current
 
 
-def test_momentum_preset_capture_and_packet_preparation_stay_off_gui(captured_cab, monkeypatch):
+def test_momentum_preset_capture_and_packet_preparation_stay_off_gui(captured_cab, monkeypatch, momentum_reads):
     app, states, cab, _sender = captured_cab
     state = states[CommandScope.ENGINE][8]
     state.comp_data.control_type = LEGACY_CONTROL_TYPE
     state.comp_data.momentum_tmcc = 0
     state.comp_data.momentum_setting_tmcc = 5
     cab.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: cab.mediumMomentum() == 5)
+    momentum_reads()
+    assert cab.mediumMomentum() == 5
     sent, threads = [], []
     done = Event()
     generate = EngineData.set_momentum
@@ -100,7 +121,7 @@ def test_momentum_preset_capture_and_packet_preparation_stay_off_gui(captured_ca
     monkeypatch.setattr(CommandReq, "send", deliver)
     monkeypatch.setattr(PdiReq, "send", deliver)
     cab.setMomentumPreset(2)
-    wait_for(app, done.is_set)
+    assert done.wait(2)
     assert sent[0].start == 0x17 and sent[0].data_bytes == b"\x24\x24"
     assert len(sent) == 2
     assert threads and all(thread != get_ident() for thread in threads)
@@ -108,7 +129,8 @@ def test_momentum_preset_capture_and_packet_preparation_stay_off_gui(captured_ca
     state.comp_data.momentum_tmcc = 2
     state.comp_data.momentum_setting_tmcc = 2
     cab.applyStateChanges(frozenset({StateChange(CommandScope.ENGINE, 8)}))
-    wait_for(app, lambda: cab.mediumMomentum() == 2)
+    momentum_reads()
+    assert cab.mediumMomentum() == 2
     assert cab.momentum == 2
 
 

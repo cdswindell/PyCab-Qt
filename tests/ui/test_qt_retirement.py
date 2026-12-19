@@ -9,10 +9,11 @@
 """State retirement never makes Qt wait for a state lock or another cleanup."""
 
 from threading import Event, Thread, get_ident
-from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -42,6 +43,8 @@ def retirement_threads(monkeypatch, held_gate):
         workers.append(worker)
         return worker
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(retirement_module, "Thread", create)
     yield workers
 
@@ -52,16 +55,10 @@ def retirement_threads(monkeypatch, held_gate):
     cleanup_owned(*(lambda worker=worker: returned(worker) for worker in workers))
 
 
-def wait_for(predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        sleep(0.002)
-    assert predicate()
-
-
 def test_retirement_is_independent_nonjoining_and_keeps_failed_ownership_for_retry(
     held_gate,
     caplog,
+    retirement_threads,
 ):
     entered, release, unblocked, retried = Event(), Event(), Event(), Event()
     release = held_gate()
@@ -88,18 +85,25 @@ def test_retirement_is_independent_nonjoining_and_keeps_failed_ownership_for_ret
         workers.retire(second)
         assert unblocked.wait(1), "A blocked state must not prevent another resource from retiring"
         workers.retire(failed)
-        wait_for(lambda: "retirement failed" in caplog.text)
+        # The exact failed attempt must return before retry can be admitted.
+        assert len(retirement_threads) == 3
+        for worker in retirement_threads[1:]:
+            worker.join(2)
+            assert not worker.is_alive()
+        assert "retirement failed" in caplog.text
         assert workers.pending_count >= 2
 
-        def retry_failed():
-            workers.retry()
-            return retried.is_set()
-
-        wait_for(retry_failed)
+        workers.retry()
+        assert len(retirement_threads) == 4
+        retirement_threads[-1].join(2)
+        assert not retirement_threads[-1].is_alive()
+        assert retried.is_set()
         assert len(attempts) == 2 and all(thread != get_ident() for thread in [*attempts, *threads])
         assert not release.is_set()
         release.set()
-        wait_for(lambda: workers.pending_count == 0)
+        retirement_threads[0].join(2)
+        assert not retirement_threads[0].is_alive()
+        assert workers.pending_count == 0
     finally:
         release.set()
 
@@ -170,7 +174,6 @@ from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 from tests.ui.worker_return_receipts import cleanup_owned
 from tests.ui.test_qt_command_sender import held_gate as held_gate
 from pytrain_ui.qt import retirement as retirement_module
-from time import monotonic, sleep
 from PySide6.QtQml import QQmlEngine
 applications=[]
 retirement_workers=[]
@@ -180,12 +183,6 @@ def observed_retirement_thread(*args,**kwargs):
     retirement_workers.append(selected)
     return selected
 retirement_module.Thread=observed_retirement_thread
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)

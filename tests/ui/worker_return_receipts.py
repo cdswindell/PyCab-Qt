@@ -11,6 +11,7 @@
 from collections.abc import Callable
 import sys
 from threading import Event, Thread
+from time import monotonic
 from typing import cast
 
 
@@ -102,22 +103,32 @@ def owner_waits_forbidden(*, events=(), workers=()):
 class TaskResultReceipt:
     """Observe the production worker's post-return release and owner retirement."""
 
-    def __init__(self, tasks):
-        # The selected request's work is already held; tokens are scalar identities.
+    def __init__(self, tasks, *, submit=None):
+        # Capture held work, or install the observer before a fast submission.
         self.tasks = tasks
-        self.tokens = tuple(tasks._jobs)
-        assert self.tokens, "No selected transaction was submitted"
+        existing = tuple(tasks._jobs)
+        self.tokens = existing if submit is None else ()
+        if submit is None:
+            assert self.tokens, "No selected transaction was submitted"
         self.released = {}
+        self.arrivals = {token: Event() for token in self.tokens}
         original = tasks._state.results
         receipt = self
 
         class Results:
+            # This plain observer reads the original transaction ownership ledger.
+            # noinspection PyProtectedMember
             @staticmethod
             def put(item, *args, **kwargs):
                 token, _value, _error, released = item
-                if token in receipt.tokens:
+                selected = token in receipt.tokens or token in receipt.tasks._jobs
+                if selected:
                     receipt.released[token] = released
-                return original.put(item, *args, **kwargs)
+                    receipt.arrivals.setdefault(token, Event())
+                result = original.put(item, *args, **kwargs)
+                if selected:
+                    receipt.arrivals[token].set()
+                return result
 
             @staticmethod
             def get_nowait():
@@ -126,6 +137,16 @@ class TaskResultReceipt:
         self.original = original
         self.observer = Results()
         tasks._state.results = self.observer
+        if submit is not None:
+            try:
+                self.submission_result = submit()
+                self.tokens = tuple(token for token in tasks._jobs if token not in existing)
+                assert self.tokens, "The observed call did not submit a selected transaction"
+                for token in self.tokens:
+                    self.arrivals.setdefault(token, Event())
+            except BaseException:
+                self.restore()
+                raise
 
     def retired(self) -> bool:
         return all(
@@ -137,13 +158,56 @@ class TaskResultReceipt:
         if self.tasks._state.results is self.observer:
             self.tasks._state.results = self.original
 
-    def close(self, wait) -> None:
+    def deliver(self, timeout=2) -> None:
+        """Wait for actual queue publication/reference release, then deliver on Qt."""
+        from PySide6.QtCore import QCoreApplication
+
+        deadline = monotonic() + timeout
+        for token in self.tokens:
+            assert self.arrivals[token].wait(max(0, deadline - monotonic())), "The selected result was not queued"
+            assert self.released[token].wait(max(0, deadline - monotonic())), "Worker references were not released"
+        if not self.retired():
+            application = QCoreApplication.instance()
+            assert application is not None
+            pump = getattr(application, "_pycab_completion_pump")
+            assert pump.timer.isActive(), "The production completion pump was not scheduled"
+            pump.timer.timeout.emit()
+        assert self.retired(), "The selected transactions were not retired on their owner"
+
+    def close(self, *, timeout=2) -> None:
         def returned_if_closed():
             if self.tasks._state.closed.is_set():
                 self.tasks._worker.join(1)
                 assert not self.tasks._worker.is_alive(), "The closed transaction worker must return"
 
-        _complete_cleanup((lambda: wait(self.retired), self.restore, returned_if_closed))
+        _complete_cleanup((lambda: self.deliver(timeout), self.restore, returned_if_closed))
+
+
+class TransactionCalls:
+    """Observe real submissions before fast work, including owner-triggered follow-ups."""
+
+    def __init__(self, tasks):
+        self.tasks = tasks
+        self.receipts = []
+
+    def submit(self, work, completed):
+        receipt = TaskResultReceipt(self.tasks, submit=lambda: self.tasks.submit(work, completed))
+        self.receipts.append(receipt)
+        return receipt.submission_result
+
+    def deliver(self, *, timeout=2):
+        deadline = monotonic() + timeout
+        try:
+            index = 0
+            while index < len(self.receipts):
+                receipt = self.receipts[index]
+                receipt.deliver(timeout=max(0, deadline - monotonic()))
+                index += 1
+        finally:
+            self.restore()
+
+    def restore(self):
+        _complete_cleanup(tuple(receipt.restore for receipt in reversed(self.receipts)))
 
 
 def cleanup_owned(*operations) -> None:

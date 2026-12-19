@@ -10,9 +10,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Thread, get_ident
-from time import monotonic, sleep
 from unittest.mock import Mock
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -31,16 +32,9 @@ from pytrain_ui.qt import state_info_controller as module
 from pytrain_ui.qt.state_info_controller import StateInfoController
 from pytrain_ui.qt.state_snapshot import detached_state
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.worker_return_receipts import TransactionCalls, TaskResultReceipt, WorkerReturns, cleanup_owned
 from tests.ui.test_qt_deck import BUTTON_CHILD, DECK_CHILD
 from tests.ui.test_qt_record_transactions import records as records
-
-
-def wait_for(app, predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.002)
-    assert predicate()
 
 
 def require_release(release, expired, timeout):
@@ -84,14 +78,15 @@ class PendingSnapshots:
 
     def start(self):
         assert not self.loader._pending
+        assert self.loader._timer.isActive(), "The actual snapshot refresh did not schedule its timer"
         self.loader._timer.stop()
         checkpoint = len(self.receipts.requests)
-        self.loader._start()
+        self.loader._timer.timeout.emit()
         assert len(self.receipts.requests) == checkpoint + 1
         return self.receipts.requests[checkpoint]
 
-    def returned(self, app, request):
-        wait_for(app, lambda: self.receipts.worker_returned(request))
+    def returned(self, _app, request):
+        self.receipts.wait_returned((request,), timeout=2)
         assert request.read_finished.is_set() and request.worker_finished.is_set()
         assert self.receipts.worker_returned(request)
 
@@ -102,12 +97,9 @@ class PendingSnapshots:
         assert value is request.result and error is None
         self.loader._apply(value, error)
 
-    def close(self, app):
+    def close(self, _app):
         self.loader.close()
-        wait_for(
-            app,
-            lambda: all(self.receipts.worker_returned(request) for request in self.receipts.requests),
-        )
+        self.receipts.wait_returned(self.receipts.requests, timeout=2)
         assert all(self.receipts.worker_complete(request) for request in self.receipts.requests)
         while self.results:
             value, error = self.results.pop(0)
@@ -137,17 +129,24 @@ def test_background_info_publishes_same_model_as_inline_reader(records, scope, k
     app, _states = records
     inline = StateInfoController()
     background = StateInfoController(background_refresh=True)
+    # Observe the real loader scheduled by opening this view.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(background._snapshot_loader)
     try:
         inline.openFor(scope, 8, False, kind)
         expected = dict(inline.property("model"))
         background.openFor(scope, 8, False, kind)
-        wait_for(app, lambda: background.property("model") == expected)
+        request = pending.start()
+        pending.returned(app, request)
+        pending.deliver(request)
+        assert background.property("model") == expected
         assert background.needsEngineRecord(8) is False
         assert background.needsEngineRecord(7) is True
         assert background.accessoryAddressStatus(8) == "existing"
     finally:
         inline.shutdown()
         background.shutdown()
+        pending.close(app)
 
 
 @pytest.mark.parametrize("close_pending", [False, True])
@@ -245,6 +244,9 @@ def test_stale_read_cannot_overwrite_a_newer_engine_draft_edit(records):
         controller.refresh(False)
         selected = pending.start()
         pending.returned(app, selected)
+        # This is the actual reader context, not an arbitrary stand-in model.
+        # noinspection PyProtectedMember
+        assert isinstance(selected.result, module._InfoReadContext)
         assert selected.result.model["identity"][0]["value"] == "First draft"
         assert not pending.receipts.delivered(selected)
         assert controller.edit("name", "Newest draft")
@@ -277,6 +279,9 @@ def test_queued_info_result_cannot_replace_a_different_or_closed_view(records, c
         controller.openFor("ENGINE", 8, False)
         selected = pending.start()
         pending.returned(app, selected)
+        # This is the actual reader context, not an arbitrary stand-in model.
+        # noinspection PyProtectedMember
+        assert isinstance(selected.result, module._InfoReadContext)
         assert selected.result.model["tmccId"] == 8
         if closed:
             controller.shutdown()
@@ -346,7 +351,12 @@ def test_missing_accessory_identity_is_requested_once_per_view_outside_qt(record
 def test_clear_and_deletion_validation_never_lookup_live_state_on_qt(records, monkeypatch, clear_first):
     app, states = records
     state = states[CommandScope.ENGINE][8]
-    controller = StateInfoController(background_refresh=True)
+    workers = WorkerReturns()
+    controller = StateInfoController(background_refresh=True, submit=workers.submit)
+    # Observe the actual initial snapshot and selected deletion transaction.
+    # noinspection PyProtectedMember
+    pending = PendingSnapshots(controller._snapshot_loader)
+    action_receipt = None
     cleared = Mock()
     controller.recordCleared.connect(cleared)
     entered, release = Event(), Event()
@@ -368,33 +378,58 @@ def test_clear_and_deletion_validation_never_lookup_live_state_on_qt(records, mo
     monkeypatch.setitem(vars(state), "clear", clear)
     try:
         controller.openFor("ENGINE", 8, False)
-        wait_for(app, lambda: bool(controller.property("model").get("canClear")))
+        initial = pending.start()
+        pending.returned(app, initial)
+        pending.deliver(initial)
+        assert bool(controller.property("model").get("canClear"))
         monkeypatch.setattr(ComponentStateStore, "get_state", checked_lookup)
         if clear_first:
             controller.clear()
             assert controller.property("model")["busy"]
         else:
             states[CommandScope.ENGINE].pop(8)
-            controller.receive_record_deletion(state)
-        wait_for(app, entered.is_set)
+
+            def admit_deletion():
+                controller.receive_record_deletion(state)
+                QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
+
+            # noinspection PyProtectedMember
+            action_receipt = TaskResultReceipt(controller._tasks, submit=admit_deletion)
+        assert entered.wait(2)
+        assert entered.is_set()
         controller.close()
         assert not release.is_set()
         cleared.assert_not_called()
         release.set()
-        wait_for(app, lambda: cleared.call_count == 1)
+        if clear_first:
+            workers.returned(timeout=2)
+            QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
+        else:
+            assert action_receipt is not None
+            action_receipt.deliver(timeout=2)
+        assert cleared.call_count == 1
         # Drain only this owner's already-queued duplicate notification.
         # A handled record must not start another validation worker.
         # noinspection PyProtectedMember
         with monkeypatch.context() as duplicate:
             submit = Mock()
+            # Replace the real runtime-owned callback at this deliberate test seam.
+            # noinspection PyUnresolvedReferences
             duplicate.setattr(controller._tasks, "submit", submit)
             controller.receive_record_deletion(state)
-            QCoreApplication.sendPostedEvents(controller, QEvent.MetaCall)
+            QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
             submit.assert_not_called()
         cleared.assert_called_once_with("ENGINE", 8)
     finally:
-        release.set()
-        controller.shutdown()
+        # Conditional cleanup is invoked for its side effect; no return value is consumed.
+        # noinspection PyNoneFunctionAssignment
+        cleanup_owned(
+            release.set,
+            controller.shutdown,
+            lambda: pending.close(app),
+            lambda: action_receipt.restore() if action_receipt is not None else None,
+            lambda: workers.returned(timeout=1) if workers.workers else None,
+        )
 
 
 # Hold the real selected engine's state while opening and closing its Info page.
@@ -403,25 +438,24 @@ INFO_CHILD = (
     BUTTON_CHILD[: BUTTON_CHILD.index("def factory(argv):")]
     + r"""
 from threading import Event,Thread
-from time import monotonic,sleep
 from PySide6.QtQml import QQmlEngine
-from PySide6.QtCore import QCoreApplication,QEvent
+from PySide6.QtCore import QCoreApplication,QEvent,QObject,Signal
 from tests.ui.snapshot_read_receipts import SnapshotReadReceipts
+from tests.ui.native_snapshot_steps import SnapshotScenario, SnapshotStep
 from tests.ui.test_qt_info_snapshot import require_release
 from pytrain_ui.qt import state_info_controller as info_module
 applications=[]
-def wait_until(predicate):
-    deadline=monotonic()+3
-    while not predicate() and monotonic()<deadline:
-        QGuiApplication.processEvents()
-        sleep(.002)
-    assert predicate()
+class InfoCalls(QObject):
+    entered = Signal()
 def factory(argv):
     app=QGuiApplication(argv)
     applications.append(app)
     held,release,entered,expired=Event(),Event(),Event(),Event()
     receipts=None
+    progress=InfoCalls(app)
     def checks():
+        return SnapshotScenario(steps())
+    def steps():
         nonlocal receipts
         window=native_window(app, 'deck')
         state=store.get_state(CommandScope.ENGINE,1)
@@ -432,7 +466,9 @@ def factory(argv):
         holder=Thread(target=hold,daemon=True)
         original=info_module.detached_state
         def capture(value):
-            if value is state: entered.set()
+            if value is state:
+                entered.set()
+                progress.entered.emit()
             return original(value)
         try:
             deck=QQmlEngine.contextForObject(window).contextProperty("deckController")
@@ -447,7 +483,11 @@ def factory(argv):
                 holder.start()
                 assert held.wait(1)
                 pane.evaluate('window.openStateInfo("ENGINE",1,false,"",false)')
-                wait_until(entered.is_set)
+                assert loader._timer.isActive(), "Opening Info must schedule its actual snapshot timer"
+                loader._timer.stop()
+                loader._timer.timeout.emit()
+                yield SnapshotStep(entered.is_set, (progress.entered,))
+                assert entered.is_set()
                 assert len(receipts.requests)==1
                 selected=receipts.requests[0]
                 assert not receipts.worker_complete(selected)
@@ -463,8 +503,9 @@ def factory(argv):
                 assert not expired.is_set(), "Close must not wait for the barrier watchdog"
                 assert not receipts.worker_complete(selected)
                 release.set()
-                wait_until(lambda:receipts.worker_returned(selected))
-                QCoreApplication.sendPostedEvents(loader,QEvent.MetaCall)
+                receipts.wait_returned((selected,),timeout=3)
+                assert receipts.worker_returned(selected)
+                QCoreApplication.sendPostedEvents(loader,QEvent.Type.MetaCall)
                 if loader._closed.is_set():
                     receipts.assert_discarded(selected)
                 else:
@@ -479,7 +520,8 @@ def factory(argv):
             assert not holder.is_alive()
             assert not expired.is_set()
             if receipts is not None:
-                wait_until(lambda:all(receipts.worker_returned(item) for item in receipts.requests))
+                receipts.wait_returned(receipts.requests,timeout=3)
+                assert all(receipts.worker_returned(item) for item in receipts.requests)
             window.close()
             app.quit()
     when_native_ready(app, checks,
@@ -517,15 +559,24 @@ def test_accessory_info_prefills_effective_number_without_saving_it(
     monkeypatch.setattr(PdiReq, "send", Mock())
     monkeypatch.setattr(BaseReq, "process_sync_reqs", written)
     controller = StateInfoController()
+    assert controller.thread() == app.thread()
+    # Observe the real action submission seam before any fast worker can finish.
+    # noinspection PyProtectedMember
+    actions = TransactionCalls(controller._tasks)
+    # noinspection PyProtectedMember
+    monkeypatch.setattr(controller, "_submit_action", actions.submit)
     try:
         controller.openFor("ACC", 8, False, kind)
-        wait_for(app, lambda: not controller.property("model")["busy"])
+        actions.deliver(timeout=2)
+        assert not controller.property("model")["busy"]
         identity = {field["key"]: field["value"] for field in controller.property("model")["identity"]}
         assert identity["number"] == expected
         assert controller.saveAccessoryIdentity({"name": "Updated title"})
-        wait_for(app, lambda: not controller.property("model")["busy"])
+        actions.deliver(timeout=2)
+        assert not controller.property("model")["busy"]
         requests = written.call_args.args[0]
         assert len(requests) == 2, "A name-only save must contain one name write and its state"
         assert state.comp_data.road_number == stored_number, "A display fallback must not become stored metadata"
     finally:
+        actions.restore()
         controller.shutdown()

@@ -12,16 +12,17 @@ import os
 import subprocess
 import sys
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 # Embedded Qt API identifiers must retain their exact spelling.
 # noinspection SpellCheckingInspection
 BRIDGE_CHILD = r"""
-from threading import enumerate as threads, get_ident
+from threading import Event, enumerate as threads, get_ident
 from types import SimpleNamespace
-from time import monotonic, sleep
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from pytrain.db.state_changes import StateChange, StateChangeHub
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui.qt.state_change_bridge import QtStateChangeBridge
@@ -39,14 +40,16 @@ def receive(changes):
 
 
 bridge.changesReady.connect(receive)
+wakeup = Event()
+bridge.wakeRequested.connect(wakeup.set, Qt.ConnectionType.DirectConnection)
 
 
-def wait_for(predicate):
-    deadline = monotonic() + 2
-    while not predicate() and monotonic() < deadline:
-        app.processEvents()
-        sleep(0.005)
+def deliver_wakeup(predicate):
+    # The producer posts its queued owner call before this direct receipt fires.
+    assert wakeup.wait(2), "The actual bridge producer did not request delivery"
+    QCoreApplication.sendPostedEvents(bridge, QEvent.Type.MetaCall)
     assert predicate()
+    wakeup.clear()
 
 
 for _ in range(1000):
@@ -54,12 +57,12 @@ for _ in range(1000):
         hub.publish(CommandScope.SWITCH, address)
     hub.publish(CommandScope.ROUTE, 7)
     hub.publish(CommandScope.ENGINE, 2)
-wait_for(lambda: len(received) == 1)
+deliver_wakeup(lambda: len(received) == 1)
 assert received == [{*(StateChange(CommandScope.SWITCH, address) for address in range(1, 9)),
                      StateChange(CommandScope.ROUTE, 7)}], received
 assert len([thread for thread in threads() if thread.name == "PyCab state changes"]) == 1
 bridge.receiveRecordChange(SimpleNamespace(scope=CommandScope.SWITCH, tmcc_id=9))
-wait_for(lambda: len(received) == 2)
+deliver_wakeup(lambda: len(received) == 2)
 assert received[-1] == {StateChange(CommandScope.SWITCH, 9)}, received
 count = len(received)
 hub.publish(CommandScope.SWITCH, 10)

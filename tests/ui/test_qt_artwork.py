@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -128,9 +130,8 @@ def test_artwork_worker_keeps_preparation_and_shutdown_off_the_gui_path(tmp_path
     child = r"""
 import sys
 import threading
-import time
 from unittest.mock import patch
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from pytrain_ui.qt.artwork import ArtworkLoader, cached_artwork
 from tests.ui.sender_queue_receipts import ExplicitReleaseGate
 from tests.ui.test_qt_command_sender import sender_thread_returned
@@ -154,6 +155,8 @@ owned_loaders=[]
 with patch("pytrain_ui.qt.artwork.cached_artwork", side_effect=prepare):
     try:
         loader = ArtworkLoader()
+        prepared = threading.Event()
+        loader.prepared.connect(lambda *_args: prepared.set(), Qt.ConnectionType.DirectConnection)
         owned_loaders.append(loader)
         loader.artworkReady.connect(lambda path: completions.append((path, threading.get_ident())))
         assert loader.request(sys.argv[1]) == sys.argv[1]
@@ -161,10 +164,8 @@ with patch("pytrain_ui.qt.artwork.cached_artwork", side_effect=prepare):
         assert not release.is_set(), "The GUI request must return before the trim finishes"
         assert loader.request(sys.argv[1]) == sys.argv[1]
         release.set()
-        deadline = time.monotonic() + 3
-        while not completions and time.monotonic() < deadline:
-            app.processEvents()
-            time.sleep(0.005)
+        assert prepared.wait(3), "The actual artwork producer did not publish its result"
+        QCoreApplication.sendPostedEvents(loader, QEvent.Type.MetaCall)
         assert completions == [(sys.argv[1], owner)], "Completion must return to the GUI owner thread"
         assert len(calls) == 1, "Repeated requests must share pending image work"
         assert loader.request(sys.argv[1]) != sys.argv[1]

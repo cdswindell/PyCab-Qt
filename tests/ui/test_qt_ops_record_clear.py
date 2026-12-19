@@ -18,10 +18,17 @@ from time import monotonic
 from unittest.mock import Mock
 import weakref
 
+from typing import Any, cast
+
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
+
+# PySide6 installs its matching shiboken6 binding dependency.
+# noinspection PyPackageRequirements
 from shiboken6 import isValid
 
 from pytrain.comm.command_listener import CommandDispatcher
@@ -44,7 +51,7 @@ def create_ops(application):
     gui_thread = get_ident()
 
     def create(scope, **options):
-        controller = OpsController(scope, parent=application, **options)
+        controller = cast(Any, OpsController(scope, parent=application, **options))
         controller.destroyed.connect(lambda: destroyed_threads.append(get_ident()), Qt.ConnectionType.DirectConnection)
         references.append(weakref.ref(controller))
         return controller
@@ -84,6 +91,8 @@ def setup_clear(request, monkeypatch, application, create_ops):
 def test_clear_is_deferred_and_duplicate_requests_are_rejected(setup_clear, monkeypatch):
     controller, states, jobs, app = setup_clear
     clear = Mock(return_value=True)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     completed = Mock()
     controller.clearFinished.connect(completed)
@@ -106,6 +115,8 @@ def test_clear_is_deferred_and_duplicate_requests_are_rejected(setup_clear, monk
 def test_failed_cleanup_reports_error_and_allows_retry(setup_clear, monkeypatch, outcome):
     controller, states, jobs, app = setup_clear
     clear = Mock(side_effect=outcome) if isinstance(outcome, Exception) else Mock(return_value=outcome)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     completed = Mock()
     controller.clearFinished.connect(completed)
@@ -127,6 +138,8 @@ def test_failed_cleanup_reports_error_and_allows_retry(setup_clear, monkeypatch,
 def test_selection_and_new_route_draft_survive_old_cleanup(setup_clear, monkeypatch):
     controller, states, jobs, app = setup_clear
     clear = Mock(return_value=True)
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     if controller.scope == "ROUTE":
         controller.openRouteBuilder(8)
@@ -144,6 +157,8 @@ def test_selection_and_new_route_draft_survive_old_cleanup(setup_clear, monkeypa
 
 def test_replacement_record_is_preserved(setup_clear, monkeypatch):
     controller, states, jobs, app = setup_clear
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", Mock(return_value=True))
     completed = Mock()
     controller.clearFinished.connect(completed)
@@ -163,6 +178,8 @@ def test_worker_submission_failure_clears_busy_on_gui_thread(setup_clear, monkey
     controller, _, _, app = setup_clear
     # Inject failure through the worker-launch boundary under test.
     # noinspection PyProtectedMember
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(controller, "_submit_clear", Mock(side_effect=RuntimeError("cannot start")))
     completed = Mock()
     controller.clearFinished.connect(completed)
@@ -194,6 +211,8 @@ def test_shutdown_does_not_wait_or_deliver_late_completion(setup_clear, monkeypa
         finally:
             finished.set()
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(states[8], "clear", clear)
     assert controller.clearRecord(8) == ""
     try:
@@ -238,7 +257,7 @@ from pathlib import Path
 from threading import Event, get_ident
 from time import monotonic
 from unittest.mock import Mock, patch
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickWindow
@@ -338,9 +357,8 @@ with (
         assert len(ticks) >= before + 2, "Roster refresh blocked on cleanup's state lock"
         QTest.mouseRelease(window, Qt.LeftButton, pos=point)
         release.set()
-        deadline = monotonic() + 2
-        while not results and monotonic() < deadline:
-            QTest.qWait(10)
+        workers.returned(timeout=2)
+        QCoreApplication.sendPostedEvents(controller, QEvent.Type.MetaCall)
         expected_error = "" if sys.argv[3] == "success" else "The record could not be cleared."
         assert results == [(8, expected_error, owner)], results
         assert calls == [dict(notify=True, clear_db=True)]

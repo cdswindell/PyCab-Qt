@@ -8,6 +8,8 @@
 #
 """Real layout controls remain interactive during blocked power/launch delivery."""
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.native_deck_support import run_native_program
@@ -23,8 +25,7 @@ from threading import Event, get_ident, current_thread
 from tests.ui.sender_queue_receipts import ExplicitReleaseGate, finish_normal_queue
 from tests.ui.test_qt_command_sender import sender_thread_returned
 from tests.ui.worker_return_receipts import cleanup_owned
-from tests.ui.native_deck_support import wait_for_native_target
-from time import monotonic, sleep
+from tests.ui.native_snapshot_steps import SnapshotScenario, NativeTargetStep
 applications = []
 delivery_workers=[]
 delivery_gates=[]
@@ -43,12 +44,11 @@ def app_factory(argv):
     applications.append(app)
     entered, release, finished, halted = Event(), ExplicitReleaseGate(), Event(), Event()
     delivery_gates.append(release)
-    def wait_for(predicate):
-        deadline = monotonic()+3
-        while not predicate() and monotonic()<deadline:
-            app.processEvents()
-            sleep(.002)
-        assert predicate()
+    def wait_for(event):
+        # These receipts are produced by transport workers, independently of Qt.
+        # Preserve the original guard while requiring the actual producer call.
+        assert event.wait(3), "The selected transport producer did not acknowledge its call"
+        assert event.is_set()
     def descendants(item):
         yield item
         for child in item.childItems():
@@ -58,6 +58,8 @@ def app_factory(argv):
     def click(item, window):
         QTest.mouseClick(window,Qt.LeftButton,pos=item.mapToScene(item.boundingRect().center()).toPoint())
     def checks():
+        return SnapshotScenario(steps())
+    def steps():
         window = native_window(app, 'layout')
         try:
             panes = [named("layoutPane"+str(i),window.contentItem()) for i in (0,1)]
@@ -65,7 +67,7 @@ def app_factory(argv):
             normal_sender=controller._request_sender.__self__
             delivery_senders.append(normal_sender)
             controller.selectPanel("launch")
-            wait_for_native_target(window, lambda: next((item for item in descendants(panes[0])
+            yield NativeTargetStep(window, lambda: next((item for item in descendants(panes[0])
                 if item.objectName()=="layoutLaunchPower" and item.isVisible()),None))
             def blocked(request, **_kwargs):
                 assert get_ident()!=gui_thread
@@ -84,16 +86,16 @@ def app_factory(argv):
                 else:
                     controller.selectPanel("power")
                     controller.activate(controller.rows[0]["key"])
-                wait_for(entered.is_set)
+                wait_for(entered)
                 click(named("layoutAllStop",panes[1]),window)
-                wait_for(halted.is_set)
+                wait_for(halted)
                 assert not finished.is_set()
                 controller.selectPanel("routes")
                 assert controller.panel=="routes" and not window.grabWindow().isNull()
                 window.close()
                 assert not finished.is_set(), "Closing must not join blocked transport"
                 release.set()
-                wait_for(finished.is_set)
+                wait_for(finished)
                 finish_normal_queue(normal_sender)
                 assert not release.expired
         except BaseException:

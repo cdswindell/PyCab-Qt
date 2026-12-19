@@ -13,6 +13,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from tests.ui.test_qt_layout_native import LAYOUT_CHILD
@@ -128,7 +130,7 @@ REALTIME_DENSITY_CHECKS = r"""
             for step in range(1, 6):
                 destination = origin - QPointF(0, step * 14).toPoint()
                 QTest.touchEvent(window, device).move(0, destination, window).commit()
-                QTest.qWait(20)  # Native drag trajectory pacing, not completion.
+                settle_geometry(lambda: [grid, tiles[0]])
             QTest.touchEvent(window, device).release(0, destination, window).commit()
             wait_until(lambda: not evaluate("root.activeView.moving", grid))
             assert grid.property("contentY") > 0, "Touch dragging must scroll compact Accessories"
@@ -653,5 +655,7 @@ def test_compact_accessories_preserve_density_sensor_content_and_live_scroll():
 def test_original_real_time_drag_trajectory(monkeypatch):
     import sys
 
+    # Replace the real runtime-owned callback at this deliberate test seam.
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(sys.modules[__name__], "DENSITY_CHECKS", REALTIME_DENSITY_CHECKS)
     test_compact_accessories_preserve_density_sensor_content_and_live_scroll()
