@@ -96,7 +96,10 @@ Mac build and the pinned small.en model. The `-deck` preview remains available;
 normal Pi cab and layout interfaces do not accept the voice configuration.
 
 The Mac cab reserves a voice footer only when explicitly configured. Hold the
-on-screen button or F8, then release to submit. Capture, stale selection rejection,
+on-screen **Hold to talk / F8** button or F8, then release to submit. On Mac
+keyboards configured for media keys, hold **fn + F8** instead. Voice is enabled
+by the launch configuration; there is no separate microphone on/off switch.
+The Preview row remains above the voice footer so it cannot cover the button. Capture, stale selection rejection,
 text fallback and direct command submission use the same controller/session as
 the Deck. Existing emergency controls remain enabled. macOS microphone permission is requested on an explicit capture
 attempt; granting it never starts recording automatically. Press again afterward.
@@ -106,3 +109,10 @@ purpose string while running its isolated virtual environment. A signed Mac
 application must retain that purpose string and appropriate signing/entitlements.
 See PyTrainMcp's `doc/mac-voice.md` for the private bundle, model cache and Metal
 build instructions. The existing installed PyCab and Deck pilot remain separate.
+
+
+Microphone capture uses Qt's native input stream and drains audio into bounded
+Python storage. It does not pass a Python `QIODevice.writeData` override into the
+native capture callback. Release drains the final bytes before stopping; overflow
+still discards the utterance. Native regression tests exercise pull-mode capture,
+final draining, overflow rejection, and pointer access in Mac preview modes.

@@ -58,7 +58,7 @@ class Capture(QObject):
     def stop(self):
         pass
 def capture(buffer):
-    assert buffer.writeData(b"\x01\x00" * 1600) == 3200
+    assert buffer.append(b"\x01\x00" * 1600) == 3200
     return Capture()
 
 disabled = LocalVoiceController(worker_factory=Worker)
@@ -104,7 +104,7 @@ assert voice.recording
 voice.releaseGrip()
 assert not voice.recording and len(worker.submitted) == before + 1
 buffer = AudioBuffer()
-assert buffer.writeData(b"x" * 640001) == -1
+assert buffer.append(b"x" * 640001) == -1
 assert buffer.take() == b""
 # Permission dialogs must never start recording after the initiating key is released.
 worker.publish(dict(kind="state", ready=True, message="Hold to talk"))
@@ -142,3 +142,85 @@ def test_local_voice_capture_cancel_and_approval_boundaries():
     result = run_native_program(CONTROLLER_CHECK)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "LOCAL_VOICE_CONTROLLER_OK" in result.stdout
+
+
+# Public Qt API names and the embedded program retain their original spelling.
+# noinspection SpellCheckingInspection
+PULL_CAPTURE_CHECK = r"""
+import io
+import wave
+from types import SimpleNamespace
+from unittest.mock import patch
+from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QIODevice, QObject
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtMultimedia import QtAudio
+from pytrain_ui.qt.local_voice import LocalVoiceController
+
+app = QGuiApplication([])
+sources, submitted = [], []
+class Worker:
+    def __init__(self, _config, _runtime, _monitor, publish):
+        self.publish = publish
+    def start(self):
+        self.publish(dict(kind="state", ready=True, message="Hold to talk"))
+    def begin(self):
+        return "ticket"
+    def submit(self, ticket, audio):
+        submitted.append(audio)
+    def cancel(self):
+        pass
+    def close(self):
+        pass
+class Source(QObject):
+    def __init__(self, _device, _format, parent):
+        super().__init__(parent)
+        self.stream = QBuffer(self)
+        self.stream.setData(QByteArray(b"\x01\x00" * 100))
+        self.stream.open(QIODevice.OpenModeFlag.ReadOnly)
+        self.stopped = 0
+        sources.append(self)
+    def start(self):
+        # No writable Python device crosses into the native audio callback.
+        return self.stream
+    def error(self):
+        return QtAudio.Error.NoError
+    def stop(self):
+        self.stopped += 1
+    def feed(self, audio, notify=True):
+        self.stream.buffer().append(audio)
+        if notify:
+            self.stream.readyRead.emit()
+device = SimpleNamespace(isNull=lambda: False, isFormatSupported=lambda _: True)
+with patch("pytrain_ui.qt.local_voice.sys", SimpleNamespace(platform="linux")), \
+     patch("PySide6.QtMultimedia.QMediaDevices.defaultAudioInput", return_value=device), \
+     patch("PySide6.QtMultimedia.QAudioSource", Source):
+    voice = LocalVoiceController("config.json", worker_factory=Worker)
+    QCoreApplication.processEvents()
+    voice.press()
+    assert voice.recording and len(sources) == 1
+    sources[0].feed(b"\x02\x00" * 100)
+    # A release must also drain bytes whose readyRead event has not arrived yet.
+    sources[0].feed(b"\x03\x00" * 100, notify=False)
+    voice.release()
+    assert sources[0].stopped == 1 and not voice.recording
+    with wave.open(io.BytesIO(submitted[0])) as audio:
+        assert audio.getframerate() == 16000 and audio.getnchannels() == 1
+        assert audio.readframes(300) == b"\x01\x00" * 100 + b"\x02\x00" * 100 + b"\x03\x00" * 100
+    voice.close()
+    voice = LocalVoiceController("config.json", worker_factory=Worker)
+    QCoreApplication.processEvents()
+    voice.press()
+    assert voice.recording
+    sources[-1].feed(b"x" * 640001)
+    QCoreApplication.processEvents()
+    assert not voice.recording and sources[-1].stopped == 1
+    assert len(submitted) == 1, "Overflowed audio must never be submitted"
+    voice.close()
+print("LOCAL_VOICE_PULL_CAPTURE_OK")
+"""
+
+
+def test_local_voice_uses_native_input_and_drains_tail_before_stop():
+    result = run_native_program(PULL_CAPTURE_CHECK)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "LOCAL_VOICE_PULL_CAPTURE_OK" in result.stdout

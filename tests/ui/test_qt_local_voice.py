@@ -46,7 +46,7 @@ class Capture(QObject):
     def stop(self):
         pass
 def capture(buffer):
-    buffer.writeData(b"\x01\x00" * 1600)
+    buffer.append(b"\x01\x00" * 1600)
     return Capture()
 class Controller(LocalVoiceController):
     def __init__(self, config, runtime, monitor, parent=None):

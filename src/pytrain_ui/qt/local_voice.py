@@ -23,7 +23,6 @@ from PySide6.QtCore import (
     QCoreApplication,
     QMicrophonePermission,
     QEvent,
-    QIODevice,
     QObject,
     Property,
     QTimer,
@@ -35,8 +34,8 @@ from PySide6.QtCore import (
 log = logging.getLogger(__name__)
 
 
-class AudioBuffer(QIODevice):
-    """Bounded PCM sink; callbacks may arrive from Qt's audio thread."""
+class AudioBuffer(QObject):
+    """Bounded PCM storage, without a Python QIODevice virtual-write callback."""
 
     overflow = Signal()
 
@@ -45,12 +44,8 @@ class AudioBuffer(QIODevice):
         self._lock = Lock()
         self._data = bytearray()
         self._failed = False
-        self.open(QIODevice.OpenModeFlag.WriteOnly)
 
-    def readData(self, _maximum):
-        return b""
-
-    def writeData(self, data):
+    def append(self, data):
         data = bytes(data)
         with self._lock:
             if self._failed or len(self._data) + len(data) > 20 * 16000 * 2:
@@ -65,6 +60,34 @@ class AudioBuffer(QIODevice):
             data = bytes(self._data) if not self._failed else b""
             self._data.clear()
         return data
+
+
+class AudioCapture(QObject):
+    """Drain a Qt-owned input stream; preserve the final bytes before stopping."""
+
+    def __init__(self, source, stream, buffer, parent=None):
+        super().__init__(parent)
+        self._source = source
+        self._stream = stream
+        self._buffer = buffer
+        self._active = True
+        source.setParent(self)
+        stream.readyRead.connect(self._drain)
+        self._drain()
+
+    @Slot()
+    def _drain(self):
+        if self._active and self._stream.bytesAvailable() > 0:
+            self._buffer.append(bytes(self._stream.readAll()))
+
+    def stop(self):
+        if not self._active:
+            return
+        try:
+            self._drain()
+        finally:
+            self._active = False
+            self._source.stop()
 
 
 class LocalVoiceController(QObject):
@@ -193,12 +216,14 @@ class LocalVoiceController(QObject):
         if device.isNull() or not device.isFormatSupported(audio_format):
             raise RuntimeError("Default microphone does not support 16 kHz mono PCM")
         capture = QAudioSource(device, audio_format, self)
-        capture.start(buffer)
-        if capture.error() != QtAudio.Error.NoError:
+        # Pull mode keeps microphone writes inside Qt. Passing a Python QIODevice
+        # here can crash in Shiboken's native writeData callback on macOS.
+        stream = capture.start()
+        if stream is None or capture.error() != QtAudio.Error.NoError:
             capture.stop()
             capture.deleteLater()
             raise RuntimeError("Could not start microphone capture")
-        return capture
+        return AudioCapture(capture, stream, buffer, self)
 
     def _microphone_allowed(self):
         if self._capture_factory is not None or sys.platform != "darwin":
@@ -282,7 +307,6 @@ class LocalVoiceController(QObject):
         data = b""
         if self._buffer is not None:
             data = self._buffer.take()
-            self._buffer.close()
             self._buffer.deleteLater()
             self._buffer = None
         self._recording = False

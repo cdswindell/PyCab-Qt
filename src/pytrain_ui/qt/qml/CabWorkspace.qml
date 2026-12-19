@@ -1087,7 +1087,8 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        anchors.bottomMargin: 6
+        // The overlay spans the whole window; reserve any footer below this workspace.
+        anchors.bottomMargin: 6 + Math.max(0, parent.height - window.mapToItem(parent, 0, window.height).y)
         height: 32
         visible: window.previewControlsAvailable && window.visible
         profile: window.previewProfile
