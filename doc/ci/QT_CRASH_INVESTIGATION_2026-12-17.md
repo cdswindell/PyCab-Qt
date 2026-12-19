@@ -323,6 +323,32 @@ image-save assertion, all input and emergency-control checks, and its existing w
 separate portability failure is preserved and is not evidence of a Qt deadlock or accessory timeout.
 A clean-source qualification of the combined final tests is required before the acceptance soak.
 
+
+## Remaining scope pointer event-order dependency
+
+Older two-worker campaign [50375276739](https://github.com/cdswindell/PyCab-Qt/actions/runs/50375276739)
+iteration 67 (seed 12467) failed
+`test_deck_workspaces_and_profile_targets_are_independent[scope-navigation]`. All 3,689 ordinary
+cases passed; the complete 341-case native report contained one assertion failure, with no phase
+timeout, cleanup, error, or skip. The assertion required a scope to remain unchanged during press
+and change only after release. The original failed report and job log remain retained as failures.
+
+A controlled native reproduction queued the actual scope hold producer before a Pi-profile touch
+press. The original `QTest.touchEvent(...).commit()` processed that queued event before returning:
+the key was still pressed, its real hold signal fired, and scope changed from ENGINE to SWITCH
+before the release assertion. The same queued producer with existing no-pump `pointer_event`
+delivery ran after release, observed the released key, and all original navigation/keypad/hold
+assertions passed. This establishes the event-loop dependency; the historical failed report did
+not record which queued producer ran, so its exact supplier cannot be identified retroactively.
+
+Scope press/release now use real mouse/touch delivery through the existing helper, with an actual
+queued-turn receipt requiring no event-loop processing inside either delivery. All original
+assertions remain; both guards are additional. Eight ordinary actual-call-site controls reject
+transports that process queued holds, and a native queued-hold regression retains the complete
+original scope scenario. The original 60-second child guard and all production hold/double-tap
+thresholds remain unchanged. This correction requires clean-source qualification and a fresh
+100-run confirmation. The running 265057b campaign predates it and cannot alone close this issue.
+
 ## Evidence retention
 
 GitHub artifacts expire after seven days. The complete first campaign's reports, native crash

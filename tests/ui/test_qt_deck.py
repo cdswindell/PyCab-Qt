@@ -13,6 +13,8 @@ from __future__ import annotations
 from textwrap import indent
 from unittest.mock import patch
 
+# pytest is declared in tests/requirements.txt rather than runtime dependencies.
+# noinspection PyPackageRequirements
 import pytest
 
 from pytrain.protocol.constants import CommandScope
@@ -3360,6 +3362,7 @@ SCOPE_NAVIGATION_CHILD = (
 from tests.ui.native_deck_timing import fire_single_shot, fire_scope_hold
 from tests.ui.native_accessory_timing import classifier
 from tests.ui.native_deck_support import wait_for_native_layout
+from tests.ui.native_pointer_timing import pointer_event, unprocessed_turn
 
 def scope_profile_items(pane, workspace, bar, profile):
     if (pane.workspace is workspace and workspace.property('previewProfile') == profile
@@ -3522,15 +3525,13 @@ def factory(argv):
                     )
                     events.clear()
                     def press(point):
-                        if use_touch:
-                            QTest.touchEvent(window, touch).press(0, point, window).commit()
-                        else:
-                            QTest.mousePress(window, Qt.LeftButton, pos=point, delay=0)
+                        turn = unprocessed_turn()
+                        pointer_event(window, QPointF(point), "press", device=touch if use_touch else None)
+                        assert turn(), "Scope press must not process a queued event turn"
                     def release(point):
-                        if use_touch:
-                            QTest.touchEvent(window, touch).release(0, point, window).commit()
-                        else:
-                            QTest.mouseRelease(window, Qt.LeftButton, pos=point, delay=0)
+                        turn = unprocessed_turn()
+                        pointer_event(window, QPointF(point), "release", device=touch if use_touch else None)
+                        assert turn(), "Scope release must not process a queued event turn"
                     for scope in ("SWITCH", "ROUTE"):
                         key = visual_named(pane.workspace, "scopeButton-" + scope)
                         point = key.mapToScene(key.boundingRect().center()).toPoint()
