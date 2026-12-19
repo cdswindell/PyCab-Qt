@@ -36,7 +36,15 @@ Rectangle {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    text: bar.voice ? bar.voice.status : ""
+                    text: bar.voice ? bar.voice.status + (bar.voice.timing ? " · " + bar.voice.timing : "") : ""
+                }
+                Label {
+                    objectName: "localVoiceTranscript"
+                    Layout.fillWidth: true
+                    visible: bar.voice !== null && bar.voice.transcript.length > 0
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: bar.voice && bar.voice.transcript ? "Heard: " + bar.voice.transcript : ""
                 }
                 Label {
                     Layout.fillWidth: true

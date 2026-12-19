@@ -103,6 +103,8 @@ class LocalVoiceController(QObject):
         self._recording = False
         self._status = "Voice disabled"
         self._message = ""
+        self._transcript = ""
+        self._timing = ""
         self._approval = None
         self._ticket = None
         self._input_owner = None
@@ -174,6 +176,14 @@ class LocalVoiceController(QObject):
     def message(self):
         return self._message
 
+    @Property(str, notify=changed)
+    def transcript(self):
+        return self._transcript
+
+    @Property(str, notify=changed)
+    def timing(self):
+        return self._timing
+
     @Property(bool, notify=changed)
     def approvalPending(self):
         return self._approval is not None
@@ -188,6 +198,14 @@ class LocalVoiceController(QObject):
             if self._ready:
                 self._approval = None
             self._status = event.get("message", "")
+            if "recognition_seconds" in event:
+                phases = [f"speech {event['recognition_seconds']:.2f}s"]
+                if "command_seconds" in event:
+                    phases.append(f"command {event['command_seconds']:.2f}s")
+                self._timing = " · ".join(phases)
+        elif kind == "transcript":
+            self._transcript = event.get("message", "")
+            self._message = ""
         elif kind == "approval":
             self._approval = event["request_id"]
             args = event["arguments"]
@@ -287,6 +305,9 @@ class LocalVoiceController(QObject):
         try:
             self._capture = self._audio_capture(self._buffer)
             self._recording = True
+            self._transcript = ""
+            self._timing = ""
+            self._message = ""
             self._status = "Listening — release to send"
             self._timer.start()
         except Exception:

@@ -146,3 +146,129 @@ def test_mac_cab_voice_capture_and_approval_leave_emergency_controls_enabled(sca
     result = run_native_program(MAC_CHECK, arguments=(str(scale),), timeout=45)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MAC_VOICE_CAB_OK" in result.stdout
+
+
+# Public Qt/MCP API names and the embedded program retain their original spelling.
+# noinspection SpellCheckingInspection
+SELECTION_CHECK = r"""
+import sys
+import traceback
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from PySide6.QtCore import QObject, Qt, QCoreApplication
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlEngine
+from PySide6.QtTest import QTest
+from pytrain.protocol.constants import CommandScope
+from pytrain_ui.qt.app import run_cab
+from pytrain_ui.qt.local_voice import LocalVoiceController
+from pytrain_mcp.demo import DemoBackend
+from pytrain_mcp.pycab_voice import LocalVoiceWorker
+from pytrain_mcp.server import create_server
+from tests.ui.native_deck_support import (
+    native_window, populate_deck_store, visual_named, when_native_ready,
+    wait_for_native_layout, wait_until,
+)
+
+phrase = sys.argv[1]
+expected = 737 if phrase == "Select my Amtrak switcher" else 1
+store = populate_deck_store()
+state = store.get_state(CommandScope.ENGINE, 737)
+state.initialize(CommandScope.ENGINE, 737)
+state.comp_data.road_name = "Amtrak SW1"
+state.comp_data.control_type = 1
+state.comp_data.engine_type = 0
+backend = DemoBackend()
+backend._rows["engine"] = [
+    dict(scope="engine", tmcc_id=1, road_name="Deck engine 1", control="legacy", speed=0),
+    dict(scope="engine", tmcc_id=737, road_name="Amtrak SW1", engine_type="diesel switcher",
+         control="legacy", speed=0, is_known=True),
+]
+transcriber = SimpleNamespace(
+    start=AsyncMock(), aclose=AsyncMock(),
+    transcribe=AsyncMock(side_effect=[phrase, "Start up"]),
+)
+failures, completed = [], []
+class Capture(QObject):
+    def stop(self):
+        pass
+def capture(buffer):
+    buffer.append(b"\x01\x00" * 1600)
+    return Capture()
+class Controller(LocalVoiceController):
+    def __init__(self, config, runtime, monitor, parent=None):
+        def worker(_config, _runtime, _monitor, publish):
+            return LocalVoiceWorker(
+                None, None, monitor, publish, transcriber_factory=lambda: transcriber,
+            )
+        super().__init__(config, runtime, monitor, parent,
+                         worker_factory=worker, capture_factory=capture)
+def create_application(argv):
+    app = QGuiApplication(argv)
+    def checks():
+        try:
+            window = native_window(app, "cab")
+            voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
+            button = visual_named(window.contentItem(), "localVoicePushToTalk")
+            wait_until(lambda: voice.ready, "Voice worker did not become ready")
+            wait_for_native_layout(window, lambda: [button])
+            def speak():
+                point = button.mapToScene(button.boundingRect().center()).toPoint()
+                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+                assert voice.recording
+                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
+                wait_until(lambda: voice.ready, "Voice request did not finish")
+            speak()
+            target = window.property("activeTarget")
+            if hasattr(target, "toVariant"):
+                target = target.toVariant()
+            assert target["scope"] == "ENGINE" and target["tmccId"] == expected
+            assert not backend.events, "Selection must not send a physical control"
+            assert voice.transcript == phrase
+            if expected == 737:
+                assert voice.message == "Selected engine 737."
+                label = visual_named(window.contentItem(), "engineIdentity")
+                assert "737" in label.property("text")
+            else:
+                assert "Selection did not change" in voice.message
+            speak()
+            if expected == 737:
+                assert backend.events[-1]["tmcc_id"] == 737
+                assert backend.events[-1]["action"] == "startup_delayed"
+            else:
+                assert not backend.events, "Failed selection must not start the old engine"
+                assert "previous selection failed" in voice.message
+            assert "command" in voice.timing
+            completed.append(True)
+        except Exception:
+            traceback.print_exc()
+            failures.append(True)
+        finally:
+            app.quit()
+    when_native_ready(app, checks, window_query=lambda: native_window(app, "cab"),
+                      on_failure=failures.append)
+    return app
+with patch("PySide6.QtGui.QGuiApplication", side_effect=create_application), \
+     patch("pytrain.utils.host_info.is_steam_deck", return_value=False), \
+     patch("pytrain_ui.qt.app.sys", SimpleNamespace(platform="darwin", argv=sys.argv)), \
+     patch("pytrain_ui.qt.local_voice.LocalVoiceController", Controller), \
+     patch("pytrain_mcp.pycab_voice.create_attached_server",
+           side_effect=lambda *_a, **_k: create_server(backend, write=True, demo=True)), \
+     patch("pytrain.comm.command_listener.CommandDispatcher.get", return_value=Mock()), \
+     patch("pytrain.protocol.command_req.CommandReq.send"), \
+     patch("pytrain.protocol.sequence.ramp_speed_req.RampSpeedReq.send"), \
+     patch("pytrain.pdi.pdi_req.PdiReq.send"):
+    assert run_cab(CommandScope.ENGINE, 1, [], width=720, height=1280,
+                   full_screen=False, voice_config="test.json") == 0
+assert not failures and completed == [True]
+print("MAC_VOICE_SELECTION_OK")
+"""
+
+
+@pytest.mark.qt_gui
+@pytest.mark.parametrize("phrase", ["Select my Amtrak switcher", "Select my new track switcher"])
+def test_mac_voice_selection_commits_display_before_followup_control(phrase):
+    pytest.importorskip("pytrain_mcp", reason="The shared voice package is optional")
+    result = run_native_program(SELECTION_CHECK, arguments=(phrase,), timeout=45)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MAC_VOICE_SELECTION_OK" in result.stdout

@@ -116,3 +116,16 @@ Python storage. It does not pass a Python `QIODevice.writeData` override into th
 native capture callback. Release drains the final bytes before stopping; overflow
 still discards the utterance. Native regression tests exercise pull-mode capture,
 final draining, overflow rejection, and pointer access in Mac preview modes.
+
+## Transcript and processing feedback
+
+The voice bar keeps the final "Heard:" transcript separate from the command
+result until the next recording. Newer shared workers distinguish transcription
+from command processing and provide separate speech/command times. Older workers
+remain supported but do not publish these optional timing fields.
+
+With a shared-library release newer than 0.9.0, a failed voice selection blocks
+subsequent component controls until a successful voice or GUI selection. This
+prevents "Start up" from operating the old engine when a name was misrecognized.
+Global HALT remains available. Always verify the displayed engine after selection;
+queued commands do not confirm physical execution.

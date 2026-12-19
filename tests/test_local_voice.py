@@ -73,9 +73,18 @@ voice = LocalVoiceController("config.json", object(), monitor, worker_factory=Wo
 QCoreApplication.processEvents()
 assert voice.ready
 worker = workers[0]
+worker.publish(dict(kind="transcript", message="Select my new track switcher."))
+worker.publish(dict(kind="message", message="Selection did not change."))
+worker.publish(dict(kind="state", ready=True, message="Hold to talk",
+                    recognition_seconds=0.12, command_seconds=3.5))
+QCoreApplication.processEvents()
+assert voice.transcript == "Select my new track switcher."
+assert voice.message == "Selection did not change."
+assert voice.timing == "speech 0.12s · command 3.50s"
 press = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F8, Qt.KeyboardModifier.NoModifier)
 release = QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_F8, Qt.KeyboardModifier.NoModifier)
 assert voice.eventFilter(app, press) and voice.recording
+assert voice.transcript == voice.timing == voice.message == ""
 assert voice.eventFilter(app, release) and not voice.recording
 assert len(worker.submitted) == 1
 with wave.open(io.BytesIO(worker.submitted[0][1])) as audio:
