@@ -34,6 +34,9 @@ dependencies = [
     "packaging >= 24",
 ]
 
+[project.optional-dependencies]
+voice = ["pytrain-mcp[openai,local-voice]==0.9.0"]
+
 [project.scripts]
 pycab-qt = "pytrain_ui.qt.pycab:main"
 pycontrols = "pytrain_ui.qt.pycontrols:main"

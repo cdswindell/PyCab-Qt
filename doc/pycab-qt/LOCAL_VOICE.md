@@ -1,13 +1,25 @@
 # Optional local voice pilot
 
-PyCab owns push-to-talk, bounded microphone capture, displayed feedback and speed
-approval buttons. PyTrainMcp owns a warm local whisper.cpp Vulkan server, roster
+PyCab owns push-to-talk, bounded microphone capture and displayed feedback. PyTrainMcp owns a warm local whisper.cpp Vulkan server, roster
 vocabulary, optional OpenAI text interpretation and the shared command session.
 PyTrain owns the live roster and command delivery. One existing runtime is shared;
 voice does not start another layout client or run benchmark scripts.
 
-Install compatible source builds of PyCab-Qt and PyTrainMcp, with
-`pytrain-ogr-nogpio` 2.20.1 on the Deck. Keep only one PyTrain distribution installed.
+The optional `voice` extra installs the published shared library
+`pytrain-mcp[openai,local-voice]==0.9.0`. Normal PyCab installations do not require
+MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
+existing PyTrain dependency rather than adding a second PyTrain distribution.
+For an installed no-GPIO release containing this extra:
+
+```bash
+python -m pip install "pycab-qt-nogpio[voice]"
+```
+
+The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.0
+from PyPI. It checks the installed MCP version before starting. The existing Deck
+source pilot still uses bundled wheels; Flatpak voice packaging is a later step.
+Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
+PyTrain distribution installed.
 The PyTrainMcp `openai` extra supplies optional cloud interpretation dependencies;
 local interpretation can run without OpenAI credentials or its SDK. The native
 binary and cached small.en model from the completed benchmark are reusable for
@@ -46,7 +58,9 @@ volume bindings. **L5 still sends engineer chatter; R5 still sends tower chatter
 The separate Steam Deck volume-key integration is unchanged. Touch hold-to-talk
 and keyboard F8 are alternatives. Capture is limited to 20 seconds; Cancel,
 focus/target changes, disconnect, emergency halt and shutdown discard pending
-input. Only speed increases/unknown positive changes require on-screen approval.
+input. With MCP 0.9.0, voice commands, including speed increases, submit without
+confirmation prompts. Write authorization, target identity, stale-input checks
+and configured backend speed limits still apply.
 
 A 56-pixel voice bar is reserved only when explicitly configured. The two-pane
 layout and both All Stop keys remain available. No microphone, MCP worker, model
@@ -70,8 +84,8 @@ activation guarantee. No audio/feedback collection is enabled; consent-based
 correction collection remains on the roadmap.
 
 Source validation covers mocked recognition, real Qt capture interfaces with a
-fake microphone, grip exclusivity, selection synchronization and existing speed
-approval checks. Real Deck audio, physical grip input, suspend/resume and Flatpak
+fake microphone, grip exclusivity, selection synchronization and approval UI
+compatibility. MCP tests cover direct voice speed submission and its safety checks. Real Deck audio, physical grip input, suspend/resume and Flatpak
 Vulkan/audio permissions must still be validated in the packaged application.
 
 ## Mac cab support
@@ -83,9 +97,8 @@ normal Pi cab and layout interfaces do not accept the voice configuration.
 
 The Mac cab reserves a voice footer only when explicitly configured. Hold the
 on-screen button or F8, then release to submit. Capture, stale selection rejection,
-text fallback and speed approval use the same controller/session as the Deck.
-The approval row expands within the footer while the existing emergency controls
-remain enabled. macOS microphone permission is requested on an explicit capture
+text fallback and direct command submission use the same controller/session as
+the Deck. Existing emergency controls remain enabled. macOS microphone permission is requested on an explicit capture
 attempt; granting it never starts recording automatically. Press again afterward.
 
 The private Mac pilot launcher supplies a native app identity and microphone
