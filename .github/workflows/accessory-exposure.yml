@@ -46,7 +46,7 @@ jobs:
           qt_apt_options=(-o "Dir::Etc::sourcelist=$qt_ubuntu_sources" -o "Dir::Etc::sourceparts=-"
                           -o "Dir::State::lists=$qt_apt_lists")
           sudo apt-get "${qt_apt_options[@]}" update
-          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0
+          sudo apt-get "${qt_apt_options[@]}" install -y libegl1 libopengl0 libxkbcommon0 libva-drm2 libva-x11-2 libpulse0
       - uses: actions/download-artifact@v8
         with:
           name: soak-inputs

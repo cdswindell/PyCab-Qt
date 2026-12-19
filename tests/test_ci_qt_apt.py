@@ -14,6 +14,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+# Test dependencies are declared separately in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,7 +123,17 @@ elif command not in {"chown","chmod"}:
         lists = current_lists
     assert installs[0][7:] == ["update"]
     if failure != "update":
-        assert installs[1][7:] == ["install", "-y", "libegl1", "libopengl0", "libxkbcommon0"]
+        assert installs[1][7:] == [
+            "install",
+            "-y",
+            "libegl1",
+            "libopengl0",
+            "libxkbcommon0",
+            "libva-drm2",
+            "libva-x11-2",
+            "libpulse0",
+        ]
     assert calls[-1] == ["rm", "-rf", "--", lists]
+    assert isinstance(lists, str)
     assert not Path(lists).exists(), "Only this installation's temporary indexes must be retired"
     assert result.returncode == {"none": 0, "update": 41, "install": 42}[failure], result.stdout + result.stderr
