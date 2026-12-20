@@ -171,6 +171,9 @@ from tests.ui.native_deck_support import (
 )
 
 phrase = sys.argv[1]
+followup = sys.argv[2] if len(sys.argv) > 2 else "Start up"
+recover_named = followup == "Shut down my Amtrak switcher"
+clarify_coupler = followup in {"Front", "Rear", "Back"}
 expected = {"Select my Amtrak switcher": 737, "- Select my Camelback.": 10}.get(phrase, 1)
 store = populate_deck_store()
 state = store.get_state(CommandScope.ENGINE, 737)
@@ -207,7 +210,7 @@ backend._rows["engine"] = [
 ]
 transcriber = SimpleNamespace(
     start=AsyncMock(), aclose=AsyncMock(),
-    transcribe=AsyncMock(side_effect=[phrase, "Start up"]),
+    transcribe=AsyncMock(side_effect=[phrase, followup]),
 )
 failures, completed = [], []
 class Capture(QObject):
@@ -235,7 +238,7 @@ def create_application(argv):
             wait_until(lambda: voice.ready, "Voice worker did not become ready")
             wait_for_native_layout(window, lambda: [button])
             def speak():
-                expected_transcript = phrase if transcriber.transcribe.await_count == 0 else "Start up"
+                expected_transcript = phrase if transcriber.transcribe.await_count == 0 else followup
                 point = button.mapToScene(button.boundingRect().center()).toPoint()
                 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
                 assert voice.recording
@@ -249,7 +252,9 @@ def create_application(argv):
             assert target["scope"] == "ENGINE" and target["tmccId"] == selected_id
             assert not backend.events, "Selection must not send a physical control"
             assert voice.transcript == phrase
-            if selected_id != 1:
+            if clarify_coupler:
+                assert "Which coupler" in voice.message and "737" in voice.message
+            elif selected_id != 1:
                 assert voice.message == f"Selected engine {selected_id}."
                 label = visual_named(window.contentItem(), "engineIdentity")
                 assert str(selected_id) in label.property("text")
@@ -271,9 +276,10 @@ def create_application(argv):
                     rows = rows.toVariant()
                 assert {row["tmccId"] for row in rows} == {53, 72}
                 # Use the roster row's selection signal; pointer handling has its own test.
-                catalog.engineRequested.emit(72)
-                wait_until(lambda: voice.ready and window.property("activeTarget").toVariant()["tmccId"] == 72)
-                selected_id = 72
+                if not recover_named:
+                    catalog.engineRequested.emit(72)
+                    wait_until(lambda: voice.ready and window.property("activeTarget").toVariant()["tmccId"] == 72)
+                    selected_id = 72
             else:
                 assert "Selection did not change" in voice.message
                 workspace = window.property("workspace")
@@ -284,7 +290,16 @@ def create_application(argv):
                 expected_search = phrase.removeprefix("Select my ")
                 assert catalog.property("searchText") == expected_search
             speak()
-            if selected_id != 1:
+            if clarify_coupler:
+                assert window.property("activeTarget").toVariant()["tmccId"] == 737
+                action = "coupler_front_coupler" if followup == "Front" else "coupler_rear_coupler"
+                assert [(event["tmcc_id"], event["action"]) for event in backend.events] == [(737, action)]
+            elif recover_named:
+                assert window.property("activeTarget").toVariant()["tmccId"] == 737
+                assert [(event["tmcc_id"], event["action"]) for event in backend.events] == [
+                    (737, "shutdown_delayed")
+                ]
+            elif selected_id != 1:
                 assert backend.events[-1]["tmcc_id"] == selected_id
                 assert backend.events[-1]["action"] == "startup_delayed"
             else:
@@ -334,5 +349,30 @@ print("MAC_VOICE_SELECTION_OK")
 def test_mac_voice_selection_commits_display_before_followup_control(phrase):
     pytest.importorskip("pytrain_mcp", reason="The shared voice package is optional")
     result = run_native_program(SELECTION_CHECK, arguments=(phrase,), timeout=45)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MAC_VOICE_SELECTION_OK" in result.stdout
+
+
+@pytest.mark.qt_gui
+def test_mac_voice_named_shutdown_recovers_while_ambiguous_roster_is_open():
+    pytest.importorskip("pytrain_mcp", reason="The shared voice package is optional")
+    result = run_native_program(
+        SELECTION_CHECK,
+        arguments=("Select my Union Pacific GP35", "Shut down my Amtrak switcher"),
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MAC_VOICE_SELECTION_OK" in result.stdout
+
+
+@pytest.mark.qt_gui
+@pytest.mark.parametrize("side", ["Front", "Rear", "Back"])
+def test_mac_voice_coupler_clarification_preserves_explicit_target(side):
+    pytest.importorskip("pytrain_mcp", reason="The shared voice package is optional")
+    result = run_native_program(
+        SELECTION_CHECK,
+        arguments=("Open the coupler on engine 737", side),
+        timeout=45,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MAC_VOICE_SELECTION_OK" in result.stdout

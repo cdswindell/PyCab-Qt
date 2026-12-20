@@ -6,7 +6,7 @@
 #  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
 #  SPDX-License-Identifier: LGPL-3.0-only
 #
-"""Shared voice support stays optional and uses the tested published release."""
+"""Shared voice support stays optional and uses a pinned shared release baseline."""
 
 from pathlib import Path
 import tomllib
@@ -25,7 +25,7 @@ def test_shared_voice_dependency_is_optional_and_pinned():
     assert capture.marker.evaluate({"sys_platform": "darwin"})
     assert not capture.marker.evaluate({"sys_platform": "linux"})
     assert dependency.name == "pytrain-mcp"
-    assert dependency.specifier == SpecifierSet("==0.9.3")
+    assert dependency.specifier == SpecifierSet("==0.9.4")
     assert dependency.extras == {"openai", "local-voice"}
     # PyCab already supplies the platform's PyTrain distribution.
     assert "native" not in dependency.extras
