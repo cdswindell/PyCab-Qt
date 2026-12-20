@@ -1,0 +1,2 @@
+prune src/pytrain_ui/voice_assets
+recursive-include scripts *.sh *.py *.c *.txt

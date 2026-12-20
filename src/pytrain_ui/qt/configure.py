@@ -8,7 +8,7 @@
 #
 """Configure source or PyPI launches using the current directory and Python environment."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import signal
@@ -52,7 +52,7 @@ from .panel_configuration import PanelConfiguration
 from ..launcher_defaults import load_gui_defaults
 from ..launch_config import (
     LaunchConfig,
-    check_environment,
+    prepare_install,
     install,
     legacy_startup_notice,
     paths,
@@ -136,6 +136,8 @@ class ConfigurationDialog(QDialog):
             [("PyCab", "cab"), ("PyControls", "controls")],
             "controls" if defaults.mode == "controls" else "cab",
         )
+        self.add_check(installation, "voice", "Enable local voice (Mac)", defaults.voice)
+        self.fields["voice"].setEnabled(sys.platform == "darwin")
         connection_heading = QLabel("Connection")
         connection_heading.setStyleSheet("font-weight: bold; margin-top: 12px;")
         connection_heading.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -642,6 +644,10 @@ class ConfigurationDialog(QDialog):
         self.serial_port_label.setEnabled(serial_enabled)
         self.serial_baudrate_label.setEnabled(serial_enabled)
         controls = self.fields["mode"].currentData() == "controls"
+        voice_available = sys.platform == "darwin" and not controls
+        self.fields["voice"].setEnabled(voice_available)
+        if not voice_available:
+            self.fields["voice"].setChecked(False)
         self.custom_buttons_note.setVisible(not controls)
         for key in ("panels", "columns", "launch_id", "track_id", "show_tabs"):
             self.options_form.setRowVisible(self.fields[key], controls)
@@ -765,7 +771,7 @@ class ConfigurationDialog(QDialog):
                 return
             self.set_preview_expanded(True)
             self.output.setPlainText("Checking the selected Python environment…")
-            worker = check_environment if action == "Install launcher" else test_launch
+            worker = prepare_install if action == "Install launcher" else test_launch
             self.pending = (action, config, self.executor.submit(worker, config, self.cancel_check))
             for button in self.action_buttons:
                 button.setEnabled(False)
@@ -785,7 +791,12 @@ class ConfigurationDialog(QDialog):
         try:
             result = future.result()
             if action == "Install launcher":
-                locations = install(config, desktop=self.desktop.isChecked(), autostart=self.autostart.isChecked())
+                locations = install(
+                    config,
+                    desktop=self.desktop.isChecked(),
+                    autostart=self.autostart.isChecked(),
+                    dependencies_ready=True,
+                )
                 self.autostart_installed = locations["autostart"].is_file()
                 self.update_autostart_status()
                 startup = (
@@ -809,6 +820,8 @@ class ConfigurationDialog(QDialog):
                 self.output.setPlainText(
                     f"Test launch started (PID {process.pid}).\nOutput is sent to stdout and stderr."
                 )
+        except CancelledError:
+            self.output.setPlainText("Setup canceled; no launcher was installed.")
         except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Configuration", str(exc))
         finally:

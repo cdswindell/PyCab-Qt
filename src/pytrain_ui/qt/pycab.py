@@ -354,6 +354,7 @@ class QtCabCli(CliBase):
         parser.add_argument(
             "-track-id", "--track-id", type=int, choices=range(1, 100), help="Optional Launch Pad track-power accessory"
         )
+        parser.add_argument("-voice", "--voice", action="store_true", help="Enable optional local Mac voice")
         parser.add_argument(
             "-voice-config", "--voice-config", help="Explicit local voice JSON configuration for the Mac cab or -deck"
         )
@@ -402,22 +403,26 @@ class QtCabCli(CliBase):
         )
         return parser
 
+    @staticmethod
+    def validate_options(options):
+        if (options.ser2 or options.base is not None) and (options.client or options.server):
+            raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
+        if options.layout and options.row_height is not None:
+            raise ValueError("PyControls uses compact rows; remove -row-height and use -scale-by for sizing")
+        if options.voice_config and (options.layout or (not options.deck and sys.platform != "darwin")):
+            raise ValueError("Voice configuration requires the Mac cab or -deck")
+        if options.layout and options.deck:
+            raise ValueError("-layout and -deck cannot be combined")
+        if options.startup_mode is not None and options.initial_scope is None:
+            options.initial_scope = "train" if options.train else "engine"
+        if options.startup_mode == "target" and options.tmcc_id is None:
+            raise ValueError("A specified-ID startup needs a TMCC ID")
+        if options.initial_scope and (options.layout or options.deck):
+            raise ValueError("Initial scope is available for the single Cab interface")
+
     def __init__(self, arg_parser: ArgumentParser = None, cmd_line: list[str] = None, do_fire: bool = True) -> None:
         super().__init__(arg_parser, cmd_line, do_fire)
-        if (self._args.ser2 or self._args.base is not None) and (self._args.client or self._args.server):
-            raise ValueError("Base 3/SER2 Server options cannot be combined with PyTrain Client options")
-        if self._args.layout and self._args.row_height is not None:
-            raise ValueError("PyControls uses compact rows; remove -row-height and use -scale-by for sizing")
-        if self._args.voice_config and (self._args.layout or (not self._args.deck and sys.platform != "darwin")):
-            raise ValueError("Voice configuration requires the Mac cab or -deck")
-        if self._args.layout and self._args.deck:
-            raise ValueError("-layout and -deck cannot be combined")
-        if self._args.startup_mode is not None and self._args.initial_scope is None:
-            self._args.initial_scope = "train" if self._args.train else "engine"
-        if self._args.startup_mode == "target" and self._args.tmcc_id is None:
-            raise ValueError("A specified-ID startup needs a TMCC ID")
-        if self._args.initial_scope and (self._args.layout or self._args.deck):
-            raise ValueError("Initial scope is available for the single Cab interface")
+        self.validate_options(self._args)
         self._scope = (
             CommandScope.TRAIN
             if self._args.initial_scope == "train" or (self._args.train and self._args.initial_scope is None)
@@ -444,6 +449,15 @@ def main(args: list[str] | None = None) -> int:
     if args is None:
         args = sys.argv[1:]
     try:
+        if ("-voice" in args or "--voice" in args) and not any(
+            option in args for option in ("-h", "--help", "-help", "-v", "-version", "--version")
+        ):
+            # Validate all options before downloading or building optional assets.
+            options = QtCabCli.command_parser().parse_args(args)
+            QtCabCli.validate_options(options)
+            from .voice_bootstrap import launch_voice
+
+            return launch_voice(args)
         QtCabCli(cmd_line=args)
         return 0
     except KeyboardInterrupt:

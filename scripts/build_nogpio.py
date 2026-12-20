@@ -25,7 +25,7 @@ def main():
     env = dict(os.environ, SETUPTOOLS_SCM_PRETEND_VERSION=version)
     with TemporaryDirectory(prefix="pycab-nogpio-") as temporary:
         staged = Path(temporary)
-        for name in ("src", "LICENSE", "README.md", "pyproject.toml"):
+        for name in ("src", "LICENSE", "README.md", "pyproject.toml", "setup.py", "MANIFEST.in", "scripts"):
             source = root / name
             if source.is_dir():
                 shutil.copytree(

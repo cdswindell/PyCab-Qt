@@ -104,6 +104,7 @@ class LocalVoiceController(QObject):
         self._recording = False
         self._status = "Voice disabled"
         self._message = ""
+        self._active_receipt_id = None
         self._transcript = ""
         self._timing = ""
         self._approval = None
@@ -209,14 +210,29 @@ class LocalVoiceController(QObject):
                 if "command_seconds" in event:
                     phases.append(f"command {event['command_seconds']:.2f}s")
                 self._timing = " · ".join(phases)
+        elif kind == "command_status":
+            generation = event.get("command_generation")
+            if generation is not None and generation != getattr(self._worker, "command_generation", None):
+                return
+            receipt_id = event.get("receipt_id")
+            if not isinstance(receipt_id, str) or not receipt_id:
+                return
+            if event.get("initial") is True:
+                self._active_receipt_id = receipt_id
+            elif receipt_id != self._active_receipt_id:
+                return
+            self._message = event.get("message", "")
         elif kind == "transcript":
+            self._active_receipt_id = None
             self._transcript = event.get("message", "")
             self._message = ""
         elif kind == "approval":
+            self._active_receipt_id = None
             self._approval = event["request_id"]
             args = event["arguments"]
             self._message = f"Increase {args.get('scope', 'engine')} {args.get('tmcc_id')} to {args.get('speed')}?"
         else:
+            self._active_receipt_id = None
             self._message = event.get("message", "")
         self.changed.emit()
 
@@ -318,6 +334,7 @@ class LocalVoiceController(QObject):
         ticket = self._worker.begin()
         if ticket is None:
             return
+        self._active_receipt_id = None
         self._ticket = ticket
         self._input_owner = owner
         self._buffer = AudioBuffer(self)
@@ -429,6 +446,7 @@ class LocalVoiceController(QObject):
 
     @Slot()
     def cancel(self):
+        self._active_receipt_id = None
         try:
             self._discard_audio()
         except Exception:

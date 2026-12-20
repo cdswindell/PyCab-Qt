@@ -8,7 +8,7 @@
 #
 """Configuration orchestration uses controlled completion and mocked graphics."""
 
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from functools import partial
 from threading import Event
 from types import SimpleNamespace
@@ -80,7 +80,7 @@ def start_install(flow):
     assert flow.calls.mock_calls == [
         call.configuration(),
         call.output.setPlainText("Checking the selected Python environment…"),
-        call.executor.submit(configure.check_environment, flow.config, flow.cancel),
+        call.executor.submit(configure.prepare_install, flow.config, flow.cancel),
         call.install_button.setEnabled(False),
         call.close_button.setEnabled(False),
         call.tabs.setEnabled(False),
@@ -117,7 +117,7 @@ def test_install_waits_for_environment_completion_then_publishes_autostart_state
         call.future.done(),
         call.timer.stop(),
         call.future.result(),
-        call.install(flow.config, desktop=False, autostart=enabled),
+        call.install(flow.config, desktop=False, autostart=enabled, dependencies_ready=True),
         call.status.setText(status),
         call.output.setPlainText(
             f"Launcher installed.\n{startup}\n{flow.locations['launcher']}\nPython 3.13.\n"
@@ -279,3 +279,15 @@ def test_registered_interrupt_cancels_work_before_exit_then_restores_handler_and
         assert flow.future.cancelled()
     flow.calls.install.assert_not_called()
     application_factory.assert_not_called()
+
+
+def test_canceled_preparation_never_installs_launcher_and_restores_controls(configuration_flow):
+    flow = configuration_flow
+    start_install(flow)
+    flow.future.set_exception(CancelledError())
+    configure.ConfigurationDialog.finish_check(flow.view)
+    flow.calls.install.assert_not_called()
+    flow.calls.warning.assert_not_called()
+    flow.calls.output.setPlainText.assert_called_once_with("Setup canceled; no launcher was installed.")
+    flow.calls.tabs.setEnabled.assert_called_once_with(True)
+    assert flow.view.pending is None

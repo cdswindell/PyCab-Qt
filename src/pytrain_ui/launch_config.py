@@ -60,6 +60,7 @@ class LaunchConfig:
     width: int | None = None
     height: int | None = None
     windowed: bool = False
+    voice: bool = False
     full_screen: bool | None = None
     panels: tuple[str, ...] = ("switches,routes,accessories,motors,power,launch",)
     first_screen: str = ""
@@ -108,6 +109,8 @@ class LaunchConfig:
         from math import isfinite
         from .qt.layout_config import first_panel, panel_choices
 
+        if self.voice and self.mode != "cab":
+            raise ValueError("Voice startup currently requires the Mac Cab interface")
         if self.mode not in {"cab", "controls", "deck"}:
             raise ValueError("Choose Cab or Layout controls")
         # Accept names saved by the first configuration tool as well as the new Client choice.
@@ -200,6 +203,8 @@ class LaunchConfig:
         scope = self.initial_scope or ("train" if self.train else "engine")
         if self.tmcc_id is not None and scope in {"engine", "train"} and self.startup_behavior == "target":
             args.insert(3, str(self.tmcc_id))
+        if self.voice:
+            args.append("-voice")
         if self.mode == "cab":
             args.extend(["-scope", scope, "-startup", self.startup_behavior])
         for name, value in (("width", self.width), ("height", self.height)):
@@ -381,8 +386,75 @@ def preview(config: LaunchConfig, home: Path | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _voice_process(command, directory, cancel, timeout=600):
+    """Run optional setup with bounded waiting and cooperative cancellation."""
+    if cancel is not None and cancel.is_set():
+        raise CancelledError()
+    with subprocess.Popen(
+        command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as process:
+        deadline = monotonic() + timeout
+        try:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise CancelledError()
+                try:
+                    output, _ = process.communicate(timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if monotonic() >= deadline:
+                        raise ValueError("Voice dependency preparation timed out")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+        if process.returncode:
+            raise ValueError("Voice dependency preparation failed:\n" + output[-2000:])
+        return output
+
+
+def install_voice_dependencies(config: LaunchConfig, cancel: Event | None = None) -> None:
+    """Install the optional extra into the selected source/package environment."""
+    if not config.voice:
+        return
+    if config.source_install:
+        import tomllib
+
+        project = tomllib.loads((config.directory / "pyproject.toml").read_text())
+        requirements = project.get("project", {}).get("optional-dependencies", {}).get("voice", [])
+    else:
+        # Query the chosen interpreter, which may differ from the configurator.
+        code = (
+            "import json; from importlib.metadata import distributions; "
+            "from packaging.requirements import Requirement; "
+            "d = next(d for d in distributions() if d.metadata['Name'] in ('pycab-qt-nogpio','pycab-qt')); "
+            "items=[Requirement(r) for r in d.requires or []]; "
+            "items=[r for r in items if r.marker and r.marker.evaluate({'extra':'voice'}) "
+            "and not r.marker.evaluate({'extra':''})]; "
+            "[(setattr(r,'marker',None)) for r in items]; "
+            "print(json.dumps([str(r) for r in items]))"
+        )
+        output = _voice_process([config.interpreter, "-c", code], config.directory, cancel, timeout=30)
+        requirements = json.loads(output)
+    if not requirements:
+        raise ValueError("The selected installation does not declare voice dependencies")
+    _voice_process([config.interpreter, "-m", "pip", "install", *requirements], config.directory, cancel)
+
+
+def prepare_install(config: LaunchConfig, cancel: Event | None = None) -> str:
+    """Prepare the selected environment entirely on the configurator worker."""
+    version = check_environment(config, cancel)
+    install_voice_dependencies(config, cancel)
+    return version
+
+
 def install(
-    config: LaunchConfig, *, desktop: bool = True, autostart: bool = False, home: Path | None = None
+    config: LaunchConfig,
+    *,
+    desktop: bool = True,
+    autostart: bool = False,
+    home: Path | None = None,
+    dependencies_ready: bool = False,
 ) -> dict[str, Path]:
     config.validate()
     destinations = paths(home, config.directory)
@@ -397,6 +469,8 @@ def install(
         path = destinations[key]
         if path.exists() and not _owned(path):
             raise ValueError(f"Refusing to replace a file not owned by make_pycab: {path}")
+    if not dependencies_ready:
+        install_voice_dependencies(config)
     _write_owned(destinations["launcher"], preview(config, home))
     destinations["launcher"].chmod(0o755)
     previous_config = _write_owned(

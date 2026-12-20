@@ -56,6 +56,7 @@ where = ["src"]
 include = ["pytrain_ui", "pytrain_ui.*"]
 
 [tool.setuptools.package-data]
+"pytrain_ui" = ["voice_assets/**/*"]
 "pytrain_ui.controls" = ["*.json", "*.license"]
 "pytrain_ui.qt.qml" = ["*.qml", "*.png", "*.license"]
 
@@ -71,3 +72,5 @@ extend-exclude = ["tests", "scripts"]
 [tool.ruff.lint]
 select = ["E", "F", "W"]
 ignore = ["F403", "F405"]
+
+# Native voice resources are produced only by the Mac wheel build.

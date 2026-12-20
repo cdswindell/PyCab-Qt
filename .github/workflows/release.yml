@@ -67,10 +67,43 @@ jobs:
           path: |
             dist/
             dist-nogpio/
+  build-macos:
+    needs: [select, verify]
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: refs/tags/${{ needs.select.outputs.tag }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build setuptools-scm twine cmake
+      - name: Build optional native voice resources and platform wheels
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          bash scripts/build_mac_voice_assets.sh
+          python -m build --wheel -C--build-option=--plat-name=macosx_14_0_${{ matrix.arch }}
+          python scripts/build_nogpio.py --wheel -C--build-option=--plat-name=macosx_14_0_${{ matrix.arch }}
+          python -m twine check dist/* dist-nogpio/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gui-macos-${{ matrix.arch }}
+          path: |
+            dist/
+            dist-nogpio/
   publish:
     name: Publish pycab-qt
     if: github.event_name == 'push' || inputs.package != 'pycab-qt-nogpio'
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -78,7 +111,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: gui-distributions
+          pattern: gui-*
+          merge-multiple: true
           path: artifacts
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -86,7 +120,7 @@ jobs:
   publish-nogpio:
     name: Publish pycab-qt-nogpio
     if: github.event_name == 'push' || inputs.package != 'pycab-qt'
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -94,7 +128,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: gui-distributions
+          pattern: gui-*
+          merge-multiple: true
           path: artifacts
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:

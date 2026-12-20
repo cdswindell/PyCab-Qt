@@ -82,6 +82,7 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("-scope", dest="initial_scope", choices=("route", "accessory", "switch", "engine", "train"))
     parser.add_argument("-startup", dest="startup_mode", choices=("remember", "roster", "target"))
     parser.add_argument("-tmcc-id", type=int, help="initial Engine/Train ID; selects target startup unless overridden")
+    _boolean_argument(parser, "-voice", help_text="enable optional local Mac voice")
     _boolean_argument(parser, "-windowed", help_text="launch in a window")
     parser.add_argument("-full-screen", action="store_true", help="use the entire display")
     parser.add_argument("-width", type=int, help="optional display width override")

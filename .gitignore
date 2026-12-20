@@ -55,3 +55,6 @@ buttons_pycab.py.bak.*
 
 # Local environment files
 .env.lock
+
+# Generated architecture-specific voice resources (release wheels only)
+src/pytrain_ui/voice_assets/

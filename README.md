@@ -129,6 +129,10 @@ Each guide has a table of contents, a glossary, and a topic index. Screen exampl
 use demonstration names and addresses.
 
 For Steam Deck hardware volume-key setup, see [Native volume keys](doc/pycab-qt/NATIVE_VOLUME_KEYS.md).
+For optional `-voice` startup and the first-screen setup choice on Mac, see
+[Mac voice startup](doc/pycab-qt/MAC_VOICE_STARTUP.md).
+For microphone choices and the proposed Pi recognition benchmark, see
+[Raspberry Pi voice input research](doc/pycab-qt/RASPBERRY_PI_VOICE.md).
 
 ## For contributors
 
