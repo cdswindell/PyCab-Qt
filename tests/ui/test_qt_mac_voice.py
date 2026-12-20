@@ -251,20 +251,31 @@ def create_application(argv):
                 assert voice.message == f"Selected engine {selected_id}."
                 label = visual_named(window.contentItem(), "engineIdentity")
                 assert str(selected_id) in label.property("text")
-            elif phrase == "Select my Union Pacific GP35":
-                assert "53" in voice.message and "72" in voice.message
+            elif phrase in {"Select my Union Pacific GP35", "Show my Pacific engines"}:
+                if phrase.startswith("Select"):
+                    assert "53" in voice.message and "72" in voice.message
+                else:
+                    assert "Showing the engine roster" in voice.message
                 workspace = window.property("workspace")
                 catalog = workspace.inspectInput("engineCatalog")
                 if hasattr(catalog, "toQObject"):
                     catalog = catalog.toQObject()
                 assert workspace.property("engineCatalogVisible")
-                assert catalog.property("searchText") == "Union Pacific GP35"
+                expected_search = "Union Pacific GP35" if phrase.startswith("Select") else "Pacific"
+                assert catalog.property("searchText") == expected_search
                 # Use the roster row's selection signal; pointer handling has its own test.
                 catalog.engineRequested.emit(72)
                 wait_until(lambda: voice.ready and window.property("activeTarget").toVariant()["tmccId"] == 72)
                 selected_id = 72
             else:
                 assert "Selection did not change" in voice.message
+                workspace = window.property("workspace")
+                catalog = workspace.inspectInput("engineCatalog")
+                if hasattr(catalog, "toQObject"):
+                    catalog = catalog.toQObject()
+                assert workspace.property("engineCatalogVisible")
+                expected_search = phrase.removeprefix("Select my ")
+                assert catalog.property("searchText") == expected_search
             speak()
             if selected_id != 1:
                 assert backend.events[-1]["tmcc_id"] == selected_id
@@ -305,6 +316,8 @@ print("MAC_VOICE_SELECTION_OK")
     [
         "Select my Amtrak switcher",
         "Select my new track switcher",
+        "Select my new Pacific GP35",
+        "Show my Pacific engines",
         "- Select my Camelback.",
         "Select my Union Pacific GP35",
     ],

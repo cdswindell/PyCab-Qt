@@ -6,7 +6,7 @@ PyTrain owns the live roster and command delivery. One existing runtime is share
 voice does not start another layout client or run benchmark scripts.
 
 The optional `voice` extra installs the published shared library
-`pytrain-mcp[openai,local-voice]==0.9.2`. Normal PyCab installations do not require
+`pytrain-mcp[openai,local-voice]==0.9.3`. Normal PyCab installations do not require
 MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
 existing PyTrain dependency rather than adding a second PyTrain distribution.
 For an installed no-GPIO release containing this extra:
@@ -15,7 +15,7 @@ For an installed no-GPIO release containing this extra:
 python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
-The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.2
+The Mac pilot installs the tested GUI wheel with `[voice]` and resolves MCP 0.9.3
 from PyPI. It checks the installed MCP version before starting. The existing Deck
 source pilot still uses bundled wheels; Flatpak voice packaging is a later step.
 Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
@@ -145,3 +145,12 @@ normal selection notification, so voice follows that selection. Closing without
 choosing restores the previous cab scope. The optional MCP adapter uses this
 interface for ambiguous engine/train selection; older adapters simply do not call
 it. No layout control is sent by a search request.
+
+## Editable searches after voice requests
+
+The shared session opens the roster for both ambiguous and unmatched engine/train
+names. An unmatched name is seeded exactly as recognized so the user can edit it.
+Explicit browsing such as “Show my Pacific engines” opens the engine roster with
+“Pacific” in its search box, without selecting a row or sending a control.
+A prior failed selection still blocks engine controls until the user makes a real
+voice or GUI selection. This routing requires the shared MCP 0.9.3 library.
