@@ -11,6 +11,10 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 December 19, 2026. Validation completed.
 
+**Confirmation investigation: CLOSED on December 20, 2026.** The corrected-source
+[100-run confirmation](#corrected-source-confirmation-and-closure) and independent
+raw-report and artifact audit passed on source `805b3b8`.
+
 The audit found additional functional tests that waited for displayed values or
 sampled a fixed interval before checking asynchronous work. Those tests now
 observe the originating submission, scheduled callback, whole worker return,
@@ -190,3 +194,52 @@ outcome is preserved and does not establish a clean 100-run result for
 requires a successful 100-run campaign of the corrected source and its full
 raw-report audit. The earlier published Qt crash investigation's historical
 validation is unchanged.
+
+
+## Corrected-source confirmation and closure
+
+**Status: CLOSED after the corrected-source 100-run confirmation and complete
+independent audit on 2026-12-20.**
+
+Campaign [50649669871](https://github.com/cdswindell/PyCab-Qt/actions/runs/50649669871) passed **100/100** independent
+iterations on immutable application/test source `805b3b83ee9de878354ef334787f0d6735a04ea9`
+and harness `805b3b83ee9de878354ef334787f0d6735a04ea9`. It includes exact-ramp return receipts
+(`1dda0de`), forwarding of repeated and unexpected original calls (`19e7e0b`),
+and separate skip accounting (`5ef0d3d`).
+
+The release-stop test had recorded a target before the real `ramp_to` call
+returned its selected ramp. That let the test join the previous ramp or assert
+against an empty ramp list. The correction acknowledges the actual returned
+object and joins that exact ramp; motion checks observe the real speed-update
+producer. Original speed, packet, target, direction-cancellation, All Stop,
+and geometry assertions remain. No assertion or deadline was weakened.
+
+The fresh full Linux qualification
+[50647905251](https://github.com/cdswindell/PyCab-Qt/actions/runs/50647905251)
+belongs to this exact source. All four Python compatibility jobs passed;
+the 3.13 full native run, with no name filter, supplied the exact test cohort
+and frozen dependency receipt, including Qt 6.12.1. Each soak iteration used
+that receipt, one shared source wheel, a fresh Ubuntu VM, and its assigned
+unique hash seed. There were no test reruns or iteration retries.
+
+The independent audit checked all **412,200 raw test records** in
+all 100 original JSON/XML/log report sets: **zero failures, zero errors,
+600 skips**, no missing cases, no phase timeout, and no emergency
+cleanup. Skips remain in case identities and report totals and do not count
+as failures. It verified source/harness revisions, runtime and dependency pins,
+wheel hash, actual commands, deadlines, outcomes, and test identities against
+the real full qualification. All 102 jobs and original artifact ZIP digests,
+the workflow summary, and every per-run notification reconcile independently.
+
+The earlier failed campaign 50568706773 retains its original 94/6 result;
+its failures were not retried or relabeled. This new corrected-source evidence
+satisfies the previously unmet confirmation requirement and closes the
+follow-up investigation. Acceptance is bound to this source and environment;
+performance diagnostics remain separate.
+
+Original artifacts, qualification logs and receipt, independent raw audit,
+`FINAL_100_OUTCOMES_ACCOUNTING.json`, and the aggregate summary are retained in
+`/Users/davids/Documents/ChatGPT/PyTrain/qt-corrected-soak-805b3b8-2026-12-20/`.
+
+Later voice-feature commits `a670d46`, `7ca1a77`, and `818aebf` were not included
+in this pinned campaign; their validation is separate.

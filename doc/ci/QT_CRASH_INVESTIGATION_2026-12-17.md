@@ -228,3 +228,21 @@ Earlier audits, native captures, missing-report classifications, and failed job 
 At 2026-12-19 08:39:39 UTC, the GitHub open-PR searches returned no open pull requests in either
 `cdswindell/PyCab-Qt` or `cdswindell/PyLegacy`. The investigation fixes were published directly to
 master; no additional PR merge is required for this investigation.
+
+
+## December 20 corrected-source follow-up confirmation
+
+The later call-sequence audit's release-stop follow-up is also **closed** after
+[50649669871](https://github.com/cdswindell/PyCab-Qt/actions/runs/50649669871) passed
+100/100 iterations on source and harness
+`805b3b83ee9de878354ef334787f0d6735a04ea9`. Independent reconciliation verified
+all 412,200 original raw records: zero failures, zero errors, 600 separately
+reported optional voice skips, no missing cases, no phase timeouts, and no
+emergency cleanup. All 102 jobs and original artifact digests reconcile.
+
+The [timing-audit closure](../pycab-qt/QT_TEST_TIMING_AUDIT.md#corrected-source-confirmation-and-closure)
+documents the real ramp-return acknowledgment correction, fresh full Linux
+qualification, unchanged assertions and deadlines, and retained evidence.
+Earlier failed campaign 50568706773 remains failed at 94/6. Newer voice-feature
+commits are outside this pinned acceptance. This confirmation supplements the
+December 19 closure above without rewriting its source-bound historical result.
