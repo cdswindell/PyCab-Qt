@@ -143,3 +143,50 @@ or being detected. The campaign above
 continues to test its original immutable source, so this correction does not
 replace iteration 13's recorded failure or turn that campaign into a clean
 100-run validation.
+
+
+## Final December 20 confirmation results
+
+The [100-run campaign](https://github.com/cdswindell/PyCab-Qt/actions/runs/50568706773) finished on its original attempt,
+without iteration retries. It tested application/test source
+`1566074c780f413bb279ccc00c35627ae0f4fb89` using harness
+`5ef0d3d274581d73b37bbd75fc62ffa48ab85d8e` and policy `units-and-functional-v3`.
+The harness retains skipped cases in every report and in the case cohort;
+skips do not make a successful phase fail. Assertion failures, errors,
+nonzero exits, timeouts, emergency cleanup, and invalid or incomplete reports
+still fail the phase. No assertion or deadline was relaxed.
+
+**94 iteration jobs passed; 6 failed.** All 100 original
+JSON/XML/log report sets were independently audited, including failed runs:
+**410,400 test records, 6 assertion failures, 0 errors, and
+400 skips**. The audit checked exact test identities against the real
+full Linux qualification, source and harness revisions, seeds, Python and
+frozen dependencies, shared wheel hash, actual commands and deadlines, and
+raw XML counts against both logs and JSON. All 102 original artifact ZIPs
+were retained and matched GitHub's SHA-256 digests. All 102 jobs, all 100
+iteration notifications, and the workflow summary reconcile with the raw
+results; no report or iteration is missing.
+
+Failed iterations: **13, 28, 43, 79, 82, 94**. Each failed the release-stop case
+`test_deck_workspaces_and_profile_targets_are_independent[release-stop]`.
+Iterations 13, 28, and 43 reached the final speed assertion before the
+selected ramp finished. Iterations 79, 82, and 94 observed initial motion before
+the original ramp had been appended to the test's list. Both symptoms arise
+from recording the requested target before acknowledging the real call's
+returned ramp, as described above. The optional voice skips were separate
+from these failures.
+
+The subsequent fixes `1dda0de` and `19e7e0b` are published on master.
+The final correction passed all 3,769 ordinary unit tests, 30 receipt
+regression cases, both affected native scenarios on macOS, both targeted
+native scenarios on Linux with Qt 6.12.1, and routine CI on Python
+3.11–3.14. PyCharm inspections, including weak warnings, found no findings in
+the three changed Python files; inspected copies matched the final hashes.
+Whole-repository Ruff lint and formatting checks passed.
+
+This campaign's immutable source predates those corrections. Its failed
+outcome is preserved and does not establish a clean 100-run result for
+`19e7e0b`. The confirmation investigation therefore remains open; closure
+requires a successful 100-run campaign of the corrected source and its full
+raw-report audit. The earlier published Qt crash investigation's historical
+validation is unchanged.
