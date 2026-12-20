@@ -1822,7 +1822,8 @@ def factory(argv):
 RELEASE_STOP_CHILD = (
     DECK_SETUP
     + r"""
-from tests.ui.native_cab_readiness import observe_selected_cab
+from threading import Event
+from tests.ui.worker_return_receipts import CallReturnReceipt
 from tests.ui.native_accessory_timing import observe_scene
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReq
 real_ramp_send = RampSpeedReq.send
@@ -1866,16 +1867,25 @@ def factory(argv):
             registry = RampRegistry.build()
             original_ramp_to = registry.ramp_to
             targets, ramps = [], []
+            admissions = {speed: CallReturnReceipt() for speed in (17, 16, 2)}
+            accelerating, decelerating = Event(), Event()
+            motion = ["accelerating"]
             def ramp_sender(command, address, data, scope):
                 request = CommandReq.build(command, address, data, scope)
                 sent.append(request)
                 if command == TMCC2EngineCommandEnum.ABSOLUTE_SPEED:
                     state.update(request)
+                    if motion[0] == "accelerating" and data > 3:
+                        accelerating.set()
+                    elif motion[0] == "decelerating" and data < 16:
+                        decelerating.set()
             def ramp_to(component, speed, **kwargs):
                 targets.append(speed)
-                ramp=original_ramp_to(component, speed, sender=ramp_sender, peer=peer, delay_scale=.3)
-                ramps.append(ramp)
-                return ramp
+                def admit():
+                    ramp = original_ramp_to(component, speed, sender=ramp_sender, peer=peer, delay_scale=.3)
+                    ramps.append(ramp)
+                    return ramp
+                return admissions[speed].call(admit)
             with ExitStack() as stack:
                 stack.callback(peer.close)
                 stack.enter_context(patch.object(CommandReq, "send", capture))
@@ -1890,16 +1900,16 @@ def factory(argv):
                 deck._router.handle(DeckAction("throttle", "right", 1., "changed"))
                 for index in range(1, 21): deck._router.tick(index / 50)
                 assert pane.cab.controllerThrottleSpeed == 17
-                wait_until(lambda: bool(targets))
+                accelerating_ramp = admissions[17].result(timeout=3)
                 assert targets == [17], "Dwell must start a real ramp while the stick is held"
-                wait_until(lambda: state.speed > 3)
+                assert accelerating.wait(3), "The selected acceleration step must return from state.update"
                 assert state.speed > 3, "The locomotive must begin accelerating before release"
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(.42)
                 assert targets[-1] == 17
-                assert ramps, "The original ramp must be admitted"
-                ramps[-1].join(1)
-                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
+                assert accelerating_ramp in ramps, "The original ramp must be admitted"
+                accelerating_ramp.join(1)
+                assert not accelerating_ramp.is_alive(), "The selected whole ramp must return"
                 assert state.speed == 17, "Release must settle at 17, not an intermediate ramp step"
                 assert any(request.command == TMCC2EngineCommandEnum.ABSOLUTE_SPEED
                            and request.address == 3233 and CommandReq.from_bytes(request.as_bytes).data == 17
@@ -1910,25 +1920,26 @@ def factory(argv):
                 assert pane.cab.controllerThrottleSpeed == 16
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(.46)
-                wait_until(lambda: targets[-1] == 16)
+                reversal_ramp = admissions[16].result(timeout=3)
                 assert targets[-1] == 16
-                assert ramps, "The original ramp must be admitted"
-                ramps[-1].join(1)
-                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
+                assert reversal_ramp in ramps, "The original ramp must be admitted"
+                reversal_ramp.join(1)
+                assert not reversal_ramp.is_alive(), "The selected whole ramp must return"
                 assert state.speed == 16
                 # Deceleration also begins while held and settles on the selected value.
+                motion[0] = "decelerating"
                 deck._router.tick(2.)
                 deck._router.handle(DeckAction("throttle", "right", -1., "changed"))
                 for index in range(1, 21): deck._router.tick(2. + index / 50)
-                wait_until(lambda: targets[-1] == 2)
+                decelerating_ramp = admissions[2].result(timeout=3)
                 assert targets[-1] == 2
-                wait_until(lambda: state.speed < 16)
+                assert decelerating.wait(3), "The selected deceleration step must return from state.update"
                 assert state.speed < 16
                 deck._router.handle(DeckAction("throttle", "right", 0., "changed"))
                 deck._router.tick(2.42)
-                assert ramps, "The original ramp must be admitted"
-                ramps[-1].join(1)
-                assert not ramps[-1].is_alive(), "The selected whole ramp must return"
+                assert decelerating_ramp in ramps, "The original ramp must be admitted"
+                decelerating_ramp.join(1)
+                assert not decelerating_ramp.is_alive(), "The selected whole ramp must return"
                 assert state.speed == 2
                 # Direction changes must discard a held target before release.
                 for command in ("FORWARD_DIRECTION", "REVERSE_DIRECTION"):

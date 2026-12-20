@@ -15,7 +15,7 @@ from unittest.mock import Mock
 # noinspection PyPackageRequirements
 import pytest
 
-from tests.ui.worker_return_receipts import WorkerReturns, release_and_return
+from tests.ui.worker_return_receipts import CallReturnReceipt, WorkerReturns, release_and_return
 
 
 def test_inner_completion_does_not_acknowledge_whole_worker_return():
@@ -257,3 +257,43 @@ def test_owner_callback_followup_uses_the_same_real_queue_and_restores_nested_ob
         cleanup_owned(tasks.close, calls.restore)
         tasks._worker.join(1)
         assert not tasks._worker.is_alive()
+
+
+def test_early_target_observation_cannot_acknowledge_the_selected_call_return():
+    receipt = CallReturnReceipt()
+    workers = WorkerReturns()
+    target_seen, release = Event(), Event()
+    previous_ramp, selected_ramp = object(), object()
+    ramps = [previous_ramp]
+
+    def admit():
+        target_seen.set()
+        assert release.wait(1), "The test must release its selected admission"
+        ramps.append(selected_ramp)
+        return selected_ramp
+
+    workers.submit(lambda: receipt.call(admit))
+    try:
+        assert target_seen.wait(1)
+        assert ramps[-1] is previous_ramp
+        assert receipt.entered.is_set() and not receipt.returned.is_set()
+        with pytest.raises(AssertionError, match="selected whole call has not returned"):
+            receipt.result(timeout=0)
+    finally:
+        release_and_return(release, workers)
+    assert receipt.result(timeout=0) is selected_ramp
+    assert ramps[-1] is selected_ramp
+
+
+@pytest.mark.parametrize("error", [ValueError("admission"), KeyboardInterrupt(), SystemExit(2)])
+def test_call_return_receipt_preserves_the_exact_error_or_cancellation(error):
+    receipt = CallReturnReceipt()
+    work = Mock(side_effect=error)
+    with pytest.raises(type(error)) as original:
+        receipt.call(work)
+    assert original.value is error
+    assert receipt.entered.is_set() and receipt.returned.is_set()
+    with pytest.raises(type(error)) as observed:
+        receipt.result(timeout=0)
+    assert observed.value is error
+    work.assert_called_once_with()

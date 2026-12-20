@@ -106,3 +106,37 @@ separate timing assertions and were not counted as functional native tests.
 
 This audit does not reopen the previously closed Qt crash investigation or
 substitute a new soak result for its published validation.
+
+
+## Follow-up: release-stop ramp admission
+
+Iteration 13 of the December 20 confirmation campaign
+[50568706773](https://github.com/cdswindell/PyCab-Qt/actions/runs/50568706773)
+failed the release-stop scenario's final `state.speed == 2` assertion. This was
+an assertion failure, separate from the four optional voice skips. Neither phase
+timed out or needed emergency cleanup.
+
+The test recorded a requested target before the real `RampRegistry.ramp_to`
+call returned and appended its ramp object. Observing target 2 therefore did
+not establish that the selected ramp was registered. The subsequent
+`ramps[-1].join(1)` could join the previous ramp for target 16. A controlled
+native reproduction held the real target-2 call before return and held an
+intermediate speed step: the old test joined the target-16 ramp while the real
+target-2 ramp was still running, then failed at state speed 13.
+
+The correction records each selected call's actual return value before
+acknowledging it. The scenario joins that exact returned ramp object, rather
+than the most recent object in a shared list. Acceleration and deceleration
+also acknowledge the real speed update producer instead of polling the
+expected state. The final speed, packet, direction-cancellation, All Stop, and
+layout assertions remain in place. The existing three-second delivery bounds,
+one-second ramp joins, and 60-second native subprocess limit are unchanged.
+
+The same controlled delayed-admission ordering passes with the correction:
+the received object is the target-2 ramp and the final state speed is 2. The
+ordinary release-stop and sustained-throttle scenarios both pass. The receipt
+selection and exact error/cancellation regression selection passes all 27
+cases; the complete ordinary suite passes all 3,766 tests. The campaign above
+continues to test its original immutable source, so this correction does not
+replace iteration 13's recorded failure or turn that campaign into a clean
+100-run validation.

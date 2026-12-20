@@ -15,6 +15,34 @@ from time import monotonic
 from typing import cast
 
 
+class CallReturnReceipt:
+    """Retain a selected call's actual return value before acknowledging completion."""
+
+    def __init__(self):
+        self.entered = Event()
+        self.returned = Event()
+        self.value = None
+        self.error = None
+
+    def call(self, work):
+        assert not self.entered.is_set(), "A receipt belongs to exactly one selected call"
+        self.entered.set()
+        try:
+            self.value = work()
+            return self.value
+        except BaseException as error:
+            self.error = error
+            raise
+        finally:
+            self.returned.set()
+
+    def result(self, timeout=1):
+        assert self.returned.wait(timeout), "The selected whole call has not returned"
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
 class WorkerReturns:
     """Retain the actual thread used at a production submission seam."""
 
