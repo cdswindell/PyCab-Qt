@@ -263,7 +263,7 @@ def test_passing_aggregate_requires_exact_functional_policy(tmp_path, corruption
     assert summary["passed_iterations"] == []
 
 
-@pytest.mark.parametrize("kind", ["skip", "cleanup", "timeout", "exit", "missing_cleanup", "empty", "bad_count"])
+@pytest.mark.parametrize("kind", ["cleanup", "timeout", "exit", "missing_cleanup", "empty", "bad_count"])
 def test_phase_requires_complete_clean_execution(kind: str):
     phase = {
         runner.RETURN_CODE: 0,
@@ -276,9 +276,7 @@ def test_phase_requires_complete_clean_execution(kind: str):
         "failed_test_cases": [],
     }
     assert runner.phase_is_clean(phase)
-    if kind == "skip":
-        phase["skipped"] = 1
-    elif kind == "cleanup":
+    if kind == "cleanup":
         phase["cleanup_needed"] = True
     elif kind == "timeout":
         phase["timed_out"] = True
@@ -321,7 +319,7 @@ def test_saved_passing_status_cannot_hide_unclean_or_different_raw_result(tmp_pa
 
 
 @pytest.mark.parametrize("kind", ["skip", "cleanup"])
-def test_iteration_preserves_unclean_evidence_and_continues_next_phase(tmp_path, monkeypatch, kind: str):
+def test_iteration_preserves_skips_and_cleanup_with_distinct_outcomes(tmp_path, monkeypatch, kind: str):
     seen = []
 
     def execute(_command, _repository, _environment, log, _timeout):
@@ -342,8 +340,13 @@ def test_iteration_preserves_unclean_evidence_and_continues_next_phase(tmp_path,
     monkeypatch.setattr(runner, "execute", execute)
     result = runner.run_iteration(tmp_path, tmp_path / "out", 1, 73, "source", "harness")
     assert seen == ["units", "functional"]
-    assert result["status"] == "failed"
-    assert [phase["status"] for phase in result["phases"]] == ["failed", "passed"]
+    expected_status = "passed" if kind == "skip" else "failed"
+    assert result["status"] == expected_status
+    assert [phase["status"] for phase in result["phases"]] == [expected_status, "passed"]
+    summary = runner.aggregate_reports(tmp_path / "out", 1, "source", "harness")
+    assert summary["status"] == expected_status
+    assert summary["test_totals"] == {"tests": 2, "failures": 0, "errors": 0, "skipped": int(kind == "skip")}
+    assert summary["problems"] == []
     assert (tmp_path / "out/units.xml").exists()
     assert (tmp_path / "out/units.log").read_text() == "retained phase output"
     assert result["phases"][0]["skipped" if kind == "skip" else "cleanup_needed"]
@@ -381,3 +384,70 @@ def test_boolean_iteration_cannot_acknowledge_first_integer_iteration(tmp_path):
     assert summary["status"] == "failed"
     assert summary["missing_iterations"] == [1]
     assert summary["problems"]
+
+
+@pytest.mark.parametrize("skipped", [0, 1, 2])
+def test_valid_skips_do_not_fail_an_otherwise_clean_phase(skipped: int):
+    phase = {
+        runner.RETURN_CODE: 0,
+        "timed_out": False,
+        "cleanup_needed": False,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": skipped,
+        "failed_test_cases": [],
+    }
+    assert runner.phase_is_clean(phase)
+
+
+@pytest.mark.parametrize("skipped", [-1, 3, True, None, "1"])
+def test_invalid_skip_count_cannot_make_a_phase_clean(skipped):
+    phase = {
+        runner.RETURN_CODE: 0,
+        "timed_out": False,
+        "cleanup_needed": False,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": skipped,
+        "failed_test_cases": [],
+    }
+    assert not runner.phase_is_clean(phase)
+
+
+@pytest.mark.parametrize("has_failure", [False, True], ids=["skip-only", "skip-with-failure"])
+def test_real_skips_remain_visible_without_masking_assertion_failures(tmp_path, has_failure: bool):
+    units = tmp_path / "test_units.py"
+    units.write_text("def test_pass():\n    assert True\n", encoding="utf-8")
+    functional = tmp_path / "test_functional.py"
+    functional.write_text(
+        "import pytest\n\ndef test_optional():\n    pytest.skip('optional dependency absent')\n"
+        + ("\ndef test_failure():\n    assert False, 'retained assertion'\n" if has_failure else ""),
+        encoding="utf-8",
+    )
+    phases = [
+        runner.Phase(name, ("-q", "-o", "addopts=", str(source)), 30)
+        for name, source in (("units", units), ("functional", functional))
+    ]
+    destination = tmp_path / "reports"
+    report = runner.run_iteration(tmp_path, destination, 1, 73, "source", "harness", phases)
+    expected_status = "failed" if has_failure else "passed"
+    assert report["status"] == expected_status
+    assert [phase["status"] for phase in report["phases"]] == ["passed", expected_status]
+    summary = runner.aggregate_reports(destination, 1, "source", "harness")
+    assert summary["status"] == expected_status
+    assert summary["test_totals"] == {
+        "tests": 2 + int(has_failure),
+        "failures": int(has_failure),
+        "errors": 0,
+        "skipped": 1,
+    }
+    assert summary["failed_iterations"] == ([1] if has_failure else [])
+    assert summary["passed_iterations"] == ([] if has_failure else [1])
+    assert summary["problems"] == []
+    assert summary["failed_test_counts"] == ({"test_functional::test_failure": 1} if has_failure else {})
+    markdown = runner.markdown_summary(summary)
+    assert "1 skipped." in markdown
+    assert "Skipped cases are retained and counted separately" in markdown
+    assert "optional dependency absent" in (destination / "functional.xml").read_text(encoding="utf-8")

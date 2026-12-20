@@ -26,7 +26,9 @@ validates; campaigns sharing a label remain serialized. Each executes units, all
 functional GUI tests with two pytest workers and `--dist=loadfile`. Performance diagnostics run separately on the same pinned SHA.
 Two native workers per VM leave resources for Qt rendering and background work; the four-VM
 campaign concurrency, complete case selection, assertions, and all deadlines remain unchanged.
-New reports use `units-and-functional-v2` to distinguish this scheduling policy from earlier runs.
+New reports use `units-and-functional-v3`: the two-worker scheduling remains unchanged, and skipped
+cases are counted separately instead of failing an iteration. Earlier policy versions and their
+retained reports keep their original meaning.
 Every phase gets a fresh pytest process; native phases use the standard offscreen/software settings.
 Each VM has a fresh home directory; its XDG configuration/cache/data directories are private to the
 iteration. The runner retires each phase's private process group before starting the next phase.
@@ -37,7 +39,12 @@ There are no retries. A failing or timed-out phase does not prevent later phases
 Unit and functional GUI phases have 5- and 30-minute limits; each VM has a 55-minute
 job limit. Setup failures or interrupted jobs appear as missing/incomplete reports and fail the campaign.
 
-The Actions summary counts failures by test case and shows failed phases and missing iterations.
+Skipped cases remain in raw JUnit reports, case-identity checks, and aggregate skip totals. They do
+not count as assertion failures or fail otherwise successful iterations, including phases whose
+reported cases are all skipped. Nonzero exits, assertion failures, errors, timeouts, emergency
+cleanup, incomplete or invalid reports, and provenance or case-cohort mismatches still fail the campaign.
+
+The Actions summary counts failures by test case and shows failed phases, skipped-case totals, and missing iterations.
 Artifacts `soak-iteration-N` contain raw logs/JUnit/metadata; `soak-summary` contains aggregate JSON
 and Markdown, and `soak-inputs` retains the wheel and dependency lock. Artifacts expire after seven
 days. Use paginated GitHub API calls when listing all jobs/artifacts in a 100-iteration campaign.

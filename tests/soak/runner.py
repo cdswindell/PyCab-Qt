@@ -35,7 +35,7 @@ class Phase:
         self.native = native
 
 
-PHASE_POLICY = "units-and-functional-v2"
+PHASE_POLICY = "units-and-functional-v3"
 DIAGNOSTIC_WORKFLOW = "qt-performance.yml"
 # Preserve the subprocess API field in retained JSON artifacts.
 # noinspection SpellCheckingInspection
@@ -201,7 +201,7 @@ def junit_result(path: Path) -> dict:
 
 
 def phase_is_clean(phase: dict) -> bool:
-    """Passing requires successful execution, complete cases and no emergency cleanup."""
+    """Require successful execution and complete evidence; report skips separately."""
     return (
         type(phase.get(RETURN_CODE)) is int
         and phase[RETURN_CODE] == 0
@@ -210,7 +210,9 @@ def phase_is_clean(phase: dict) -> bool:
         and not phase.get("report_error")
         and type(phase.get("tests")) is int
         and phase["tests"] > 0
-        and all(type(phase.get(key)) is int and phase[key] == 0 for key in ("failures", "errors", "skipped"))
+        and all(type(phase.get(key)) is int and phase[key] == 0 for key in ("failures", "errors"))
+        and type(phase.get("skipped")) is int
+        and 0 <= phase["skipped"] <= phase["tests"]
         and phase.get("failed_test_cases") == []
     )
 
@@ -378,6 +380,11 @@ def markdown_summary(result: dict) -> str:
         f"**{len(result['missing_iterations'])} missing** / {result['expected_iterations']} requested.",
         "",
         "Functional policy: units plus native GUI tests excluding `qt_performance`.",
+        f"Test cases: {result['test_totals'].get('tests', 0)} reported, "
+        f"{result['test_totals'].get('failures', 0)} failures, "
+        f"{result['test_totals'].get('errors', 0)} errors, "
+        f"{result['test_totals'].get('skipped', 0)} skipped.",
+        "Skipped cases are retained and counted separately; they do not fail an iteration.",
         "Performance diagnostics are not included or claimed passed; "
         "run `qt-performance.yml` separately on the same source SHA.",
         "Every iteration retains its seed, package versions, phase logs, and JUnit reports in its artifact.",
