@@ -154,3 +154,14 @@ Explicit browsing such as “Show my Pacific engines” opens the engine roster 
 “Pacific” in its search box, without selecting a row or sending a control.
 A prior failed selection still blocks engine controls until the user makes a real
 voice or GUI selection. This routing requires the shared MCP 0.9.3 library.
+
+## Mac microphone capture
+
+The optional voice extra uses sounddevice/PortAudio for Mac push-to-talk, with
+16 kHz mono Int16 PCM and host-selected callback blocks. CoreAudio device-parameter
+changes are disabled. No microphone stream opens until the user presses to talk;
+wait for the Listening cue after the first audio frame. Early release, startup
+timeout, callback errors and overflow discard the recording without transcription
+or control. Audio remains bounded in memory and is not saved automatically.
+Steam Deck and Linux retain the existing Qt capture backend. Recognition and
+layout-control authorization remain in the shared MCP session.

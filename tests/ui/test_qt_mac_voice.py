@@ -235,11 +235,13 @@ def create_application(argv):
             wait_until(lambda: voice.ready, "Voice worker did not become ready")
             wait_for_native_layout(window, lambda: [button])
             def speak():
+                expected_transcript = phrase if transcriber.transcribe.await_count == 0 else "Start up"
                 point = button.mapToScene(button.boundingRect().center()).toPoint()
                 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
                 assert voice.recording
                 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
-                wait_until(lambda: voice.ready, "Voice request did not finish")
+                wait_until(lambda: voice.ready and voice.transcript == expected_transcript,
+                           "Voice request did not finish with the expected transcript")
             speak()
             target = window.property("activeTarget")
             if hasattr(target, "toVariant"):
@@ -251,7 +253,8 @@ def create_application(argv):
                 assert voice.message == f"Selected engine {selected_id}."
                 label = visual_named(window.contentItem(), "engineIdentity")
                 assert str(selected_id) in label.property("text")
-            elif phrase in {"Select my Union Pacific GP35", "Show my Pacific engines"}:
+            elif phrase in {"Select my Union Pacific GP35", "Select my Union Pacific GP thirty-five",
+                            "Select my Union Pacific Gp thirty five", "Show my Pacific engines"}:
                 if phrase.startswith("Select"):
                     assert "53" in voice.message and "72" in voice.message
                 else:
@@ -262,7 +265,11 @@ def create_application(argv):
                     catalog = catalog.toQObject()
                 assert workspace.property("engineCatalogVisible")
                 expected_search = "Union Pacific GP35" if phrase.startswith("Select") else "Pacific"
-                assert catalog.property("searchText") == expected_search
+                assert catalog.property("searchText").casefold() == expected_search.casefold()
+                rows = catalog.property("rosterRows")
+                if hasattr(rows, "toVariant"):
+                    rows = rows.toVariant()
+                assert {row["tmccId"] for row in rows} == {53, 72}
                 # Use the roster row's selection signal; pointer handling has its own test.
                 catalog.engineRequested.emit(72)
                 wait_until(lambda: voice.ready and window.property("activeTarget").toVariant()["tmccId"] == 72)
@@ -320,6 +327,8 @@ print("MAC_VOICE_SELECTION_OK")
         "Show my Pacific engines",
         "- Select my Camelback.",
         "Select my Union Pacific GP35",
+        "Select my Union Pacific GP thirty-five",
+        "Select my Union Pacific Gp thirty five",
     ],
 )
 def test_mac_voice_selection_commits_display_before_followup_control(phrase):

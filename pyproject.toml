@@ -35,7 +35,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-voice = ["pytrain-mcp[openai,local-voice]==0.9.3"]
+voice = [
+    "pytrain-mcp[openai,local-voice]==0.9.3",
+    "sounddevice>=0.5,<1; sys_platform == 'darwin'",
+]
 
 [project.scripts]
 pycab-qt = "pytrain_ui.qt.pycab:main"

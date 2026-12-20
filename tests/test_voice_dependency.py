@@ -19,8 +19,11 @@ def test_shared_voice_dependency_is_optional_and_pinned():
     root = Path(__file__).resolve().parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     voice = [Requirement(item) for item in project["optional-dependencies"]["voice"]]
-    assert len(voice) == 1
-    dependency = voice[0]
+    assert len(voice) == 2
+    dependency = next(item for item in voice if item.name == "pytrain-mcp")
+    capture = next(item for item in voice if item.name == "sounddevice")
+    assert capture.marker.evaluate({"sys_platform": "darwin"})
+    assert not capture.marker.evaluate({"sys_platform": "linux"})
     assert dependency.name == "pytrain-mcp"
     assert dependency.specifier == SpecifierSet("==0.9.3")
     assert dependency.extras == {"openai", "local-voice"}

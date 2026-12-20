@@ -16,6 +16,7 @@ import logging
 import sys
 import wave
 import weakref
+import time
 from threading import Lock
 from pathlib import Path
 
@@ -113,6 +114,11 @@ class LocalVoiceController(QObject):
         self._capture = None
         self._buffer = None
         self._closed = False
+        self._capture_cued = False
+        self._capture_started = None
+        self._capture_poll = QTimer(self)
+        self._capture_poll.setInterval(20)
+        self._capture_poll.timeout.connect(self._check_capture)
         self._capture_factory = capture_factory
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -224,6 +230,10 @@ class LocalVoiceController(QObject):
     def _audio_capture(self, buffer):
         if self._capture_factory is not None:
             return self._capture_factory(buffer)
+        if sys.platform == "darwin":
+            from .mac_audio import MacAudioCapture
+
+            return MacAudioCapture(buffer, self, start=False)
         from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices, QtAudio
 
         device = QMediaDevices.defaultAudioInput()
@@ -291,7 +301,17 @@ class LocalVoiceController(QObject):
         self._press("grip")
 
     def _press(self, owner):
-        if not self.ready or self._approval is not None or self._worker is None:
+        # A new explicit press may retry a retained cleanup owner, but must not
+        # open another stream until the previous one has stopped successfully.
+        if self._capture is not None and not self._recording:
+            try:
+                self._discard_audio()
+            except Exception:
+                self._status = "Previous microphone cleanup failed; press again to retry"
+                log.exception("Voice capture cleanup retry failed; retaining owner")
+                self.changed.emit()
+                return
+        if not self.ready or self._approval is not None or self._worker is None or self._capture is not None:
             return
         if not self._microphone_allowed():
             return
@@ -304,33 +324,68 @@ class LocalVoiceController(QObject):
         self._buffer.overflow.connect(self.cancel, Qt.ConnectionType.QueuedConnection)
         try:
             self._capture = self._audio_capture(self._buffer)
+            if start := getattr(self._capture, "start_capture", None):
+                start()
             self._recording = True
             self._transcript = ""
             self._timing = ""
             self._message = ""
-            self._status = "Listening — release to send"
+            self._capture_cued = False
+            self._capture_started = time.monotonic()
+            if hasattr(self._capture, "ready"):
+                self._status = "Opening microphone — wait to speak"
+                self._capture_poll.start()
+                self._check_capture()
+            else:
+                self._status = "Listening — release to send"
             self._timer.start()
         except Exception:
             log.exception("Unable to open voice microphone")
             self._worker.cancel()
-            self._discard_audio()
+            try:
+                self._discard_audio()
+            except Exception:
+                log.exception("Microphone startup cleanup failed; retaining owner for retry")
             self._status = "Microphone unavailable; check default input and permissions"
         self.changed.emit()
 
+    def _check_capture(self):
+        if self._capture is None:
+            return
+        previous_status = self._status
+        try:
+            self._capture.check()
+            if self._capture.ready:
+                self._capture_cued = True
+                self._status = "Listening — release to send"
+            elif time.monotonic() - self._capture_started >= 5:
+                raise RuntimeError("Mac microphone startup timed out")
+        except Exception:
+            self.cancel()
+            self._status = "Microphone failed; recording discarded"
+        if self._status != previous_status:
+            self.changed.emit()
+
     def _discard_audio(self):
         self._timer.stop()
+        self._capture_poll.stop()
+        failure = None
         if self._capture is not None:
             try:
                 self._capture.stop()
-            finally:
+            except Exception as error:
+                failure = error
+            else:
                 self._capture.deleteLater()
                 self._capture = None
         data = b""
-        if self._buffer is not None:
+        if self._buffer is not None and failure is None:
             data = self._buffer.take()
             self._buffer.deleteLater()
             self._buffer = None
         self._recording = False
+        if failure is not None:
+            raise failure
         return data
 
     @Slot()
@@ -345,6 +400,11 @@ class LocalVoiceController(QObject):
         if not self._recording or self._input_owner != owner:
             return
         try:
+            if hasattr(self._capture, "ready") and not self._capture_cued:
+                self.cancel()
+                self._status = "Released before microphone was ready; recording discarded"
+                self.changed.emit()
+                return
             data = self._discard_audio()
             if not data:
                 self._worker.cancel()
