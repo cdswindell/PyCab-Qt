@@ -134,9 +134,12 @@ one-second ramp joins, and 60-second native subprocess limit are unchanged.
 
 The same controlled delayed-admission ordering passes with the correction:
 the received object is the target-2 ramp and the final state speed is 2. The
-ordinary release-stop and sustained-throttle scenarios both pass. The receipt
-selection and exact error/cancellation regression selection passes all 27
-cases; the complete ordinary suite passes all 3,766 tests. The campaign above
+ordinary release-stop and sustained-throttle scenarios both pass. Receipt
+selection, exact error/cancellation, and forwarding of unexpected or repeated
+calls pass all 30 regression cases; the complete ordinary suite passes all
+3,769 tests. The observer forwards extra calls through the original function,
+so observing the selected return cannot prevent other activity from occurring
+or being detected. The campaign above
 continues to test its original immutable source, so this correction does not
 replace iteration 13's recorded failure or turn that campaign into a clean
 100-run validation.

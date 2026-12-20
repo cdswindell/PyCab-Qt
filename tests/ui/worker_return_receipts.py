@@ -43,6 +43,14 @@ class CallReturnReceipt:
         return self.value
 
 
+def observe_call_return(receipts, key, work):
+    """Observe one selected return while forwarding extra and unexpected calls."""
+    receipt = receipts.get(key)
+    if receipt is None or receipt.entered.is_set():
+        return work()
+    return receipt.call(work)
+
+
 class WorkerReturns:
     """Retain the actual thread used at a production submission seam."""
 

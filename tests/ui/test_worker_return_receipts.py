@@ -15,7 +15,7 @@ from unittest.mock import Mock
 # noinspection PyPackageRequirements
 import pytest
 
-from tests.ui.worker_return_receipts import CallReturnReceipt, WorkerReturns, release_and_return
+from tests.ui.worker_return_receipts import CallReturnReceipt, WorkerReturns, observe_call_return, release_and_return
 
 
 def test_inner_completion_does_not_acknowledge_whole_worker_return():
@@ -297,3 +297,19 @@ def test_call_return_receipt_preserves_the_exact_error_or_cancellation(error):
         receipt.result(timeout=0)
     assert observed.value is error
     work.assert_called_once_with()
+
+
+@pytest.mark.parametrize("keys", [(17, 17), (3,), (17, 3)], ids=["repeated", "unexpected", "selected-then-unexpected"])
+def test_call_observer_forwards_every_original_call_and_keeps_the_selected_return(keys):
+    receipt = CallReturnReceipt()
+    values = [object() for _ in keys]
+    original = Mock(side_effect=values)
+    returned = [observe_call_return({17: receipt}, key, original) for key in keys]
+    assert returned == values
+    assert original.call_count == len(keys)
+    if 17 in keys:
+        assert receipt.result(timeout=0) is values[keys.index(17)]
+    else:
+        assert not receipt.entered.is_set() and not receipt.returned.is_set()
+        with pytest.raises(AssertionError, match="selected whole call has not returned"):
+            receipt.result(timeout=0)

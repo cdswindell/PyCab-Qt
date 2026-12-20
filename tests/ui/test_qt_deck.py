@@ -1823,7 +1823,7 @@ RELEASE_STOP_CHILD = (
     DECK_SETUP
     + r"""
 from threading import Event
-from tests.ui.worker_return_receipts import CallReturnReceipt
+from tests.ui.worker_return_receipts import CallReturnReceipt, observe_call_return
 from tests.ui.native_accessory_timing import observe_scene
 from pytrain.protocol.sequence.ramp_speed_req import RampSpeedReq
 real_ramp_send = RampSpeedReq.send
@@ -1885,7 +1885,7 @@ def factory(argv):
                     ramp = original_ramp_to(component, speed, sender=ramp_sender, peer=peer, delay_scale=.3)
                     ramps.append(ramp)
                     return ramp
-                return admissions[speed].call(admit)
+                return observe_call_return(admissions, speed, admit)
             with ExitStack() as stack:
                 stack.callback(peer.close)
                 stack.enter_context(patch.object(CommandReq, "send", capture))
