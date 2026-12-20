@@ -52,3 +52,6 @@ buttons_pycab.py.bak.*
 !.idea/dictionaries/
 .idea/dictionaries/*
 !.idea/dictionaries/project.xml
+
+# Local environment files
+.env.lock
