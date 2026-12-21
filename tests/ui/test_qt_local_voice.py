@@ -54,9 +54,9 @@ class Controller(LocalVoiceController):
 
 def checks(_app, window, deck):
     bar = visual_named(window.contentItem(), "localVoiceBar")
-    button = visual_named(window.contentItem(), "localVoicePushToTalk")
-    assert bar.isVisible() and bar.height() == 56
-    assert button.isEnabled() and button.height() >= 44
+    assert bar.isVisible() and bar.height() == 28, (bar.isVisible(), bar.height(), bar.property("voice"))
+    assert visual_named(window.contentItem(), "localVoicePushToTalk") is None
+    assert bar.property("talkPrompt") == "Hold L4 / R4 to talk"
     for side in ("leftPane", "rightPane"):
         pane = window.property(side)
         assert pane.height() > 600
@@ -77,6 +77,11 @@ def checks(_app, window, deck):
     assert voice.recording
     deck.handleVoiceAction(DeckAction("voice_push_to_talk", "global", 0, "released", 17))
     assert not voice.recording
+    previous = deck.focusedPane
+    voice.eventReceived.emit(dict(kind="focus", pane="toggle", message="Changed active pane."))
+    from PySide6.QtCore import QCoreApplication
+    QCoreApplication.processEvents()
+    assert deck.focusedPane != previous
     assert window.grabWindow().save(str(Path(gettempdir()) / "pycab-local-voice-pilot.png"))
     print("LOCAL_VOICE_DECK_OK")
 with patch("pytrain_ui.qt.local_voice.LocalVoiceController", Controller), patch(

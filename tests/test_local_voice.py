@@ -139,6 +139,13 @@ with patch("pytrain_ui.qt.local_voice.sys", SimpleNamespace(platform="darwin")),
     voice.press()
     assert not voice.recording and len(callbacks) == 1
     assert "System Settings" in voice.status
+worker.publish(dict(kind="state", ready=True, message="Hold to talk"))
+QCoreApplication.processEvents()
+voice.press()
+assert voice.recording
+escape = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+assert voice.eventFilter(app, escape)
+assert not voice.recording
 voice.close()
 voice.close()
 assert worker.closed == 2 and monitor.unsubscribed == 1

@@ -62,13 +62,13 @@ def create_application(argv):
             window = native_window(app, "cab")
             voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
             bar = visual_named(window.contentItem(), "localVoiceBar")
-            button = visual_named(window.contentItem(), "localVoicePushToTalk")
-            assert voice.ready and bar.isVisible() and bar.height() == 56
-            assert button.isEnabled() and button.height() >= 44
+            assert voice.ready and bar.isVisible() and bar.height() == 28
+            assert visual_named(window.contentItem(), "localVoicePushToTalk") is None
+            assert bar.property("talkPrompt") == "Hold F8 to talk"
             workspace = window.property("workspace")
 
-            def check_voice_pointer_access(capture=True):
-                wait_for_native_layout(window, lambda: [bar, button])
+            def check_voice_keyboard_access(capture=True):
+                wait_for_native_layout(window, lambda: [bar])
                 previews = [item for item in window.findChildren(QObject, "devicePreviewBar")
                             if item.isVisible()]
                 for preview in previews:
@@ -78,10 +78,9 @@ def create_application(argv):
                 if not capture:
                     return
                 count = len(workers[0].submitted)
-                point = button.mapToScene(button.boundingRect().center()).toPoint()
-                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
-                assert voice.recording, "The visible voice button must receive pointer input"
-                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.keyPress(window, Qt.Key_F8)
+                assert voice.recording, "F8 must capture voice with the compact text footer"
+                QTest.keyRelease(window, Qt.Key_F8)
                 assert not voice.recording and len(workers[0].submitted) == count + 1
                 workers[0].publish(dict(kind="state", ready=True, message="Hold to talk"))
                 QCoreApplication.processEvents()
@@ -96,7 +95,7 @@ def create_application(argv):
                         workspace, "selectDevicePreview", Qt.DirectConnection,
                         Q_ARG("QVariant", profile), Q_ARG("QVariant", width), Q_ARG("QVariant", height)
                     )
-                check_voice_pointer_access()
+                check_voice_keyboard_access()
             before = len(workers[0].submitted)
             QTest.keyPress(window, Qt.Key_F8)
             assert voice.recording
@@ -107,10 +106,10 @@ def create_application(argv):
             workers[0].publish(dict(kind="approval", request_id=9,
                 arguments=dict(scope="engine", tmcc_id=1, speed=12)))
             QCoreApplication.processEvents()
-            wait_for_native_layout(window, lambda: [bar, button])
-            assert voice.approvalPending and bar.height() == 108
+            wait_for_native_layout(window, lambda: [bar])
+            assert voice.approvalPending and bar.height() == 80
             assert workspace.height() + bar.height() + 2 <= window.height() / scale
-            check_voice_pointer_access(capture=False)
+            check_voice_keyboard_access(capture=False)
             # Inactive panels also own hidden emergency keys; check every visible key.
             stops = [key for key in window.findChildren(QObject, "allStopButton") if key.isVisible()]
             assert stops and all(key.isEnabled() for key in stops)
@@ -234,15 +233,13 @@ def create_application(argv):
         try:
             window = native_window(app, "cab")
             voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
-            button = visual_named(window.contentItem(), "localVoicePushToTalk")
             wait_until(lambda: voice.ready, "Voice worker did not become ready")
-            wait_for_native_layout(window, lambda: [button])
+            wait_for_native_layout(window, lambda: [visual_named(window.contentItem(), "localVoiceBar")])
             def speak():
                 expected_transcript = phrase if transcriber.transcribe.await_count == 0 else followup
-                point = button.mapToScene(button.boundingRect().center()).toPoint()
-                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.keyPress(window, Qt.Key_F8)
                 assert voice.recording
-                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.keyRelease(window, Qt.Key_F8)
                 wait_until(lambda: voice.ready and voice.transcript == expected_transcript,
                            "Voice request did not finish with the expected transcript")
             speak()

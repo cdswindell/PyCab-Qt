@@ -476,6 +476,7 @@ def _run(
         voice = LocalVoiceController(voice_config, PyTrain.current(raise_exception=False), cab_selection, app)
         if deck:
             gamepad.setVoiceController(voice)
+            voice.focusRequested.connect(gamepad.toggleFocus)
             gamepad.focusChanged.connect(voice.cancel)
         else:
             emergency_stop.stopped.connect(voice.cancel)

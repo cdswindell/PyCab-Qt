@@ -462,6 +462,16 @@ Rectangle {
     function selectApplicationTarget(scope, tmccId) {
         if (discardChanges.pendingAction || hasUnsavedNavigationChanges())
             return false
+        if (scope === "SWITCH" || scope === "ROUTE") {
+            const controller = scope === "SWITCH" ? switchOpsController : routeOpsController
+            if (!controller.selectExisting(tmccId))
+                return false
+            closeOpenPanels()
+            activeScope = scope
+            applicationRosterOrigin = null
+            engineCatalogVisible = false
+            return true
+        }
         if (!cabController.selectExistingAddress(scope, tmccId))
             return false
         closeOpenPanels()

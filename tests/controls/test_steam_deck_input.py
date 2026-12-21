@@ -1051,11 +1051,12 @@ def test_admin_chord_is_dropped_by_a_gui_that_has_no_admin_panel() -> None:
     assert focused_gui.command_calls == []
 
 
-def test_l1_opens_no_coupler_while_the_admin_panel_is_open() -> None:
+@pytest.mark.parametrize("action,button", [("rear_coupler", 4), ("front_coupler", 5)])
+def test_shoulders_open_no_coupler_while_the_admin_panel_is_open(action, button) -> None:
     focused_gui = _admin_gui()
     router = _bundled_router(focused_gui)
 
-    router.handle(DeckAction("rear_coupler", "focused", 1.0, "pressed", button=4))
+    router.handle(DeckAction(action, "focused", 1.0, "pressed", button=button))
 
     assert focused_gui.command_calls == []
 
@@ -5414,7 +5415,7 @@ def _acc_gui(kind: str | None = PANEL_GENERIC):
     naming the panel in one place is that a test cannot disagree with the screen either.
     """
     gui = _gui(speed=20)
-    gui.input_contexts = PANEL_CONTEXT_CHAINS.get(kind, ())
+    gui.input_contexts = PANEL_CONTEXT_CHAINS.get(kind, ()) if kind is not None else ()
     gui.acc_calls = []
     gui.acc_speed_calls = []
     gui.on_acc_command = lambda command, data=None: gui.acc_calls.append((command, data))

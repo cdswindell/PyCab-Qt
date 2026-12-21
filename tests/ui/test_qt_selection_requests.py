@@ -69,6 +69,12 @@ def checks(app, window, deck):
             assert isinstance(failed.exception(timeout=0), RuntimeError)
             assert cab_selection.current == before
             pane.evaluate('discardChanges.pendingAction = null')
+            for scope in ("SWITCH", "ROUTE"):
+                result = request(scope, 12).result(timeout=0)
+                assert result.scope.name == scope and result.tmcc_id == 12
+                assert pane.workspace.property("activeScope") == scope
+                ops = pane.controllers["switchOpsController" if scope == "SWITCH" else "routeOpsController"]
+                assert ops.selectedId == 12
         deck.focusPane("left")
         assert request("ENGINE", 3).result(timeout=0).tmcc_id == 3
         assert deck.right.controllers["cabController"].tmccId == 41

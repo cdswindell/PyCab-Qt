@@ -410,3 +410,17 @@ Existing source, documentation, and configuration files contain comment headers.
 - [HAPTICS.md](HAPTICS.md): output backends, gain behavior, and diagnostics.
 - [STEAM_DECK_CONTROLLER_TEST_PLAN.md](STEAM_DECK_CONTROLLER_TEST_PLAN.md): hardware acceptance and binding coverage.
 - [DOCUMENTATION_CLEANUP_REVIEW.md](DOCUMENTATION_CLEANUP_REVIEW.md): obsolete-document candidates and dependencies; no files were deleted by that review.
+
+
+### Compact Deck voice feedback
+
+The voice footer reserves one 28-pixel text line. L4/R4 remain push-to-talk;
+L1/R1 keep their existing roles, with both coupler actions suppressed while
+Manage PyTrain is open. A hover tooltip exposes the full text; the footer has no talk or Cancel button. Canceling an active voice
+request discards its recording or pending interpretation, but never reverses
+commands already sent. F8 remains available on Mac; Escape cancels active recording/transcription/interpretation.
+
+Voice requests to switch/change/toggle the active pane use the Deck focus
+controller on Qt's thread. Verified switch/route operations commit selection
+through the same application selection interface as engines/trains, leaving
+the operated target selected. Unsaved navigation changes still reject selection.

@@ -425,6 +425,14 @@ class OpsController(QObject):
         if changed or metadata_changed or conflict_changed:
             self.changed.emit()
 
+    @Slot(int, result=bool)
+    def selectExisting(self, tmcc_id: int) -> bool:
+        """Select a roster row without creating a component or sending a command."""
+        if not any(row["tmccId"] == tmcc_id for row in self._rows):
+            return False
+        self.select(tmcc_id)
+        return True
+
     @Slot(int)
     def select(self, tmcc_id: int) -> None:
         if any(row["tmccId"] == tmcc_id for row in self._rows):

@@ -94,6 +94,7 @@ class AudioCapture(QObject):
 class LocalVoiceController(QObject):
     changed = Signal()
     eventReceived = Signal(object)
+    focusRequested = Signal()
 
     def __init__(
         self, config_path=None, runtime=None, monitor=None, parent=None, *, worker_factory=None, capture_factory=None
@@ -200,7 +201,10 @@ class LocalVoiceController(QObject):
         if self._closed:
             return
         kind = event.get("kind")
-        if kind == "state":
+        if kind == "focus":
+            self.focusRequested.emit()
+            self._message = event.get("message", "")
+        elif kind == "state":
             self._ready = event.get("ready", False)
             if self._ready:
                 self._approval = None
@@ -470,6 +474,12 @@ class LocalVoiceController(QObject):
 
     def eventFilter(self, _object, event):
         if self._enabled and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            if event.key() == Qt.Key.Key_Escape and (
+                self._recording or self._status in {"Transcribing…", "Sending command…", "Processing command…"}
+            ):
+                if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                    self.cancel()
+                return True
             if event.key() == Qt.Key.Key_F8:
                 if not event.isAutoRepeat():
                     self._press("keyboard") if event.type() == QEvent.Type.KeyPress else self._release("keyboard")

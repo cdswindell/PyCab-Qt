@@ -2181,7 +2181,9 @@ class DeckInputRouter:
         if self._popup_only(action) or self._catalog_only(action):
             return
         gui = self._target_gui(action.target)
-        if getattr(gui, "admin_visible", False) and self.profile.ui_action("admin", action) == "modifier":
+        if getattr(gui, "admin_visible", False) and (
+            self.profile.ui_action("admin", action) == "modifier" or action.name in {"front_coupler", "rear_coupler"}
+        ):
             self._held_commands.pop(action.button, None)
             return
         if action.name in ADMIN_COMMANDS:
@@ -2286,7 +2288,9 @@ class DeckInputRouter:
             # of performing its assigned action.
             gui.close_popup()
             return
-        if self.profile.ui_action("admin", action) == "modifier" and getattr(gui, "admin_visible", False):
+        if (
+            self.profile.ui_action("admin", action) == "modifier" or action.name in {"front_coupler", "rear_coupler"}
+        ) and getattr(gui, "admin_visible", False):
             # L1 is the admin chord modifier while that panel is up: no coupler.
             return
         if self.profile.ui_action("catalog", action) == "jump_modifier" and getattr(gui, "catalog_visible", False):
@@ -3251,7 +3255,9 @@ class DeckInputRouter:
             return False
         spec = resolution.context
         dispatch = resolution.dispatch
-        if self.profile.ui_action("admin", action) == "modifier" and getattr(gui, "admin_visible", False):
+        if (
+            self.profile.ui_action("admin", action) == "modifier" or action.name in {"front_coupler", "rear_coupler"}
+        ) and getattr(gui, "admin_visible", False):
             # L1 is the admin chord modifier while that panel is up, whatever the pane is
             # showing: a context that binds it has to let go, or the first half of a chord
             # would work the accessory as well as arming the chord.
