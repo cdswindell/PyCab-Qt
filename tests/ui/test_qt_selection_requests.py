@@ -154,6 +154,12 @@ def checks(app, window, deck):
         assert links.selectedId == 8
         assert deck.right.controllers["cabController"].tmccId == 41
         assert target(deck.left) == {"scope": "ENGINE", "tmccId": 1}
+        deck.focusPane("left")
+        assert request("TRAIN", 41).result(timeout=0).tmcc_id == 41
+        assert deck.focusedPane == "right", "Reuse the parent train's pane when a linked car was active"
+        assert links.selectedId == 0
+        assert target(deck.right) == {"scope": "TRAIN", "tmccId": 41}
+        assert target(deck.left) == {"scope": "ENGINE", "tmccId": 1}
     finally:
         stop()
 

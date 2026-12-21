@@ -197,7 +197,9 @@ layout-control authorization remain in the shared MCP session.
 
 Application selections support `ENGINE`, `TRAIN`, `SWITCH`, `ROUTE`, and `ACC`.
 The Deck first reuses a pane whose committed target matches both scope and ID.
-If both match, the focused pane wins. For switches, routes, and accessories,
+If both match, the focused pane wins. A parent train still displayed while a
+Train Link car is active is also reused when the command names that train;
+selection returns from the car to its train. For switches, routes, and accessories,
 an already open pane of that scope is the next choice. Otherwise, selection
 uses the focused pane. A successful request moves focus to the selected pane
 and publishes one committed selection; the other pane remains unchanged.

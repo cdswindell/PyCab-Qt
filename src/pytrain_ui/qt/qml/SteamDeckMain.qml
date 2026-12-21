@@ -25,6 +25,11 @@ ScaledCabWindow {
         const focused = deckController.focusedPane
         const panes = focused === "left" ? [leftWorkspace, rightWorkspace] : [rightWorkspace, leftWorkspace]
         let chosen = panes.find(pane => pane.activeTarget.scope === scope && pane.activeTarget.tmccId === tmccId)
+        // A Train Link car can be active while its parent train is still displayed.
+        if (!chosen && (scope === "ENGINE" || scope === "TRAIN")) {
+            chosen = panes.find(pane => pane.activeScope === scope
+                && pane.cabController.scope === scope && pane.cabController.tmccId === tmccId)
+        }
         if (!chosen && (scope === "SWITCH" || scope === "ROUTE" || scope === "ACC")) {
             const workspaceScope = scope === "ACC" ? "ACCESSORY" : scope
             chosen = panes.find(pane => pane.activeScope === workspaceScope)
