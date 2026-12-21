@@ -75,6 +75,14 @@ def create_application(argv):
             workers[0].publish(dict(kind="state", ready=True, message="Hold to talk"))
             QCoreApplication.processEvents()
             assert bar.property("talkPrompt") == "Hold F8 to talk"
+            workers[0].publish(dict(kind="transcript", message="Show my example engine"))
+            workers[0].publish(dict(kind="result", message="Showing the roster"))
+            workers[0].publish(dict(kind="state", ready=True, message="Hold to talk"))
+            QCoreApplication.processEvents()
+            feedback = visual_named(window.contentItem(), "localVoiceTranscript").property("text")
+            assert feedback.splitlines() == [
+                "Hold to talk", "Heard: Show my example engine", "Showing the roster"
+            ], feedback
             workspace = window.property("workspace")
 
             def check_voice_keyboard_access(capture=True):
@@ -183,11 +191,15 @@ phrase = sys.argv[1]
 followup = sys.argv[2] if len(sys.argv) > 2 else "Start up"
 recover_named = followup == "Shut down my Amtrak switcher"
 clarify_coupler = followup in {"Front", "Rear", "Back"}
-expected = {"Select my Amtrak switcher": 737, "- Select my Camelback.": 10}.get(phrase, 1)
+expected = {"Select my Amtrak switcher": 737, "Select my Amtrak engine": 737,
+            "- Select my Camelback.": 10}.get(phrase, 1)
 store = populate_deck_store()
 state = store.get_state(CommandScope.ENGINE, 737)
 state.initialize(CommandScope.ENGINE, 737)
 state.comp_data.road_name = "Amtrak SW1"
+# Seed synchronized metadata for the real roster, without a live Base update.
+# noinspection PyProtectedMember
+state._road_name = "Amtrak SW1"
 state.comp_data.control_type = 1
 state.comp_data.engine_type = 0
 camelback = store.get_state(CommandScope.ENGINE, 10)
@@ -266,7 +278,8 @@ def create_application(argv):
                 label = visual_named(window.contentItem(), "engineIdentity")
                 assert str(selected_id) in label.property("text")
             elif phrase in {"Select my Union Pacific GP35", "Select my Union Pacific GP thirty-five",
-                            "Select my Union Pacific Gp thirty five", "Show my Pacific engines"}:
+                            "Select my Union Pacific Gp thirty five", "Show my Pacific engines",
+                            "Show my Pacific engine", "Show my Pacific locomotive"}:
                 if phrase.startswith("Select"):
                     assert "53" in voice.message and "72" in voice.message
                 else:
@@ -347,6 +360,9 @@ print("MAC_VOICE_SELECTION_OK")
         "Select my new track switcher",
         "Select my new Pacific GP35",
         "Show my Pacific engines",
+        "Show my Pacific engine",
+        "Show my Pacific locomotive",
+        "Select my Amtrak engine",
         "- Select my Camelback.",
         "Select my Union Pacific GP35",
         "Select my Union Pacific GP thirty-five",

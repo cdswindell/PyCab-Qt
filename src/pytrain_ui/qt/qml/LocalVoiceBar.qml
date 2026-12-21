@@ -59,8 +59,9 @@ Rectangle {
         wrapMode: bar.compact ? Text.NoWrap : Text.Wrap
         maximumLineCount: bar.compact ? 1 : 4
         text: bar.compact ? bar.detail : (bar.voice ? [
-            bar.voice.message || bar.voice.status, bar.voice.timing,
-            bar.voice.transcript ? "Heard: " + bar.voice.transcript : ""
+            bar.voice.status + (bar.voice.timing ? " · " + bar.voice.timing : ""),
+            bar.voice.transcript ? "Heard: " + bar.voice.transcript : "",
+            bar.voice.message
         ].filter(function(value) { return value && value.length > 0 }).join("\n") : "")
         ToolTip.visible: detailHover.hovered
         ToolTip.text: bar.detail
