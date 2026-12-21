@@ -246,3 +246,23 @@ qualification, unchanged assertions and deadlines, and retained evidence.
 Earlier failed campaign 50568706773 remains failed at 94/6. Newer voice-feature
 commits are outside this pinned acceptance. This confirmation supplements the
 December 19 closure above without rewriting its source-bound historical result.
+
+
+## December 21 final published-master confirmation
+
+The user-selected published source `c0754b87054b206918e926af9a62fb9cd15d5f9c`
+passed the final 100-run campaign
+[50839035413](https://github.com/cdswindell/PyCab-Qt/actions/runs/50839035413).
+All 100 original JSON/XML/log report sets were independently audited:
+**416,800 test records, zero failures, zero errors, and 1,200 separately
+reported optional skips**. All 102 jobs, original artifact ZIP digests,
+the aggregate summary, and every per-run notification reconcile. No case
+or report was missing; no phase timed out or needed emergency cleanup.
+There were no test reruns or iteration retries. Assertions and deadlines
+were unchanged. The investigation remains **closed**.
+
+The [final timing-audit confirmation](../pycab-qt/QT_TEST_TIMING_AUDIT.md#final-published-master-suite-confirmation)
+records the fresh full qualification, exact harness and environment, and
+retained evidence. The user explicitly selected `c0754b8` while newer
+Deck/voice work was pending; later commits are outside this pinned acceptance.
+Earlier failed campaigns retain their original outcomes.

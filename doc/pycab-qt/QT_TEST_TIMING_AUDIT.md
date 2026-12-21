@@ -243,3 +243,49 @@ Original artifacts, qualification logs and receipt, independent raw audit,
 
 Later voice-feature commits `a670d46`, `7ca1a77`, and `818aebf` were not included
 in this pinned campaign; their validation is separate.
+
+
+## Final published-master suite confirmation
+
+The final current-suite campaign
+[50839035413](https://github.com/cdswindell/PyCab-Qt/actions/runs/50839035413) passed **100/100** independent iterations.
+The complete independent raw-report and artifact reconciliation passed on
+2026-12-21. The investigation remains **closed** with this
+additional acceptance bound to application/test source
+`c0754b87054b206918e926af9a62fb9cd15d5f9c` and harness
+`972cdb0c74c8eb84e0fee4ac5dfb1cabb0ef4c2e`.
+
+The user selected published master `c0754b8` and explicitly excluded the
+uncommitted Deck/voice work present at dispatch, including the in-progress
+shoulder-button test change. The committed local branch and remote master
+were synchronized when selected. This campaign does not silently include
+later commits or working-tree edits.
+
+Fresh full Linux qualification
+[50834812073](https://github.com/cdswindell/PyCab-Qt/actions/runs/50834812073)
+passed on that exact source, with no native name filter. It supplied the
+actual full test identities and Python/dependency receipt, including Qt
+6.12.1. Each iteration used one shared source wheel, those frozen dependencies,
+a fresh Ubuntu VM, two native pytest workers, and its unique hash seed
+12601–12700. Assertions, phase selection, and deadlines were unchanged.
+
+All 100 original JSON/XML/log report sets were independently audited:
+**416,800 test records, 0 failures, 0 errors, and
+1,200 separately reported skips**. No case or report was missing;
+no phase timed out or needed emergency cleanup. The audit checked actual
+commands and deadlines, source/harness provenance, runtime and dependency
+pins, shared wheel hash, exact case identities, and log/XML/JSON outcomes.
+All 102 jobs, all 102 original artifact ZIP digests, the workflow summary,
+and all 100 per-run notifications reconciled. There were no test reruns or
+iteration retries. Optional skips remained visible and did not count as
+failures under `units-and-functional-v3`.
+
+The original failed campaigns and the earlier successful closure remain
+separate historical results. Performance diagnostics and later source
+revisions remain outside this pinned functional acceptance.
+
+Evidence is retained under
+`/Users/davids/Documents/ChatGPT/PyTrain/qt-current-suite-soak-c0754b8-2026-12-21/`,
+including the full qualification receipt and logs, original ZIP archives,
+`ALL_REPORTS_RAW_AUDIT.json`, `FINAL_100_OUTCOMES_ACCOUNTING.json`, and the
+original aggregate summary.
