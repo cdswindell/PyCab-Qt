@@ -21,6 +21,7 @@ For Mac and Windows installation, see [Other computers](https://github.com/cdswi
 
 - [Choose a program](#choose-a-program)
 - [Get running on a Raspberry Pi](#get-running-on-a-raspberry-pi)
+- [Optional voice commands](#optional-voice-commands)
 - [Documentation](#documentation)
 - [For contributors](#for-contributors)
 - [Glossary](#glossary)
@@ -114,12 +115,25 @@ the release name of the Raspberry Pi operating system used in this guide;
 Follow the [Installation guide](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md)
 to prepare your Pi, install the software, and set it up for your railroad.
 
+## Optional voice commands
+
+PyCab supports push-to-talk voice commands on Mac and Steam Deck. Speak to select
+an engine, browse the roster, control sounds and lights, or operate switches and
+routes. Hold **F8** on Mac or **L4/R4** on Deck; the compact footer shows what PyCab
+heard and the result. Speech recognition runs locally.
+
+See [Voice commands](doc/VOICE_COMMANDS.md) for installation, command examples,
+clarification replies, and optional cloud text interpretation. Voice is an extra
+for Python installations; ordinary Raspberry Pi installs do not load its model
+or require MCP. Deck Flatpak updates include the voice runtime.
+
 ## Documentation
 
 | Guide | What you will find |
 | --- | --- |
 | [Installation](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/INSTALLATION.md) | How to prepare your Raspberry Pi, install the software, connect to a PyTrain Server or directly to your Lionel equipment, update, and troubleshoot startup. |
 | [PyCab](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCAB.md) | How to install PyCab and use it to operate your layout, including engines, trains, switches, accessories, and routes. |
+| [Voice commands](doc/VOICE_COMMANDS.md) | Mac/Deck setup, push-to-talk keys, selection, command examples, clarification, and local/cloud behavior. |
 | [PyControls](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYCONTROLS.md) | How to set up PyControls to monitor and operate your layout, choose control panels, adjust text size, and use motors, operating accessories, and Launch Pad. |
 | [PyLCS](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYLCS.md) | How to use PyLCS to find and configure your Lionel LCS modules, choose modes and addresses, and review assignments. |
 | [PyRoutes](https://github.com/cdswindell/PyCab-Qt/blob/master/doc/PYROUTES.md) | How to use PyRoutes to build, edit, and align routes on your layout. |

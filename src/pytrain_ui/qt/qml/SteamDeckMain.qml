@@ -95,6 +95,7 @@ ScaledCabWindow {
     }
     LocalVoiceBar {
         id: voiceBar
+        compact: true
         voice: host.voice
         talkPrompt: "Hold L4 / R4 to talk"
         anchors.left: parent.left

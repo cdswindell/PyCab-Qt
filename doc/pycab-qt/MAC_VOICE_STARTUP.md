@@ -1,5 +1,7 @@
 # Optional Mac voice startup
 
+For everyday operation and command examples, see [Voice commands](../VOICE_COMMANDS.md).
+
 Both supported entry points use the same startup path:
 
 ```bash
@@ -37,7 +39,9 @@ not model weights. The first voice launch verifies those resources and downloads
 pinned small.en model only when absent or changed. Later starts reuse the shared
 `~/.cache/pytrain-voice` model. Configurations live in `~/.config/pycab-qt/voice`.
 A `.env` in the working directory is referenced for optional cloud text interpretation;
-credentials are not copied into the package or printed. Local speech does not upload audio.
+credentials are not copied into the package or printed. A key is optional for Mac
+local commands. Local speech does not upload audio. Create the `.env` before first
+voice setup; existing custom configurations can set `cloud_env_file` explicitly.
 
 Source checkouts build missing native resources automatically before GUI startup.
 This first source build needs Apple's Command Line Tools, git and CMake (`python -m pip install cmake`).
@@ -49,7 +53,7 @@ the existing explicit `-voice-config` flow.
 
 The app re-executes the current Python environment inside a native Mac application
 identity before starting Qt/PyTrain, so microphone permission belongs to PyCab rather
-than a temporary Terminal interpreter. Hold F8 or the on-screen button and wait for
+than a temporary Terminal interpreter. Hold the on-screen talk button or F8 (fn + F8 on media-key keyboards) and wait for
 Listening before speaking; no recording starts automatically after permission prompts.
 `-voice-config PATH` remains available for advanced configurations and pilots.
 

@@ -62,8 +62,18 @@ def create_application(argv):
             window = native_window(app, "cab")
             voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
             bar = visual_named(window.contentItem(), "localVoiceBar")
-            assert voice.ready and bar.isVisible() and bar.height() == 28
-            assert visual_named(window.contentItem(), "localVoicePushToTalk") is None
+            assert voice.ready and bar.isVisible() and bar.height() == 96
+            talk = visual_named(window.contentItem(), "localVoicePushToTalk")
+            assert talk is not None and talk.isVisible() and talk.isEnabled()
+            assert visual_named(window.contentItem(), "localVoiceCancel").isVisible()
+            center = talk.mapToScene(QPointF(talk.width() / 2, talk.height() / 2)).toPoint()
+            before = len(workers[0].submitted)
+            QTest.mousePress(window, Qt.LeftButton, pos=center)
+            assert voice.recording, "The Mac talk button must start capture while held"
+            QTest.mouseRelease(window, Qt.LeftButton, pos=center)
+            assert not voice.recording and len(workers[0].submitted) == before + 1
+            workers[0].publish(dict(kind="state", ready=True, message="Hold to talk"))
+            QCoreApplication.processEvents()
             assert bar.property("talkPrompt") == "Hold F8 to talk"
             workspace = window.property("workspace")
 
@@ -79,7 +89,7 @@ def create_application(argv):
                     return
                 count = len(workers[0].submitted)
                 QTest.keyPress(window, Qt.Key_F8)
-                assert voice.recording, "F8 must capture voice with the compact text footer"
+                assert voice.recording, "F8 must capture voice with the expanded banner"
                 QTest.keyRelease(window, Qt.Key_F8)
                 assert not voice.recording and len(workers[0].submitted) == count + 1
                 workers[0].publish(dict(kind="state", ready=True, message="Hold to talk"))
@@ -107,7 +117,7 @@ def create_application(argv):
                 arguments=dict(scope="engine", tmcc_id=1, speed=12)))
             QCoreApplication.processEvents()
             wait_for_native_layout(window, lambda: [bar])
-            assert voice.approvalPending and bar.height() == 80
+            assert voice.approvalPending and bar.height() == 148
             assert workspace.height() + bar.height() + 2 <= window.height() / scale
             check_voice_keyboard_access(capture=False)
             # Inactive panels also own hidden emergency keys; check every visible key.

@@ -36,9 +36,10 @@ rather than driving, see [PyControls](PYCONTROLS.md).
 12. [Manage PyTrain and exit](#manage-pytrain-and-exit)
 13. [Make the screen fit](#make-the-screen-fit)
 14. [Steam Deck controls](#steam-deck-controls)
-15. [Useful startup options](#useful-startup-options)
-16. [Glossary](#glossary)
-17. [Index](#index)
+15. [Voice commands](#voice-commands)
+16. [Useful startup options](#useful-startup-options)
+17. [Glossary](#glossary)
+18. [Index](#index)
 
 ## Start and select equipment
 
@@ -405,6 +406,33 @@ For contributors or custom profiles, see the active
 [workspace input reference](pycab-qt/WORKSPACE_INPUT.md) and
 [controller test plan](pycab-qt/STEAM_DECK_CONTROLLER_TEST_PLAN.md).
 
+## Voice commands
+
+Voice is optional on Mac and included as an optional feature in the Deck Flatpak.
+Follow the [voice setup and command guide](VOICE_COMMANDS.md) to enable it. Mac
+source and package launches use `-voice`; the normal Deck launcher prepares voice
+from its runtime configuration.
+
+Hold **F8** on Mac (**fn + F8** on media-key keyboards) or **L4/R4** on Deck,
+wait for **Listening**, speak, and release to submit. If both Deck talk grips are
+held, release both. The text-only footer shows the recognized words and result.
+The normal All Stop controls remain available.
+
+| Say | Result |
+| --- | --- |
+| “Select engine 737” | Makes that engine the displayed control target. |
+| “Show me my E8s” | Opens matching roster rows for you to choose. |
+| “Ring the bell three times” | Operates the selected engine's supported bell action. |
+| “Throw switch 12 out” | Operates and selects the switch; “throw thru” uses that switch afterward. |
+| “Align the upper loop route” | Fires and selects one uniquely named route. |
+| “Switch focus” | Changes the active Deck pane. |
+
+Replace example names and IDs with entries from your own roster. If PyCab asks
+which coupler, press the talk key again and answer “Front” or “Rear.” Engine
+clarification context lasts up to 120 seconds; changing the target clears it.
+Live voice commands submit without a confirmation dialog. Target validation,
+equipment capabilities, and configured speed limits still apply.
+
 ## Useful startup options
 
 Examples assume a package environment and the chosen working directory:
@@ -419,6 +447,8 @@ pycab-qt -scope engine -startup remember -row-height small
 pycab-qt -client -windowed -width 720 -height 1280 -scale-by 1
 pycab-qt -help
 ```
+
+On Mac, add `-voice` for optional voice startup; see [Voice commands](VOICE_COMMANDS.md).
 
 Use `-base 192.168.1.30` for a known **Lionel Base 3** address. `-deck` selects
 the Deck layout. `-echo` displays received commands; `-debug` enables detailed
@@ -454,4 +484,5 @@ root. To save ordinary startup choices without remembering these options, use
 [Routes](#routes) · [Rows](#use-a-roster) · [Screen sizing](#make-the-screen-fit) ·
 [Sounds](#sounds-lights-and-other-controls) ·
 [Steam Deck](#steam-deck-controls) · [Switches](#switches) ·
-[Trains](#trains-and-operating-cars) · [Uncoupling tracks](#uncoupling-tracks)
+[Trains](#trains-and-operating-cars) · [Uncoupling tracks](#uncoupling-tracks) ·
+[Voice commands](#voice-commands)

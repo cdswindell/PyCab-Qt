@@ -85,6 +85,12 @@ folder with the Python environment folder.
 Under **Application**, choose **PyCab** or **PyControls** in **Program**.
 The Options tab immediately changes to show choices for that program.
 
+On Mac with **PyCab** selected, the first Setup screen also offers
+**Enable local voice (Mac)**. Install the optional voice dependencies in the
+launcher's Python environment, then select this checkbox to save `-voice` in the
+launcher. The [voice guide](VOICE_COMMANDS.md) covers the first model download,
+microphone permission, F8, and command examples. Ordinary Pi setup is unchanged.
+
 Under **Connection**, select **Run As**:
 
 | Choice | Use it when… | IP field refers to… |
@@ -280,6 +286,9 @@ make_pycab -install -connection server -address 192.168.1.30 -autostart
 make_pycab -install -interface controls -panels switches,routes,power -scale 1
 make_pycab -help
 ```
+
+For Mac voice startup, `make_pycab -cli -voice` previews that choice; add
+`-install` when saving it.
 
 `-cli` previews; `-install` writes files. Options override saved choices;
 `-defaults` starts from ordinary defaults. Source users substitute

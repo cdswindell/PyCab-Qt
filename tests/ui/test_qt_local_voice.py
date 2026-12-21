@@ -55,7 +55,8 @@ class Controller(LocalVoiceController):
 def checks(_app, window, deck):
     bar = visual_named(window.contentItem(), "localVoiceBar")
     assert bar.isVisible() and bar.height() == 28, (bar.isVisible(), bar.height(), bar.property("voice"))
-    assert visual_named(window.contentItem(), "localVoicePushToTalk") is None
+    assert not visual_named(window.contentItem(), "localVoicePushToTalk").isVisible()
+    assert not visual_named(window.contentItem(), "localVoiceCancel").isVisible()
     assert bar.property("talkPrompt") == "Hold L4 / R4 to talk"
     for side in ("leftPane", "rightPane"):
         pane = window.property(side)

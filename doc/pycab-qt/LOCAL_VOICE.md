@@ -1,4 +1,7 @@
-# Optional local voice pilot
+# Optional local voice support
+
+For everyday setup and command examples, see [Voice commands](../VOICE_COMMANDS.md).
+This page describes the shared runtime and advanced explicit configuration.
 
 PyCab owns push-to-talk, bounded microphone capture and displayed feedback. PyTrainMcp owns a warm local whisper.cpp Vulkan server, roster
 vocabulary, optional OpenAI text interpretation and the shared command session.
@@ -6,11 +9,15 @@ PyTrain owns the live roster and command delivery. One existing runtime is share
 voice does not start another layout client or run benchmark scripts.
 
 The optional `voice` extra pins the shared library
-`pytrain-mcp[openai,local-voice]==0.9.7`. Publish MCP before building the
-corresponding PyCab voice release. Version 0.9.7 includes token-aware roster hint
-packing, suppresses unchanged roster warnings, and shows successful HTTP request
-messages only in debug mode. Named roster browsing uses live engine/train names
-rather than a list of model types. Compound name spacing is normalized, and debug logging lists included and omitted roster words. Normal PyCab installations do not require MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
+`pytrain-mcp[openai,local-voice]==0.9.8`. Publish MCP before building the
+corresponding PyCab voice release. Version 0.9.8 adds frequency-ranked,
+token-aware roster hints, generic named/model browsing, 120-second clarification
+context, and route alignment by number or unique live name. Switch and route
+operations follow the selected GUI target; pane focus can be changed by voice.
+Command feedback consistently says “sent” and omits routine physical-execution
+disclaimers. The OpenAI integration uses the tested 3.74.1 SDK and HTTPX2, with
+successful request messages visible only in debug mode. Normal PyCab installations
+do not require MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
 existing PyTrain dependency rather than adding a second PyTrain distribution.
 For an installed no-GPIO release containing this extra:
 
@@ -18,11 +25,11 @@ For an installed no-GPIO release containing this extra:
 python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
-The next Mac pilot installs the tested GUI wheel with `[voice]` and resolves
-MCP 0.9.7 from PyPI. Existing MCP 0.9.3 pilots retain their
+New Mac voice installations use the tested GUI wheel with `[voice]` and resolve
+MCP 0.9.8 from PyPI. Existing MCP 0.9.3 pilots retain their
 installed dependency until rebuilt. The pilot checks the installed MCP version
 before starting. Normal Deck Flatpak updates package MCP and the Vulkan runtime; model weights remain in a persistent cache.
-Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
+Use `pytrain-ogr-nogpio` 2.20.2 or newer for roster vocabulary and keep only one
 PyTrain distribution installed.
 The PyTrainMcp `openai` extra supplies optional cloud interpretation dependencies;
 local interpretation can run without OpenAI credentials or its SDK. The native
@@ -59,27 +66,32 @@ pycab-qt -deck -voice-config /absolute/path/to/voice.json
 Hold **L4 or R4** to record; release to send to the focused pane. If both grips
 are held, release both to send. While voice is enabled those grips replace their
 volume bindings. **L5 still sends engineer chatter; R5 still sends tower chatter.**
-The separate Steam Deck volume-key integration is unchanged. Touch hold-to-talk
-and keyboard F8 are alternatives. Capture is limited to 20 seconds; Cancel,
-focus/target changes, disconnect, emergency halt and shutdown discard pending
-input. With MCP 0.9.0, voice commands, including speed increases, submit without
+The separate Steam Deck volume-key integration is unchanged. Keyboard F8 also
+supports push-to-talk. Capture is limited to 20 seconds; Escape, focus/target
+changes, disconnect, emergency halt and shutdown discard pending input. Canceling
+pending work cannot undo a command already sent. Voice commands, including speed
+increases, submit without
 confirmation prompts. Write authorization, target identity, stale-input checks
 and configured backend speed limits still apply.
 
-A 56-pixel voice bar is reserved only when explicitly configured. The two-pane
-layout and both All Stop keys remain available. No microphone, MCP worker, model
+A 28-pixel text-only voice footer is reserved on Steam Deck when explicitly configured.
+The Deck has no talk or Cancel button; a tooltip exposes the full text. L4/R4 remain
+the Deck talk keys. The two-pane layout and both All Stop keys remain available.
+No microphone, MCP worker, model
 or cloud client is created for ordinary PyCab. Raspberry Pi layouts are unchanged.
 The first pilot uses the default microphone supporting 16 kHz mono PCM; select
 that input in system audio settings before starting. Unsupported/missing input
 leaves manual controls usable and reports a voice error.
 
-Roster hints call `ComponentState.road_name_words()` from PyTrain/nogpio 2.20.1
-at startup and before each utterance. All five default scopes contribute unique
-words; case-insensitive duplicates and number-only tokens are omitted. Context
-is bounded to 64 additional words and 2048 total UTF-8 bytes, with count-only
-warnings if shortened. No model reload or retraining is needed. Set
-`roster_vocabulary: false` to compare against the fixed hint. Roster-enriched
-recognition still needs real-user validation beyond the fixed-hint study.
+Roster hints use `ComponentState.road_name_words()` and
+`ComponentState.road_name_words_count()` from PyTrain/nogpio 2.20.2 at startup and
+before each utterance. All five default scopes contribute unique words; engine
+word frequencies prioritize the additions when the complete hint cannot fit.
+Case-insensitive duplicates and number-only tokens are omitted. The complete hint
+fits the native 223-token and 2048-byte limits. Unchanged vocabulary does not
+repeat shortening warnings; debug logging lists included and omitted words. No
+model reload or retraining is needed. Set `roster_vocabulary: false` for fixed-only
+comparison. Recognition accuracy still needs real-user validation.
 
 The tested `[BLANK_AUDIO]` and `(keyboard clicking)` outputs are discarded before
 interpretation. Ambiguous annotation-bearing output is rejected without rewriting
@@ -99,11 +111,11 @@ Select `"backend": "metal"` in the configuration and provision a matching native
 Mac build and the pinned small.en model. The `-deck` preview remains available;
 normal Pi cab and layout interfaces do not accept the voice configuration.
 
-The Mac cab reserves a voice footer only when explicitly configured. Hold the
-on-screen **Hold to talk / F8** button or F8, then release to submit. On Mac
-keyboards configured for media keys, hold **fn + F8** instead. Voice is enabled
+The Mac cab reserves an expanded voice banner with Hold to talk and Cancel buttons
+only when explicitly configured. Hold the talk button or F8,
+then release to submit. On Mac keyboards configured for media keys, hold **fn + F8** instead. Voice is enabled
 by the launch configuration; there is no separate microphone on/off switch.
-The Preview row remains above the voice footer so it cannot cover the button. Capture, stale selection rejection,
+The Preview row remains above the expanded voice banner. Capture, stale selection rejection,
 text fallback and direct command submission use the same controller/session as
 the Deck. Existing emergency controls remain enabled. macOS microphone permission is requested on an explicit capture
 attempt; granting it never starts recording automatically. Press again afterward.

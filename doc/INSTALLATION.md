@@ -399,6 +399,33 @@ Steam Deck has a separate packaged Flatpak installation. Use the
 [PyCab Flatpak release instructions](https://github.com/cdswindell/PyCab-Flatpak/releases/latest)
 rather than this Pi installation procedure; `make_pycab` is not the Flatpak installer.
 
+### Optional voice on Mac and Steam Deck
+
+For a Mac package installation, activate your private Python environment and use:
+
+```sh
+python -m pip install --upgrade "pycab-qt-nogpio[voice]"
+pycab-qt -voice
+```
+
+For a Mac source checkout, run from the repository root in its environment:
+
+```sh
+python -m pip install -r requirements-nogpio.txt -r requirements-voice.txt
+python cli/pycab-qt.py -voice
+```
+
+`requirements.txt` is the alternative standard PyTrain base; choose one base
+file. Voice remains optional for Python installs. Mac voice wheels include the
+native speech runtime; first startup downloads the model only if missing.
+
+Deck users receive the runtime through the normal Flatpak update. The default
+Deck launcher enables voice when its runtime `.env` contains `OPENAI_API_KEY`.
+Mac local commands can run without a key; a configured key enables cloud text
+interpretation. See [Voice commands](VOICE_COMMANDS.md) for the Deck file location,
+first-launch microphone permission, talk keys, and examples. Ordinary Pi installs
+keep their existing dependency and model footprint.
+
 ## Troubleshooting
 
 | What you see | What to check |
