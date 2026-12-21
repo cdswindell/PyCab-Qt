@@ -7,7 +7,26 @@ cli/pycab-qt.py -voice
 pycab-qt -voice
 ```
 
-Install the optional dependency extra in the same Python environment:
+For a source checkout, add the optional voice requirements after your existing
+base requirements:
+
+```bash
+python -m pip install -r requirements-voice.txt
+cli/pycab-qt.py -voice
+```
+
+For a fresh Mac checkout, install the base and voice requirements together:
+
+```bash
+python -m pip install -r requirements-nogpio.txt -r requirements-voice.txt
+cli/pycab-qt.py -voice
+```
+
+Choose one base requirements variant; the voice add-on does not install a second
+PyTrain distribution. It includes CMake for the first native source build on Mac.
+These commands do not create an editable package installation.
+
+For a published package, install the optional extra in the same Python environment:
 `python -m pip install "pycab-qt-nogpio[voice]"` (or `pycab-qt[voice]`).
 Ordinary startup without `-voice` does not load MCP, open a microphone, or load a speech model.
 The first Setup screen in `make_pycab` has an Enable local voice (Mac) checkbox;

@@ -25,8 +25,27 @@ def test_shared_voice_dependency_is_optional_and_pinned():
     assert capture.marker.evaluate({"sys_platform": "darwin"})
     assert not capture.marker.evaluate({"sys_platform": "linux"})
     assert dependency.name == "pytrain-mcp"
-    assert dependency.specifier == SpecifierSet("==0.9.5")
+    assert dependency.specifier == SpecifierSet("==0.9.6")
     assert dependency.extras == {"openai", "local-voice"}
     # PyCab already supplies the platform's PyTrain distribution.
     assert "native" not in dependency.extras
     assert all(Requirement(item).name != "pytrain-mcp" for item in project["dependencies"])
+
+
+def test_source_voice_requirements_match_optional_runtime_dependencies():
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    runtime = {Requirement(item) for item in project["optional-dependencies"]["voice"]}
+    source = {
+        Requirement(line)
+        for line in (root / "requirements-voice.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    build_tools = {item for item in source if item.name == "cmake"}
+    assert len(build_tools) == 1
+    assert source - build_tools == runtime
+    build_tool = next(iter(build_tools))
+    assert build_tool.marker.evaluate({"sys_platform": "darwin"})
+    assert not build_tool.marker.evaluate({"sys_platform": "linux"})
+    for name in ("requirements.txt", "requirements-nogpio.txt", "requirements-common.txt"):
+        assert "requirements-voice.txt" not in (root / name).read_text()
