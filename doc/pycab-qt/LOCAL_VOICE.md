@@ -6,11 +6,11 @@ PyTrain owns the live roster and command delivery. One existing runtime is share
 voice does not start another layout client or run benchmark scripts.
 
 The optional `voice` extra pins the shared library
-`pytrain-mcp[openai,local-voice]==0.9.6`. Publish MCP before building the
-corresponding PyCab voice release. Version 0.9.6 includes token-aware roster hint
+`pytrain-mcp[openai,local-voice]==0.9.7`. Publish MCP before building the
+corresponding PyCab voice release. Version 0.9.7 includes token-aware roster hint
 packing, suppresses unchanged roster warnings, and shows successful HTTP request
 messages only in debug mode. Named roster browsing uses live engine/train names
-rather than a list of model types. Normal PyCab installations do not require MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
+rather than a list of model types. Compound name spacing is normalized, and debug logging lists included and omitted roster words. Normal PyCab installations do not require MCP. Both GUI distributions preserve this extra; the no-GPIO build uses its own
 existing PyTrain dependency rather than adding a second PyTrain distribution.
 For an installed no-GPIO release containing this extra:
 
@@ -19,7 +19,7 @@ python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
 The next Mac pilot installs the tested GUI wheel with `[voice]` and resolves
-MCP 0.9.6 from PyPI. Existing MCP 0.9.3 pilots retain their
+MCP 0.9.7 from PyPI. Existing MCP 0.9.3 pilots retain their
 installed dependency until rebuilt. The pilot checks the installed MCP version
 before starting. Normal Deck Flatpak updates package MCP and the Vulkan runtime; model weights remain in a persistent cache.
 Use `pytrain-ogr-nogpio` 2.20.1 or newer for roster vocabulary and keep only one
