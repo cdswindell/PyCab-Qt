@@ -2,7 +2,7 @@
 
 PyCab supports push-to-talk operation using the engines, trains, switches,
 accessories, and routes in your live roster. This guide describes builds using
-PyTrainMcp 0.9.11. Voice is optional for Python installations; Deck Flatpak updates
+PyTrainMcp 0.9.12. Voice is optional for Python installations; Deck Flatpak updates
 include its runtime. Ordinary Pi installations do not load a voice model.
 
 ## Contents

@@ -8,13 +8,16 @@ vocabulary, optional OpenAI text interpretation and the shared command session.
 PyTrain owns the live roster and command delivery. One existing runtime is shared;
 voice does not start another layout client or run benchmark scripts.
 
-MCP 0.9.11 displays a unique Show match directly in the cab and opens a filtered
-roster for multiple matches. Both singular and plural equipment words work.
+MCP 0.9.12 adds accessory display commits to the shared selection bridge. Deck
+commands reuse the pane displaying the target across engines, trains, switches,
+routes, and accessories. A unique Show match displays directly in the cab;
+multiple matches open a filtered roster. Both singular and plural equipment
+words work.
 MCP 0.9.9 separates engine, train, and locomotive category words (including plurals)
 from named roster searches while retaining train scope and explicit TMCC IDs.
 
 The optional `voice` extra pins the shared library
-`pytrain-mcp[openai,local-voice]==0.9.11`. Publish MCP before building the
+`pytrain-mcp[openai,local-voice]==0.9.12`. Publish MCP before building the
 corresponding PyCab voice release. Version 0.9.8 adds frequency-ranked,
 token-aware roster hints, generic named/model browsing, 120-second clarification
 context, and route alignment by number or unique live name. Switch and route
@@ -31,7 +34,7 @@ python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
 New Mac voice installations use the tested GUI wheel with `[voice]` and resolve
-MCP 0.9.11 from PyPI. Existing MCP 0.9.3 pilots retain their
+MCP 0.9.12 from PyPI. Existing MCP 0.9.3 pilots retain their
 installed dependency until rebuilt. The pilot checks the installed MCP version
 before starting. Normal Deck Flatpak updates package MCP and the Vulkan runtime; model weights remain in a persistent cache.
 Add `-voice` to Steam Launch Options to enable Deck voice. Without that flag, the
@@ -179,7 +182,7 @@ names. An unmatched name is seeded exactly as recognized so the user can edit it
 match, it opens the roster with “Pacific” in the search box. “List” and “Find”
 always open the roster. No display/search request sends a physical control.
 A prior failed selection still blocks engine controls until a successful unique
-Show/Select or an explicit GUI selection. This routing uses shared MCP 0.9.11.
+Show/Select or an explicit GUI selection. This routing uses shared MCP 0.9.12.
 
 ## Mac microphone capture
 
@@ -209,6 +212,6 @@ car. A matching pane with unsaved changes refuses navigation; the request does
 not fall back to another pane. Missing targets are refused as before. Automatic
 focus within the application selection commit does not cancel the voice request
 that initiated it. Manual focus changes still cancel pending voice work.
-Accessory control follow requires the shared MCP adapter with accessory selection
-support; older adapters continue their existing switch/route/engine/train behavior.
+Accessory control follow uses the shared MCP 0.9.12 adapter; older adapters
+continue their existing switch/route/engine/train behavior.
 L4/R4 and all other physical bindings are unchanged.
