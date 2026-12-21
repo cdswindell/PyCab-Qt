@@ -2,7 +2,7 @@
 
 PyCab supports push-to-talk operation using the engines, trains, switches,
 accessories, and routes in your live roster. This guide describes builds using
-PyTrainMcp 0.9.12. Voice is optional for Python installations; Deck Flatpak updates
+PyTrainMcp 0.9.13. Voice is optional for Python installations; Deck Flatpak updates
 include its runtime. Ordinary Pi installations do not load a voice model.
 
 ## Contents
@@ -138,6 +138,17 @@ real selection before a target-free follow-up after a failed selection.
 Equipment category words are removed from search text: “Select my Biden engine”
 searches for “Biden”; “Select my Pacific engines” searches for “Pacific”. Train
 requests still use the train roster.
+
+“Equipment” is also an engine category word: **“Show my Delaware and Hudson
+equipment”** browses the railroad name without including “equipment” in the
+search. Railroad names using **“and”** or **“&”** use the literal spelling from
+the live roster.
+
+If speech changes a name or display prefix, MCP may offer a nearby live-roster
+match. **Suggested matches require choosing a roster row, even for one engine.**
+The original “Heard” text remains visible, and the operating engine stays
+unchanged until selection succeeds. This recovery does not repair numeric IDs
+or send controls based on an uncertain name.
 
 A voice-operated switch, route, or accessory stays selected, with its row outlined in blue and
 scrolled into view. An old roster filter does not hide that selection. After **“Throw switch 12 out,”**
