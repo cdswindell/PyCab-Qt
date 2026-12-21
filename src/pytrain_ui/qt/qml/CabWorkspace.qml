@@ -462,6 +462,24 @@ Rectangle {
     function selectApplicationTarget(scope, tmccId) {
         if (discardChanges.pendingAction || hasUnsavedNavigationChanges())
             return false
+        if ((scope === "ENGINE" || scope === "TRAIN")
+                && activeTarget.scope === scope && activeTarget.tmccId === tmccId
+                && (activeScope === "ENGINE" || activeScope === "TRAIN")
+                && !engineCatalogVisible && !manageVisible && !stateInfoVisible && !applicationRosterOrigin)
+            return true
+        if (scope === "ACC") {
+            const key = accessoryCatalog.applicationSelectionKey(tmccId)
+            if (!key) return false
+            if (activeScope === "ACCESSORY" && accessoryOperatingVisible && activeAccessoryKey === key)
+                return true
+            closeOpenPanels()
+            activeScope = "ACCESSORY"
+            applicationRosterOrigin = null
+            engineCatalogVisible = false
+            selectedAccessoryKey = key
+            accessoryCatalog.restoreRosterPosition(key)
+            return true
+        }
         if (scope === "SWITCH" || scope === "ROUTE") {
             const controller = scope === "SWITCH" ? switchOpsController : routeOpsController
             if (!controller.selectExisting(tmccId))

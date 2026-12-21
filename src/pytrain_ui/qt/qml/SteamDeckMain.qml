@@ -22,7 +22,18 @@ ScaledCabWindow {
         return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).searchApplicationRoster(scope, query)
     }
     function selectApplicationTarget(scope, tmccId) {
-        return (deckController.focusedPane === "left" ? leftWorkspace : rightWorkspace).selectApplicationTarget(scope, tmccId)
+        const focused = deckController.focusedPane
+        const panes = focused === "left" ? [leftWorkspace, rightWorkspace] : [rightWorkspace, leftWorkspace]
+        let chosen = panes.find(pane => pane.activeTarget.scope === scope && pane.activeTarget.tmccId === tmccId)
+        if (!chosen && (scope === "SWITCH" || scope === "ROUTE" || scope === "ACC")) {
+            const workspaceScope = scope === "ACC" ? "ACCESSORY" : scope
+            chosen = panes.find(pane => pane.activeScope === workspaceScope)
+        }
+        chosen = chosen || panes[0]
+        if (!chosen.selectApplicationTarget(scope, tmccId))
+            return false
+        deckController.focusPane(chosen === leftWorkspace ? "left" : "right")
+        return true
     }
     readonly property var activeTarget: deckController.focusedPane === "left" ? leftWorkspace.activeTarget : rightWorkspace.activeTarget
     readonly property var voice: typeof localVoiceController !== "undefined" ? localVoiceController : null

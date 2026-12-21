@@ -421,6 +421,15 @@ request discards its recording or pending interpretation, but never reverses
 commands already sent. F8 remains available on Mac; Escape cancels active recording/transcription/interpretation.
 
 Voice requests to switch/change/toggle the active pane use the Deck focus
-controller on Qt's thread. Verified switch/route operations commit selection
-through the same application selection interface as engines/trains, leaving
-the operated target selected. Unsaved navigation changes still reject selection.
+controller on Qt's thread. Verified switch/route/accessory operations commit
+selection through the same application selection interface as engines/trains,
+leaving the operated target selected. Deck selection first chooses an exact
+scope/address match in either pane (focused pane wins ties), then an existing
+switch/route/accessory scope pane, then the focused pane. Destination selection
+must succeed before focus changes; refusal never redirects to another pane.
+The other pane and an already selected operating tab/Train Link car are retained.
+`StartupSelectionObserver` suppresses intermediate target publications during
+the focus/target commit. Voice cancellation ignores only that commit's automatic
+focus event; ordinary operator focus changes still cancel pending work.
+Unsaved navigation changes still reject selection. Public `ACC` selection uses
+the existing accessory catalog identities and does not construct new state.

@@ -477,7 +477,6 @@ def _run(
         if deck:
             gamepad.setVoiceController(voice)
             voice.focusRequested.connect(gamepad.toggleFocus)
-            gamepad.focusChanged.connect(voice.cancel)
         else:
             emergency_stop.stopped.connect(voice.cancel)
         engine.rootContext().setContextProperty("localVoiceController", voice)
@@ -568,6 +567,10 @@ def _run(
         selection_observer = StartupSelectionObserver(window, interface, app)
         # Parent ownership keeps the observer alive throughout the event loop.
         selection_observer.publish()
+        if voice is not None and deck:
+            # The selection bridge adopts its own focus/target commit before control.
+            # Ordinary operator focus changes must still invalidate pending voice work.
+            gamepad.focusChanged.connect(lambda: voice.cancel() if not selection_observer.selecting else None)
         if voice is not None:
             window.activeChanged.connect(lambda: voice.cancel() if not window.isActive() else None)
 

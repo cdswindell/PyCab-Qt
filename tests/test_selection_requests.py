@@ -19,7 +19,7 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui.selection import CabSelection, CabSelectionMonitor
 
 
-@pytest.mark.parametrize("scope", [CommandScope.ENGINE, "engine", " TRAIN ", "SWITCH", "ROUTE"])
+@pytest.mark.parametrize("scope", [CommandScope.ENGINE, "engine", " TRAIN ", "SWITCH", "ROUTE", "ACC"])
 def test_worker_requests_are_committed_before_completion_and_notification(scope):
     monitor = CabSelectionMonitor()
     actions = Queue()
@@ -44,7 +44,17 @@ def test_worker_requests_are_committed_before_completion_and_notification(scope)
 
 @pytest.mark.parametrize(
     "scope,address",
-    [("bad", 39), ("SWITCH", 100), ("ROUTE", 100), (None, 1), ("ENGINE", True), ("ENGINE", 0), ("ENGINE", -1), ("TRAIN", 10000)],
+    [
+        ("ACC", 100),
+        ("bad", 39),
+        ("SWITCH", 100),
+        ("ROUTE", 100),
+        (None, 1),
+        ("ENGINE", True),
+        ("ENGINE", 0),
+        ("ENGINE", -1),
+        ("TRAIN", 10000),
+    ],
 )
 def test_invalid_requests_are_rejected_without_dispatch(scope, address):
     monitor = CabSelectionMonitor()

@@ -6,7 +6,7 @@
 #  SPDX-FileCopyrightText: 2024-2026 Dave Swindell <pytraininfo.gmail.com>
 #  SPDX-License-Identifier: LGPL-3.0-only
 #
-"""Application requests cross the Qt queue and operate the focused workspace."""
+"""Application requests cross the Qt queue and reuse the appropriate Deck pane."""
 
 import pytest
 
@@ -17,12 +17,14 @@ from tests.ui.native_deck_support import run_native_program
 # noinspection SpellCheckingInspection
 REQUEST_CHECK = r"""
 from threading import Thread, get_ident
+from unittest.mock import Mock
+from PySide6.QtQml import QQmlEngine
 from pytrain.protocol.constants import CommandScope
 from pytrain_ui import cab_selection
 from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until
 
 store = populate_deck_store()
-for scope in (CommandScope.SWITCH, CommandScope.ROUTE):
+for scope in (CommandScope.SWITCH, CommandScope.ROUTE, CommandScope.ACC):
     state = store.get_state(scope, 2)
     state.initialize(scope, 2)
     state.comp_data.road_name = "Other roster target"
@@ -31,6 +33,12 @@ def checks(app, window, deck):
     seen = []
     owner = get_ident()
     stop = cab_selection.subscribe(lambda target: seen.append((get_ident(), target)))
+    voice = QQmlEngine.contextForObject(window).contextProperty("localVoiceController")
+    worker_stub = Mock()
+    # Replace only the worker to observe real cancellation without speech hardware.
+    # noinspection PyProtectedMember
+    voice._worker = worker_stub
+
     def request(scope, address):
         results = []
         worker = Thread(target=lambda: results.append(cab_selection.request_selection(scope, address)))
@@ -42,53 +50,110 @@ def checks(app, window, deck):
         wait_until(pending.done)
         return pending
 
+    def prepare(pane, scope, address):
+        assert pane.evaluate(f'window.selectApplicationTarget("{scope}", {address})')
+
+    def target(pane):
+        return pane.evaluate('window.activeTarget')
+
     try:
-        for side, pane in (("left", deck.left), ("right", deck.right)):
+        wait_until(lambda: bool(deck.left.controllers["accessoryCatalogController"].rows))
+        wait_until(lambda: bool(deck.right.controllers["accessoryCatalogController"].rows))
+        for side, pane, other in (("left", deck.left, deck.right), ("right", deck.right, deck.left)):
+            other_side = "right" if side == "left" else "left"
+            for scope, address in (("ENGINE", 6), ("TRAIN", 41), ("SWITCH", 12), ("ROUTE", 12), ("ACC", 12)):
+                prepare(pane, "ENGINE", 1)
+                prepare(other, scope, address)
+                deck.focusPane(side)
+                before = target(pane)
+                seen.clear()
+                worker_stub.reset_mock()
+                result = request(scope, address).result(timeout=0)
+                assert (result.scope.name, result.tmcc_id) == (scope, address)
+                assert deck.focusedPane == other_side
+                assert target(pane) == before, "Routing must preserve the other pane"
+                assert target(other) == {"scope": scope, "tmccId": address}
+                assert seen == [(owner, result)], seen
+                worker_stub.cancel.assert_not_called()
+                revision = result.revision
+                seen.clear()
+                assert request(scope, address).result(timeout=0).revision == revision
+                assert not seen
+                # A real operator focus change must still cancel pending voice work.
+                deck.focusPane(side)
+                worker_stub.cancel.assert_called_once_with()
+
+            # An open scope roster is preferred even when a different row is selected.
+            for scope in ("SWITCH", "ROUTE", "ACC"):
+                prepare(pane, "ENGINE", 1)
+                prepare(other, scope, 2)
+                deck.focusPane(side)
+                result = request(scope, 12).result(timeout=0)
+                assert result.scope.name == scope and result.tmcc_id == 12
+                assert deck.focusedPane == other_side
+                assert target(pane) == {"scope": "ENGINE", "tmccId": 1}
+                row_id = "primaryTmccId" if scope == "ACC" else "tmccId"
+                wait_until(lambda: other.evaluate(f"window.controllerRoster.controllerRow.{row_id}") == 12,
+                           "The matching pane must outline the requested roster row")
+                if scope != "ACC":
+                    other.evaluate("window.controllerRoster.directTmccId = 2")
+                    assert request(scope, 12).result(timeout=0).tmcc_id == 12
+                    wait_until(lambda: other.evaluate("window.controllerRoster.controllerRow.tmccId") == 12,
+                               "A stale roster filter must not hide the requested target")
+
+                # Refuse a blocked destination rather than overwriting the focused pane.
+                deck.focusPane(side)
+                other.evaluate('discardChanges.pendingAction = function() {}')
+                before = cab_selection.current
+                failed = request(scope, 12)
+                assert isinstance(failed.exception(timeout=0), RuntimeError)
+                assert deck.focusedPane == side and cab_selection.current == before
+                assert target(pane) == {"scope": "ENGINE", "tmccId": 1}
+                other.evaluate('discardChanges.pendingAction = null')
+
+            # Without an existing target/scope, retain the focused-pane fallback.
+            for scope, address in (("ENGINE", 6), ("TRAIN", 41), ("SWITCH", 12), ("ROUTE", 12), ("ACC", 12)):
+                prepare(pane, "ENGINE", 1)
+                prepare(other, "ENGINE", 2)
+                deck.focusPane(side)
+                assert request(scope, address).result(timeout=0).tmcc_id == address
+                assert deck.focusedPane == side
+                assert target(other) == {"scope": "ENGINE", "tmccId": 2}
+                before = cab_selection.current
+                failed = request(scope, 99 if scope in ("SWITCH", "ROUTE", "ACC") else 9999)
+                assert isinstance(failed.exception(timeout=0), RuntimeError)
+                assert cab_selection.current == before and deck.focusedPane == side
+
+            # Exact identity wins over another pane that merely has the same scope.
+            prepare(pane, "ROUTE", 2)
+            prepare(other, "ROUTE", 12)
             deck.focusPane(side)
-            pane.evaluate('window.controllerShowRoster()')
-            seen.clear()
-            result = request("ENGINE", 6).result(timeout=0)
-            assert (result.scope, result.tmcc_id) == (CommandScope.ENGINE, 6)
-            assert seen == [(owner, result)], seen
-            assert pane.controllers["cabController"].tmccId == 6
-            assert not pane.workspace.property("engineCatalogVisible")
-            revision = result.revision
-            seen.clear()
-            assert request("ENGINE", 6).result(timeout=0).revision == revision
-            assert not seen
-            result = request("TRAIN", 41).result(timeout=0)
-            assert (result.scope, result.tmcc_id) == (CommandScope.TRAIN, 41)
-            assert seen == [(owner, result)]
-            assert pane.controllers["cabController"].scope == "TRAIN"
-            assert pane.controllers["cabController"].tmccId == 41
-            assert pane.workspace.property("activeScope") == "TRAIN"
-            assert not pane.workspace.property("engineCatalogVisible")
-            before = cab_selection.current
-            failed = request("ENGINE", 9999)
-            assert isinstance(failed.exception(timeout=0), RuntimeError)
-            assert cab_selection.current == before
-            assert pane.controllers["cabController"].tmccId == 41
-            pane.evaluate('discardChanges.pendingAction = function() {}')
-            failed = request("ENGINE", 2)
-            assert isinstance(failed.exception(timeout=0), RuntimeError)
-            assert cab_selection.current == before
-            pane.evaluate('discardChanges.pendingAction = null')
-            for scope in ("SWITCH", "ROUTE"):
-                result = request(scope, 12).result(timeout=0)
-                assert result.scope.name == scope and result.tmcc_id == 12
-                assert pane.workspace.property("activeScope") == scope
-                ops = pane.controllers["switchOpsController" if scope == "SWITCH" else "routeOpsController"]
-                assert ops.selectedId == 12
-                wait_until(lambda: pane.evaluate("window.controllerRoster.controllerRow.tmccId") == 12,
-                           "External selection must focus the matching roster row")
-                pane.evaluate("window.controllerRoster.directTmccId = 2")
-                result = request(scope, 12).result(timeout=0)
-                assert result.scope.name == scope and result.tmcc_id == 12
-                wait_until(lambda: pane.evaluate("window.controllerRoster.controllerRow.tmccId") == 12,
-                           "A stale roster filter must not hide the requested target")
+            assert request("ROUTE", 12).result(timeout=0).tmcc_id == 12
+            assert deck.focusedPane == other_side
+            assert target(pane) == {"scope": "ROUTE", "tmccId": 2}
+
+            prepare(pane, "ENGINE", 6)
+            prepare(other, "ENGINE", 6)
+            deck.focusPane(side)
+            pane.evaluate('operatingCabView.selectControlPage(1)')
+            assert pane.evaluate('operatingCabView.effectsVisible')
+            assert request("ENGINE", 6).result(timeout=0).tmcc_id == 6
+            assert deck.focusedPane == side, "Identical targets prefer the focused pane"
+            assert pane.evaluate('operatingCabView.effectsVisible'), "Keep the existing operating tab"
+
+        # A selected Train Link car is an engine target in its existing train pane.
+        prepare(deck.left, "ENGINE", 1)
+        prepare(deck.right, "TRAIN", 41)
+        links = deck.right.controllers["trainLinkController"]
+        wait_until(lambda: any(row["tmccId"] == 8 for row in links.rows))
+        links.select(8)
         deck.focusPane("left")
-        assert request("ENGINE", 3).result(timeout=0).tmcc_id == 3
+        assert request("ENGINE", 8).result(timeout=0).tmcc_id == 8
+        assert deck.focusedPane == "right"
+        assert deck.right.workspace.property("activeScope") == "TRAIN"
+        assert links.selectedId == 8
         assert deck.right.controllers["cabController"].tmccId == 41
+        assert target(deck.left) == {"scope": "ENGINE", "tmccId": 1}
     finally:
         stop()
 
@@ -98,7 +163,7 @@ print("APPLICATION_SELECTION_OK", flush=True)
 
 
 @pytest.mark.qt_gui
-def test_application_requests_select_the_focused_cab_and_controls_page():
+def test_application_requests_reuse_matching_deck_panes_and_preserve_manual_focus_safety():
     result = run_native_program(REQUEST_CHECK)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "APPLICATION_SELECTION_OK" in result.stdout

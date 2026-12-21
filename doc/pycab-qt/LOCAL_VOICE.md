@@ -71,7 +71,8 @@ Launch with:
 pycab-qt -deck -voice-config /absolute/path/to/voice.json
 ```
 
-Hold **L4 or R4** to record; release to send to the focused pane. If both grips
+Hold **L4 or R4** to record; release to interpret the command. Target-free commands
+use the focused pane; explicit targets follow the pane routing below. If both grips
 are held, release both to send. While voice is enabled those grips replace their
 volume bindings. **L5 still sends engineer chatter; R5 still sends tower chatter.**
 The separate Steam Deck volume-key integration is unchanged. Keyboard F8 also
@@ -190,3 +191,22 @@ timeout, callback errors and overflow discard the recording without transcriptio
 or control. Audio remains bounded in memory and is not saved automatically.
 Steam Deck and Linux retain the existing Qt capture backend. Recognition and
 layout-control authorization remain in the shared MCP session.
+
+
+## Deck target routing
+
+Application selections support `ENGINE`, `TRAIN`, `SWITCH`, `ROUTE`, and `ACC`.
+The Deck first reuses a pane whose committed target matches both scope and ID.
+If both match, the focused pane wins. For switches, routes, and accessories,
+an already open pane of that scope is the next choice. Otherwise, selection
+uses the focused pane. A successful request moves focus to the selected pane
+and publishes one committed selection; the other pane remains unchanged.
+
+Existing engine/train controls retain their current tab and selected Train Link
+car. A matching pane with unsaved changes refuses navigation; the request does
+not fall back to another pane. Missing targets are refused as before. Automatic
+focus within the application selection commit does not cancel the voice request
+that initiated it. Manual focus changes still cancel pending voice work.
+Accessory control follow requires the shared MCP adapter with accessory selection
+support; older adapters continue their existing switch/route/engine/train behavior.
+L4/R4 and all other physical bindings are unchanged.

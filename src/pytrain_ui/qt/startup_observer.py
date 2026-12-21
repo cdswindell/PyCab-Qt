@@ -28,6 +28,11 @@ class StartupSelectionObserver(QObject):
         if interface is not None and interface is not cab_selection:
             interface.bind_controller(self._select, self.selectionRequested.emit, roster_search=self._search_roster)
 
+    @property
+    def selecting(self) -> bool:
+        """Whether the host is committing one application selection on Qt's thread."""
+        return self._selecting
+
     @Slot(object)
     def _apply_request(self, action) -> None:
         action()

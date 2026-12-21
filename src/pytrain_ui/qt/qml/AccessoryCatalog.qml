@@ -207,6 +207,17 @@ RosterPanel {
         else lcsConfig.open()
     }
 
+    function applicationSelectionKey(tmccId) {
+        const rows = root.controller ? root.controller.rows : []
+        const matches = rows.filter(row => {
+            const target = root.controller.selectionTarget(row.key)
+            return target.scope === "ACC" && target.tmccId === tmccId
+        })
+        return matches.find(row => row.kind === "OPERATING")?.key
+            || matches.find(row => row.kind === "TMCC")?.key
+            || (matches.length === 1 ? matches[0].key : "")
+    }
+
     function openDirectControl(tmccId) {
         const rows = root.controller ? root.controller.rows : []
         // Prefer the configured controls over a generic row at the same address.

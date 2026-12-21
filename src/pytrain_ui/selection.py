@@ -127,10 +127,16 @@ class CabSelectionMonitor:
                 scope = CommandScope[scope.strip().upper()]
             except KeyError:
                 raise ValueError(f"Invalid command scope: {scope!r}") from None
-        if scope not in (CommandScope.ENGINE, CommandScope.TRAIN, CommandScope.SWITCH, CommandScope.ROUTE):
-            raise ValueError(f"Selection requests require ENGINE, TRAIN, SWITCH or ROUTE scope: {scope!r}")
+        if scope not in (
+            CommandScope.ENGINE,
+            CommandScope.TRAIN,
+            CommandScope.SWITCH,
+            CommandScope.ROUTE,
+            CommandScope.ACC,
+        ):
+            raise ValueError(f"Selection requests require ENGINE, TRAIN, SWITCH, ROUTE or ACC scope: {scope!r}")
         if type(tmcc_id) is not int or not 1 <= tmcc_id <= (
-            99 if scope in (CommandScope.SWITCH, CommandScope.ROUTE) else 9999
+            99 if scope in (CommandScope.SWITCH, CommandScope.ROUTE, CommandScope.ACC) else 9999
         ):
             raise ValueError(f"Invalid TMCC ID: {tmcc_id!r}")
         future: Future[CabSelection] = Future()

@@ -139,14 +139,20 @@ Equipment category words are removed from search text: “Select my Biden engine
 searches for “Biden”; “Select my Pacific engines” searches for “Pacific”. Train
 requests still use the train roster.
 
-A voice-operated switch or route stays selected, with its row outlined in blue and
+A voice-operated switch, route, or accessory stays selected, with its row outlined in blue and
 scrolled into view. An old roster filter does not hide that selection. After **“Throw switch 12 out,”**
 **“throw thru”** uses that verified switch. **“Align route 10”** and **“align the
 upper loop route”** fire and select the corresponding route. Named routes require
 one unique live match; repeat the complete request with its ID if needed.
 
 On Deck, **“Switch focus,” “change active pane,”** or **“toggle panel”** changes
-which pane receives subsequent commands.
+which pane receives subsequent commands. A command naming a target already
+displayed in either pane uses that pane and moves focus to it. Otherwise, switch,
+route, and accessory commands reuse an open pane of the corresponding scope.
+If neither pane matches, the focused pane displays the target. The other pane
+keeps its contents. An existing engine/train operating tab or selected Train Link
+car stays in place. Unsaved edits in the destination block the request instead
+of redirecting it. L4/R4 remain the talk keys.
 
 ## Command examples
 
