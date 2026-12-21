@@ -2,7 +2,7 @@
 
 PyCab supports push-to-talk operation using the engines, trains, switches,
 accessories, and routes in your live roster. This guide describes builds using
-PyTrainMcp 0.9.10. Voice is optional for Python installations; Deck Flatpak updates
+PyTrainMcp 0.9.11. Voice is optional for Python installations; Deck Flatpak updates
 include its runtime. Ordinary Pi installations do not load a voice model.
 
 ## Contents
@@ -164,6 +164,7 @@ Available functions and numeric ranges depend on the equipment and protocol.
 | Bell | “Ring the bell once”; “ring the bell three times”; “bell off.” |
 | Horn or whistle | “Blow the horn twice”; “sound her whistle”; “sound the crossing horn.” |
 | Lighting | “Turn the cab lights on”; “set the cab lights to auto.” |
+| Headlight | “Turn the headlight on”; “turn the headlight off.” Both send one Aux 2 toggle. |
 | Smoke | “Set smoke on”; “set smoke off”; “set smoke low”; “set smoke medium”; “set smoke high.” |
 | Couplers | “Open front coupler”; “open the rear coupler on engine 737.” |
 | Momentum | “Set momentum to low”; “set momentum to off.” |
