@@ -52,3 +52,13 @@ identity before starting Qt/PyTrain, so microphone permission belongs to PyCab r
 than a temporary Terminal interpreter. Hold F8 or the on-screen button and wait for
 Listening before speaking; no recording starts automatically after permission prompts.
 `-voice-config PATH` remains available for advanced configurations and pilots.
+
+
+To customize the base railway hint, save a separate UTF-8 text file under
+`~/.config/pycab-qt/voice/` and set `vocabulary_file` in that folder's `voice.json`
+to its absolute path. Restart PyCab after editing it. Startup preserves custom
+vocabulary paths across application updates. Keep the verified bundled/cache
+assets intact. The default base hint uses "engine"; railroad names come from the
+live roster. Phrases about smoke settings and switch positions are recognition
+examples and do not execute layout commands. Additional roster words are generated
+in memory and are not written to this base hint file.
