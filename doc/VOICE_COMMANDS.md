@@ -2,7 +2,7 @@
 
 PyCab supports push-to-talk operation using the engines, trains, switches,
 accessories, and routes in your live roster. This guide describes builds using
-PyTrainMcp 0.9.9. Voice is optional for Python installations; Deck Flatpak updates
+PyTrainMcp 0.9.10. Voice is optional for Python installations; Deck Flatpak updates
 include its runtime. Ordinary Pi installations do not load a voice model.
 
 ## Contents
@@ -57,14 +57,24 @@ the MCP Python package. Mac model files live under `~/.cache/pytrain-voice`.
 
 ### Steam Deck Flatpak
 
-Install the normal PyCab Flatpak update, fully exit, and relaunch. The launcher
-prepares voice when this existing runtime file contains `OPENAI_API_KEY`:
+Install the normal PyCab Flatpak update and add **`-voice`** to PyCab's **Steam
+Launch Options**. Fully exit and relaunch. To enable voice from a Desktop Mode
+terminal, run:
+
+```sh
+flatpak run io.github.cdswindell.PyCab -voice
+```
+
+Removing `-voice` starts the manual cab. An API key does not enable voice by
+itself. `--voice` is equivalent; an advanced explicit `-voice-config PATH` also
+remains available.
+
+Local transcription and local commands need no OpenAI key. For optional cloud
+text interpretation, add `OPENAI_API_KEY` alongside existing entries in:
 
 ```text
 /home/deck/.var/app/io.github.cdswindell.PyCab/data/runtime/.env
 ```
-
-Add your key alongside existing entries in that file:
 
 ```dotenv
 OPENAI_API_KEY=your-api-key
@@ -114,11 +124,16 @@ The name must resolve uniquely; a previous selection does not replace an
 unresolved named target. A successful targeted control updates the displayed
 selection.
 
-**“Show me my E8s,” “show my Pacific engines,”** and similar requests open the
-roster with a matching search. Numeric model plurals with an apostrophe, such as
-**“E8's,”** work too. Browsing retains the operating target until you choose a
-row. Ambiguous engine selection opens the roster for you to choose. Make a real
-selection before a target-free follow-up after a failed selection.
+**“Show my Biden engine,” “Show me my E8s,” “show my Pacific engines,”** and
+similar requests use the current roster. **One unique match** selects and displays
+that engine or train in the cab. **Multiple matches** open the roster with a
+matching search so you can choose a row. Singular and plural equipment words
+work, including numeric model plurals with an apostrophe such as **“E8's.”**
+
+**“Select”** also displays a unique target and asks you to choose when a name is
+ambiguous. **“List”** and **“Find”** always open the roster, including for one match.
+Opening the roster retains the operating target until you choose a row. Make a
+real selection before a target-free follow-up after a failed selection.
 
 Equipment category words are removed from search text: “Select my Biden engine”
 searches for “Biden”; “Select my Pacific engines” searches for “Pacific”. Train
@@ -209,15 +224,16 @@ create a working-directory `.env` containing `OPENAI_API_KEY` before first voice
 setup. Existing custom configurations can set `cloud_env_file` to that file;
 see [advanced configuration](pycab-qt/LOCAL_VOICE.md).
 
-**The normal Deck launcher currently requires that key to activate voice**, even
-though speech transcription itself is local. With cloud interpretation unavailable,
-recognized local commands remain available. No API key enables background listening.
+**Deck voice is enabled by `-voice` in Steam Launch Options.** Its `.env` key
+controls optional OpenAI text interpretation independently. With no key, local
+transcription and recognized local commands remain available. No API key enables
+background listening.
 
 ## Troubleshooting
 
-- **No voice footer on Deck:** fully exit and relaunch after updating. Check that
-  the runtime `.env` has a nonempty `OPENAI_API_KEY`. Optional setup errors are
-  reported in the launcher log.
+- **No voice footer on Deck:** add `-voice` to Steam Launch Options, then fully
+  exit and relaunch after updating. A key is not required. Optional setup errors
+  are reported in the launcher log.
 - **No voice footer on Mac:** use `-voice` and install the optional voice extra in
   that same Python environment. On a source checkout, install
   `requirements-voice.txt` after your chosen base requirements.

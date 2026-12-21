@@ -420,9 +420,10 @@ file. Voice remains optional for Python installs. Mac voice wheels include the
 native speech runtime; first startup downloads the model only if missing.
 
 Deck users receive the runtime through the normal Flatpak update. The default
-Deck launcher enables voice when its runtime `.env` contains `OPENAI_API_KEY`.
-Mac local commands can run without a key; a configured key enables cloud text
-interpretation. See [Voice commands](VOICE_COMMANDS.md) for the Deck file location,
+Deck launcher enables voice only with `-voice` in Steam Launch Options.
+Both platforms support local commands without a key; `OPENAI_API_KEY` in the
+runtime `.env` enables optional cloud text interpretation. See
+[Voice commands](VOICE_COMMANDS.md) for the Deck file location,
 first-launch microphone permission, talk keys, and examples. Ordinary Pi installs
 keep their existing dependency and model footprint.
 

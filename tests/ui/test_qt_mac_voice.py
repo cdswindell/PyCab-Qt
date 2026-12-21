@@ -191,8 +191,11 @@ phrase = sys.argv[1]
 followup = sys.argv[2] if len(sys.argv) > 2 else "Start up"
 recover_named = followup == "Shut down my Amtrak switcher"
 clarify_coupler = followup in {"Front", "Rear", "Back"}
-expected = {"Select my Amtrak switcher": 737, "Select my Amtrak engine": 737,
-            "- Select my Camelback.": 10}.get(phrase, 1)
+expected = {
+    "Select my Amtrak switcher": 737, "Select my Amtrak engine": 737,
+    "Show my Amtrak engine": 737, "Show my Amtrak engines": 737,
+    "Show my Biden engine": 88, "- Select my Camelback.": 10,
+}.get(phrase, 1)
 store = populate_deck_store()
 state = store.get_state(CommandScope.ENGINE, 737)
 state.initialize(CommandScope.ENGINE, 737)
@@ -202,6 +205,14 @@ state.comp_data.road_name = "Amtrak SW1"
 state._road_name = "Amtrak SW1"
 state.comp_data.control_type = 1
 state.comp_data.engine_type = 0
+biden = store.get_state(CommandScope.ENGINE, 88)
+biden.initialize(CommandScope.ENGINE, 88)
+biden.comp_data.road_name = "President Joseph R Biden SD70ACe"
+# Seed synchronized metadata for the real roster, without a live Base update.
+# noinspection PyProtectedMember
+biden._road_name = "President Joseph R Biden SD70ACe"
+biden.comp_data.control_type = 1
+biden.comp_data.engine_type = 0
 camelback = store.get_state(CommandScope.ENGINE, 10)
 camelback.initialize(CommandScope.ENGINE, 10)
 camelback.comp_data.road_name = "Atlantic City RR Camelback"
@@ -219,6 +230,8 @@ for address, number in ((53, "0753"), (72, "0742")):
     engine._road_number = number
 backend = DemoBackend()
 backend._rows["engine"] = [
+    dict(scope="engine", tmcc_id=88, road_name="President Joseph R Biden SD70ACe",
+         control="legacy", speed=0, is_known=True),
     dict(scope="engine", tmcc_id=1, road_name="Deck engine 1", control="legacy", speed=0),
     dict(scope="engine", tmcc_id=737, road_name="Amtrak SW1", engine_type="diesel switcher",
          control="legacy", speed=0, is_known=True),
@@ -363,6 +376,9 @@ print("MAC_VOICE_SELECTION_OK")
         "Show my Pacific engine",
         "Show my Pacific locomotive",
         "Select my Amtrak engine",
+        "Show my Amtrak engine",
+        "Show my Amtrak engines",
+        "Show my Biden engine",
         "- Select my Camelback.",
         "Select my Union Pacific GP35",
         "Select my Union Pacific GP thirty-five",

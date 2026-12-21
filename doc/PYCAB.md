@@ -410,18 +410,20 @@ For contributors or custom profiles, see the active
 
 Voice is optional on Mac and included as an optional feature in the Deck Flatpak.
 Follow the [voice setup and command guide](VOICE_COMMANDS.md) to enable it. Mac
-source and package launches use `-voice`; the normal Deck launcher prepares voice
-from its runtime configuration.
+source and package launches use `-voice`; add the same flag to Steam Launch
+Options for the Deck Flatpak. Local voice needs no API key. An OpenAI key in
+`.env` independently enables optional cloud text interpretation.
 
 Hold **F8** on Mac (**fn + F8** on media-key keyboards) or **L4/R4** on Deck,
 wait for **Listening**, speak, and release to submit. If both Deck talk grips are
-held, release both. The text-only footer shows the recognized words and result.
+held, release both. Mac shows an expanded banner with a hold-to-talk button;
+Deck keeps the compact text-only footer. Both show recognized words and results.
 The normal All Stop controls remain available.
 
 | Say | Result |
 | --- | --- |
 | “Select engine 737” | Makes that engine the displayed control target. |
-| “Show me my E8s” | Opens matching roster rows for you to choose. |
+| “Show me my E8s” | Displays one match in the cab, or opens a filtered roster for multiple matches. |
 | “Ring the bell three times” | Operates the selected engine's supported bell action. |
 | “Throw switch 12 out” | Operates and selects the switch; “throw thru” uses that switch afterward. |
 | “Align the upper loop route” | Fires and selects one uniquely named route. |

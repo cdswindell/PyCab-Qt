@@ -8,11 +8,13 @@ vocabulary, optional OpenAI text interpretation and the shared command session.
 PyTrain owns the live roster and command delivery. One existing runtime is shared;
 voice does not start another layout client or run benchmark scripts.
 
+MCP 0.9.10 displays a unique Show match directly in the cab and opens a filtered
+roster for multiple matches. Both singular and plural equipment words work.
 MCP 0.9.9 separates engine, train, and locomotive category words (including plurals)
 from named roster searches while retaining train scope and explicit TMCC IDs.
 
 The optional `voice` extra pins the shared library
-`pytrain-mcp[openai,local-voice]==0.9.9`. Publish MCP before building the
+`pytrain-mcp[openai,local-voice]==0.9.10`. Publish MCP before building the
 corresponding PyCab voice release. Version 0.9.8 adds frequency-ranked,
 token-aware roster hints, generic named/model browsing, 120-second clarification
 context, and route alignment by number or unique live name. Switch and route
@@ -29,15 +31,18 @@ python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
 New Mac voice installations use the tested GUI wheel with `[voice]` and resolve
-MCP 0.9.9 from PyPI. Existing MCP 0.9.3 pilots retain their
+MCP 0.9.10 from PyPI. Existing MCP 0.9.3 pilots retain their
 installed dependency until rebuilt. The pilot checks the installed MCP version
 before starting. Normal Deck Flatpak updates package MCP and the Vulkan runtime; model weights remain in a persistent cache.
+Add `-voice` to Steam Launch Options to enable Deck voice. Without that flag, the
+normal launcher starts the manual cab even when `.env` contains an OpenAI key.
+The key enables only optional cloud text interpretation; local voice needs no key.
 Use `pytrain-ogr-nogpio` 2.20.2 or newer for roster vocabulary and keep only one
 PyTrain distribution installed.
 The PyTrainMcp `openai` extra supplies optional cloud interpretation dependencies;
 local interpretation can run without OpenAI credentials or its SDK. The native
 binary and cached small.en model from the completed benchmark are reusable for
-this source pilot; an installable Flatpak still needs release packaging.
+this source pilot; the Flatpak packages its own SDK-built native runtime.
 
 Create an explicit JSON configuration, adjusting these example paths:
 
@@ -169,10 +174,11 @@ it. No layout control is sent by a search request.
 
 The shared session opens the roster for both ambiguous and unmatched engine/train
 names. An unmatched name is seeded exactly as recognized so the user can edit it.
-Explicit browsing such as “Show my Pacific engines” opens the engine roster with
-“Pacific” in its search box, without selecting a row or sending a control.
-A prior failed selection still blocks engine controls until the user makes a real
-voice or GUI selection. This routing requires the shared MCP 0.9.3 library.
+“Show my Pacific engines” displays a unique match in the cab. If several engines
+match, it opens the roster with “Pacific” in the search box. “List” and “Find”
+always open the roster. No display/search request sends a physical control.
+A prior failed selection still blocks engine controls until a successful unique
+Show/Select or an explicit GUI selection. This routing uses shared MCP 0.9.10.
 
 ## Mac microphone capture
 
