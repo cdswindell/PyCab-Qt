@@ -139,6 +139,9 @@ with patch("pytrain_ui.qt.local_voice.sys", SimpleNamespace(platform="darwin")),
     voice.press()
     assert not voice.recording and len(callbacks) == 1
     assert "System Settings" in voice.status
+# Restore the fake capture after the permission-boundary scenario on every platform.
+# noinspection PyProtectedMember
+voice._capture_factory = capture
 worker.publish(dict(kind="state", ready=True, message="Hold to talk"))
 QCoreApplication.processEvents()
 voice.press()
