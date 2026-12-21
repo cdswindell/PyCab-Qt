@@ -21,7 +21,11 @@ from pytrain.protocol.constants import CommandScope
 from pytrain_ui import cab_selection
 from tests.ui.native_deck_support import populate_deck_store, run_deck_checks, wait_until
 
-populate_deck_store()
+store = populate_deck_store()
+for scope in (CommandScope.SWITCH, CommandScope.ROUTE):
+    state = store.get_state(scope, 2)
+    state.initialize(scope, 2)
+    state.comp_data.road_name = "Other roster target"
 
 def checks(app, window, deck):
     seen = []
@@ -75,6 +79,13 @@ def checks(app, window, deck):
                 assert pane.workspace.property("activeScope") == scope
                 ops = pane.controllers["switchOpsController" if scope == "SWITCH" else "routeOpsController"]
                 assert ops.selectedId == 12
+                wait_until(lambda: pane.evaluate("window.controllerRoster.controllerRow.tmccId") == 12,
+                           "External selection must focus the matching roster row")
+                pane.evaluate("window.controllerRoster.directTmccId = 2")
+                result = request(scope, 12).result(timeout=0)
+                assert result.scope.name == scope and result.tmcc_id == 12
+                wait_until(lambda: pane.evaluate("window.controllerRoster.controllerRow.tmccId") == 12,
+                           "A stale roster filter must not hide the requested target")
         deck.focusPane("left")
         assert request("ENGINE", 3).result(timeout=0).tmcc_id == 3
         assert deck.right.controllers["cabController"].tmccId == 41

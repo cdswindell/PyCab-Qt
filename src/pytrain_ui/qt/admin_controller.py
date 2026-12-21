@@ -9,6 +9,7 @@
 """Connect the Qt management panel to the PyTrain runtime."""
 
 from functools import partial
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 from ipaddress import ip_address
 from socket import AF_INET
 from threading import Thread
@@ -52,6 +53,7 @@ class AdminController(QObject):
         self._flatpak_tag = installed_flatpak_tag()
         self._gui_version = f"PyCab-Qt {get_display_version()}"
         self._core_version = get_pytrain_version()
+        self._mcp_version = ""
         self._deck = is_steam_deck()
         self._pi = is_linux() and HostInfo().is_pi
         self._updates_disabled = self_update_disabled()
@@ -157,7 +159,25 @@ class AdminController(QObject):
         first_line = self.guiVersion
         if not self.isServer:
             first_line = self.version + " · " + first_line
-        return first_line + "\n" + self.serverVersion
+        server_line = self.serverVersion
+        if self._mcp_version:
+            if self.isServer:
+                first_line += " · " + self._mcp_version
+            else:
+                server_line += " · " + self._mcp_version
+        return first_line + "\n" + server_line
+
+    @Slot(bool)
+    def setVoiceEnabled(self, enabled: bool) -> None:
+        mcp_version = ""
+        if enabled:
+            try:
+                mcp_version = "PyTrain-MCP " + distribution_version("pytrain-mcp")
+            except PackageNotFoundError:
+                mcp_version = "PyTrain-MCP version unavailable"
+        if mcp_version != self._mcp_version:
+            self._mcp_version = mcp_version
+            self.changed.emit()
 
     @Property(str, notify=changed)
     def layoutName(self) -> str:

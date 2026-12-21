@@ -139,7 +139,8 @@ Equipment category words are removed from search text: “Select my Biden engine
 searches for “Biden”; “Select my Pacific engines” searches for “Pacific”. Train
 requests still use the train roster.
 
-A voice-operated switch or route stays selected. After **“Throw switch 12 out,”**
+A voice-operated switch or route stays selected, with its row outlined in blue and
+scrolled into view. An old roster filter does not hide that selection. After **“Throw switch 12 out,”**
 **“throw thru”** uses that verified switch. **“Align route 10”** and **“align the
 upper loop route”** fire and select the corresponding route. Named routes require
 one unique live match; repeat the complete request with its ID if needed.
@@ -261,3 +262,7 @@ background listening.
 [Installation](#enable-voice) · [Local/cloud](#local-speech-and-cloud-interpretation) ·
 [Roster browsing](#select-equipment-and-browse) · [Routes](#select-equipment-and-browse) ·
 [Stop and HALT](#command-examples)
+
+When voice is enabled, Manage PyTrain shows the installed PyTrain-MCP version.
+In client mode it follows the server version; in server mode it follows the
+PyCab-Qt version. With voice disabled, the MCP version is hidden.

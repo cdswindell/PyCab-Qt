@@ -481,6 +481,8 @@ def _run(
         else:
             emergency_stop.stopped.connect(voice.cancel)
         engine.rootContext().setContextProperty("localVoiceController", voice)
+        for bundle in bundles:
+            bundle["managePyTrainController"].setVoiceEnabled(voice.enabled)
         if voice.enabled:
             app.installEventFilter(voice)
 

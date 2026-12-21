@@ -114,3 +114,27 @@ def test_server_reports_its_local_core_on_its_own_line(create_admin):
     assert controller.version == "PyTrain Server v2.17.6"
     assert controller.serverVersion == "PyTrain Server v2.17.6"
     assert controller.versionSummary.splitlines() == ["PyCab-Qt 2.17.8+", "PyTrain Server v2.17.6"]
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_voice_version_follows_server_for_clients_and_gui_for_servers(create_admin, monkeypatch, server):
+    installed_version = Mock(return_value="0.9.10")
+    monkeypatch.setattr(module, "distribution_version", installed_version)
+    controller, _ = create_admin(server=server)
+    original = controller.versionSummary
+    installed_version.assert_not_called()
+    assert "MCP" not in original
+    controller.setVoiceEnabled(True)
+    installed_version.assert_called_once_with("pytrain-mcp")
+    lines = controller.versionSummary.splitlines()
+    assert lines[0] == ("PyCab-Qt 2.17.8+ · PyTrain-MCP 0.9.10" if server else original.splitlines()[0])
+    assert lines[1] == (controller.serverVersion if server else controller.serverVersion + " · PyTrain-MCP 0.9.10")
+    controller.setVoiceEnabled(False)
+    assert controller.versionSummary == original
+
+
+def test_enabled_voice_handles_missing_package_metadata(create_admin, monkeypatch):
+    monkeypatch.setattr(module, "distribution_version", Mock(side_effect=module.PackageNotFoundError))
+    controller, _ = create_admin()
+    controller.setVoiceEnabled(True)
+    assert controller.versionSummary.endswith(" · PyTrain-MCP version unavailable")

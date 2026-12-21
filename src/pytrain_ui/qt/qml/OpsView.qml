@@ -340,6 +340,21 @@ RosterPanel {
         rosterFocus.finishUpdate(focusedKey, rosterRows)
     }
 
+    function focusApplicationTarget(tmccId) {
+        // External selections must move the visible outline as well as the controller target.
+        let row = rosterRows.find(candidate => candidate.tmccId === tmccId)
+        if (!row) {
+            directTmccId = tmccId
+            row = rosterRows.find(candidate => candidate.tmccId === tmccId)
+        }
+        if (!row) return false
+        syncRoster()
+        roster.forceLayout()
+        if (!rosterFocus.selectRow(row)) return false
+        roster.positionViewAtIndex(roster.currentIndex, ListView.Contain)
+        return true
+    }
+
     function canSetSwitchAddress(text) {
         root.rosterRows
         return controller && /^[0-9]+$/.test(text) && controller.canProgramSwitchAddress(Number(text))

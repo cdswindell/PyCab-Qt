@@ -470,7 +470,8 @@ Rectangle {
             activeScope = scope
             applicationRosterOrigin = null
             engineCatalogVisible = false
-            return true
+            const roster = scope === "SWITCH" ? switchOpsView : routeOpsView
+            return roster.focusApplicationTarget(tmccId)
         }
         if (!cabController.selectExistingAddress(scope, tmccId))
             return false
