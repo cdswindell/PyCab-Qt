@@ -2,7 +2,7 @@
 
 PyCab supports push-to-talk operation using the engines, trains, switches,
 accessories, and routes in your live roster. This guide describes builds using
-PyTrainMcp 0.9.13. Voice is optional for Python installations; Deck Flatpak updates
+PyTrainMcp 0.9.14. Voice is optional for Python installations; Deck Flatpak updates
 include its runtime. Ordinary Pi installations do not load a voice model.
 
 ## Contents
@@ -164,6 +164,22 @@ If neither pane matches, the focused pane displays the target. The other pane
 keeps its contents. An existing engine/train operating tab or selected Train Link
 car stays in place. Unsaved edits in the destination block the request instead
 of redirecting it. L4/R4 remain the talk keys.
+
+### Browse by type or activity
+
+Say **“Show my diesels,” “Show my diesel switchers,” “Show my steam engines,”**
+**“Show my electric engines,” “Show my crane cars,” “Show my freight cars,”** or
+**“Show my passenger cars.”** These use the live roster's reported equipment type.
+Singular/plural forms and “steam locomotives” are supported. Category requests
+open a roster for you to choose from, without changing your operating target.
+
+**“Show active engines”** includes engines reported as started or moving.
+**“Show moving engines,” “Show at speed engines,”** and **“Show engines at speed”**
+require reported speed above zero. Replace engines with trains for train rosters.
+The filter updates with reported state; these are not measurements of physical
+motion. An empty result says **“No active engines”** or **“No moving engines”**
+(and the corresponding train wording). Clear the roster filter to show all rows.
+No commands are sent by these browsing requests.
 
 ## Command examples
 
