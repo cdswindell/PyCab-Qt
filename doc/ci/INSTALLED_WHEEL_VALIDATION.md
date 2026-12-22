@@ -43,3 +43,19 @@ For Mac release wheels, first build the assets with
 `scripts/build_mac_voice_assets.sh`, build both wheel variants with `--wheel`,
 and add `--native-voice` to the check. The source checkout must match the build;
 its tracked files supply an independent completeness inventory.
+
+## Linux system prerequisites
+
+The first clean Linux check exposed a prerequisite hidden by the previous
+no-GPIO-only CI installation: the full distribution's `lgpio` dependency needs
+the system GPIO library when pip builds its extension. A clean Ubuntu install
+failed at the linker with `cannot find -llgpio`. The artifact and release jobs
+now install `liblgpio-dev`, `swig`, and the compiler toolchain alongside the Qt
+system libraries. They continue testing both distributions in separate Python
+environments; no dependency or assertion was removed.
+
+For a full GPIO installation on Debian/Ubuntu, install the native prerequisites
+first (`build-essential`, Python development headers, `swig`, and
+`liblgpio-dev`). The no-GPIO distribution does not require those GPIO build
+dependencies. These OS prerequisites are separate from pip's Python dependency
+checks.
