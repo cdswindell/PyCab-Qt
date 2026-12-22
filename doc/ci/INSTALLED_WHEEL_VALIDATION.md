@@ -59,3 +59,32 @@ first (`build-essential`, Python development headers, `swig`, and
 `liblgpio-dev`). The no-GPIO distribution does not require those GPIO build
 dependencies. These OS prerequisites are separate from pip's Python dependency
 checks.
+
+## Repeated installed-wheel regression campaign
+
+`installed-soak.yml` builds each Linux wheel once, resolves and freezes a
+separate `[voice]` environment for each distribution, and performs a fresh full
+ordinary/native qualification for each variant before admitting iterations.
+Each iteration then installs those wheels and frozen dependencies in two fresh
+virtual environments outside either checkout. The complete ordinary suite and
+functional native suite run for both variants. The original 300/1,800-second
+phase deadlines, two native workers, four concurrent VMs, and 55-minute job
+limit remain unchanged. Performance diagnostics remain separate.
+
+Test support is copied outside the checkout; `src/pytrain_ui` is a symlink to
+the installed package. No application source files are copied into that tree.
+The independent file inventory comes from the pinned Git archive, so unrelated
+working-tree edits cannot change acceptance. A virtual-environment startup
+hook guards application imports and direct execution in parents, workers, and
+native children. It rejects checkout payloads and records actual installed
+origins. The outer pytest process also attests the assigned hash seed; nested
+runner fixtures retain their own explicitly scoped receipts. The deliberate synthetic launcher/version/provenance fixtures are
+identified separately; they do not count as installed application witnesses.
+
+Every phase retains its original JSON, XML, log, package integrity result,
+frozen environment, and per-process origin receipts. Separate phase steps
+make failures visible before the rest of an iteration finishes. Remaining
+phases and iterations continue after failures. The final summary reconciles
+raw XML outcomes and exact case identities against the fresh qualifications;
+skips remain visible and are counted separately. No soak iteration is retried
+or relabeled.

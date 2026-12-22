@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+# pytest is declared in tests/requirements.txt.
+# noinspection PyPackageRequirements
 import pytest
 
 from pytrain_ui.launch_config import LaunchConfig
@@ -139,8 +141,14 @@ def test_complete_bootstrap_preserves_source_entry_and_uses_module_for_package(t
     monkeypatch.setattr(voice_bootstrap, "asset_root", lambda: assets)
     host = assets / "PyCabVoice.app/Contents/MacOS/PyCabVoice"
     monkeypatch.setattr(voice_bootstrap, "verify_assets", lambda _: host)
-    if not source:
-        monkeypatch.setattr(voice_bootstrap, "__file__", str(tmp_path / "site/pytrain_ui/qt/voice_bootstrap.py"))
+    if source:
+        checkout = tmp_path / "checkout"
+        launcher = checkout / "cli/pycab-qt.py"
+        launcher.parent.mkdir(parents=True)
+        launcher.touch()
+        monkeypatch.setitem(vars(voice_bootstrap), "__file__", str(checkout / "src/pytrain_ui/qt/voice_bootstrap.py"))
+    else:
+        monkeypatch.setitem(vars(voice_bootstrap), "__file__", str(tmp_path / "site/pytrain_ui/qt/voice_bootstrap.py"))
     package = ModuleType("pytrain_mcp")
     package.__path__ = []
     monkeypatch.setitem(sys.modules, "pytrain_mcp", package)
@@ -251,6 +259,11 @@ def test_source_builder_uses_selected_environment_and_reports_missing_tools(monk
     monkeypatch.setattr(voice_bootstrap.sys, "platform", "darwin")
     monkeypatch.setattr(voice_bootstrap.sys, "executable", str(tmp_path / "venv/bin/python"))
     monkeypatch.setattr(voice_bootstrap, "asset_root", lambda: tmp_path / "missing-assets")
+    checkout = tmp_path / "checkout"
+    builder = checkout / "scripts/build_mac_voice_assets.sh"
+    builder.parent.mkdir(parents=True)
+    builder.touch()
+    monkeypatch.setitem(vars(voice_bootstrap), "__file__", str(checkout / "src/pytrain_ui/qt/voice_bootstrap.py"))
     package = ModuleType("pytrain_mcp")
     package.__path__ = []
     monkeypatch.setitem(sys.modules, "pytrain_mcp", package)
