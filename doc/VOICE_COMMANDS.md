@@ -34,18 +34,37 @@ for the base setup.
 
 ### Mac GitHub installation
 
-From an existing checkout in its activated Python environment:
+Activate the Python environment used for the checkout and run commands from its
+top folder. For a fresh Mac installation, install the base and voice requirements
+together:
 
 ```sh
 python -m pip install -r requirements-nogpio.txt -r requirements-voice.txt
 python cli/pycab-qt.py -voice
 ```
 
-`requirements.txt` is the alternative standard PyTrain base; choose one base
-requirements file. The voice add-on includes the Mac build tools. Source checkouts
-build missing native speech resources on first launch; package wheels include
-those resources. See [Mac voice startup](pycab-qt/MAC_VOICE_STARTUP.md) for compiler
-requirements and advanced configuration.
+To add voice to an already working source installation, keep its existing base
+dependencies and install just the voice add-on:
+
+```sh
+python -m pip install -r requirements-voice.txt
+python cli/pycab-qt.py -voice
+```
+
+Each requirements file needs its own `-r`. The base file
+`requirements-nogpio.txt` installs the PyTrain core and graphical dependencies;
+`requirements-voice.txt` adds voice support, microphone capture, and CMake for
+the native source build. Installing the base requirements alone does not install
+voice support. When updating, rerun your chosen base requirements together with
+`-r requirements-voice.txt`.
+
+If an existing environment uses `requirements.txt` as its standard PyTrain base,
+keep that base and add `-r requirements-voice.txt`; install only one base variant
+in an environment. Source builds also need Apple's Command Line Tools and Git.
+Source checkouts build missing native speech resources on first launch; package
+wheels include those resources. See
+[Mac voice startup](pycab-qt/MAC_VOICE_STARTUP.md) for compiler requirements and
+advanced configuration.
 
 On Mac, the first Setup screen of `make_pycab` also offers **Enable local voice
 (Mac)**. Selecting it saves `-voice` in the launcher. Start normally without that
