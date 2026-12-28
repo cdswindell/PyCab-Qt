@@ -126,7 +126,7 @@ def test_voice_choice_is_on_first_setup_screen_and_clears_for_controls():
 
 
 @pytest.mark.parametrize("source", [True, False])
-def test_complete_bootstrap_preserves_source_entry_and_uses_module_for_package(tmp_path, monkeypatch, source):
+def test_complete_bootstrap_uses_native_host_for_source_and_package_modules(tmp_path, monkeypatch, source):
     import json
     import sys
     from pathlib import Path
@@ -180,12 +180,11 @@ def test_complete_bootstrap_preserves_source_entry_and_uses_module_for_package(t
     # noinspection SpellCheckingInspection
     monkeypatch.setattr(voice_bootstrap.os, "execv", execute)
     assert voice_bootstrap.launch_voice(["-voice", "-client"]) == 0
+    assert execute.call_args.args[0] == str(host)
     argv = execute.call_args.args[1]
+    assert argv[:3] == [str(host), "libpython", sys.executable]
     assert "-voice" not in argv and "-voice-config" in argv and "-client" in argv
-    if source:
-        assert argv[3].endswith("cli/pycab-qt.py")
-    else:
-        assert argv[3:5] == ["-m", "pytrain_ui.qt.pycab"]
+    assert argv[3:5] == ["-m", "cli.pycab-qt" if source else "pytrain_ui.qt.pycab"]
     ensure.assert_called_once_with("small", tmp_path / ".cache/pytrain-voice/ggml-small.en")
 
 
