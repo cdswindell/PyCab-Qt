@@ -25,11 +25,15 @@ leave the operating target unchanged, and block implicit controls until a real
 selection succeeds. Numeric IDs and model digits are not repaired; control
 resolution, bindings, model weights, and the prompt-token limit are unchanged.
 
+MCP 0.9.15 adds compatibility with Hugging Face Hub 2.8.0 while preserving
+Hub 1.x support. Verified cached speech models remain usable without network
+access. Publish that MCP release before installing the updated voice requirements.
+
 MCP 0.9.9 separates engine, train, and locomotive category words (including plurals)
 from named roster searches while retaining train scope and explicit TMCC IDs.
 
 The optional `voice` extra pins the shared library
-`pytrain-mcp[openai,local-voice]==0.9.14`. Publish MCP before building the
+`pytrain-mcp[openai,local-voice]==0.9.15`. Publish MCP before building the
 corresponding PyCab voice release. Version 0.9.8 adds frequency-ranked,
 token-aware roster hints, generic named/model browsing, 120-second clarification
 context, and route alignment by number or unique live name. Switch and route
@@ -46,7 +50,7 @@ python -m pip install "pycab-qt-nogpio[voice]"
 ```
 
 New Mac voice installations use the tested GUI wheel with `[voice]` and resolve
-MCP 0.9.14 from PyPI. Existing MCP 0.9.3 pilots retain their
+MCP 0.9.15 from PyPI. Existing MCP 0.9.3 pilots retain their
 installed dependency until rebuilt. The pilot checks the installed MCP version
 before starting. Normal Deck Flatpak updates package MCP and the Vulkan runtime; model weights remain in a persistent cache.
 Add `-voice` to Steam Launch Options to enable Deck voice. Without that flag, the
@@ -195,7 +199,7 @@ manual selection; otherwise the recognized name is kept so the user can edit it.
 match, it opens the roster with “Pacific” in the search box. “List” and “Find”
 always open the roster. No display/search request sends a physical control.
 A prior failed selection still blocks engine controls until a successful unique
-Show/Select or an explicit GUI selection. This routing uses shared MCP 0.9.14.
+Show/Select or an explicit GUI selection. This routing uses shared MCP 0.9.15.
 
 ## Mac microphone capture
 
