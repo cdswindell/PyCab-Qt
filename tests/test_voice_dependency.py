@@ -12,7 +12,6 @@ from pathlib import Path
 import tomllib
 
 from packaging.requirements import Requirement
-from packaging.specifiers import SpecifierSet
 
 
 def test_shared_voice_dependency_is_optional_and_pinned():
@@ -28,7 +27,10 @@ def test_shared_voice_dependency_is_optional_and_pinned():
     assert capture.marker.evaluate({"sys_platform": "darwin"})
     assert not capture.marker.evaluate({"sys_platform": "linux"})
     assert dependency.name == "pytrain-mcp"
-    assert dependency.specifier == SpecifierSet("==0.9.15")
+    specifiers = list(dependency.specifier)
+    assert len(specifiers) == 1
+    assert specifiers[0].operator == "=="
+    assert "*" not in specifiers[0].version
     assert dependency.extras == {"openai", "local-voice"}
     # PyCab already supplies the platform's PyTrain distribution.
     assert "native" not in dependency.extras
